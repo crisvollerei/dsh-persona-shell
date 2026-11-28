@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createChatScheduler,chatSchedulerEventKey,chatReplyTarget } from '../lib/chat-scheduler.js';
 import { buildDirectorPrompt,parseDirector,directorEvents } from '../lib/chat-director.js';
+import { buildDirectorRequest } from '../lib/chat-director-wire.js';
+import { CHAT_LIMITS } from '../lib/persona-chat.js';
 
 const scope={generation:1,sourceScope:'room:sources:1'};
 const key=(turnId,extra={})=>chatSchedulerEventKey({roomId:'room',...scope,turnId,attemptId:'attempt-'+turnId,...extra});
@@ -147,5 +149,27 @@ test('director fails closed without normal trigger authority and a forged or fut
   for(const replyTo of [{...b.replyTo,to:'c'},{...b.replyTo,eventId:b.id},{...b.replyTo,index:1}]){
     const changed={...base,events:[u,a,{...b,replyTo}]};assert.equal(view(changed).choices.length,0);
     assert.equal(directorEvents(changed.events).at(-1).replyTo,undefined);
+  }
+});
+
+test('ordinary follow-up choices locate earlier and middle peer bubbles within a shared menu limit',()=>{
+  const u=user(),lines=Array.from({length:CHAT_LIMITS.bubbles},(_,index)=>'原话'+index);
+  const first=peer('a','a',lines,u),second=peer('b','b',lines,u);
+  for (const replies of [[first],[first,second]]) {
+    const events=[u,...replies];
+    const options={message:u.messages[0],requestLocal:true,phase:'followup',members,events,states:[state('c',replies)]};
+    const ballot=buildDirectorRequest(options),choices=ballot.choices;
+    assert.equal(choices.length,CHAT_LIMITS.bubbles);
+    for (const [i,event] of replies.entries()) {
+      const targets=choices.filter(choice=>choice.eventId==='e'+(i+2));
+      const indices=targets.map(choice=>choice.index).sort((a,b)=>a-b);
+      assert.deepEqual(indices,replies.length===1?[0,1,2,3,4,5]:[0,1,5]);
+      for (const choice of targets) {
+        const {next}=ballot.parse(choice.choiceId);
+        assert.equal(next.kind,'normal');assert.equal(next.to,event.author.id);
+        assert.deepEqual(next.evidence,{eventId:event.id,index:choice.index,text:lines[choice.index]});
+      }
+    }
+    assert.equal(buildDirectorRequest({...options,states:[state('c',replies,[])]}).choices.length,0);
   }
 });

@@ -49,6 +49,26 @@ const story={
   resume:'再看看刚才发布前没验的风险',
 };
 
+test('a broadcast pause in an empty room settles without a retry or a scene',async t=>{
+  const f=fixture(t,{directorScript:request=>{
+    const body=readChatInput(request);
+    assert.deepEqual(body.sourceKeys,[]);
+    assert.deepEqual(body.sceneCatalog.options,[{key:'F',relation:'fresh'}]);
+    return wire('WAIT N pause');
+  }});
+  await f.ready();
+  const room=await newRoom(f),revision=Number(room.contextKey.split(':').at(-1));
+  const detached=await f.request('chat-context',{action:'detach',...room,sessionId:'work',revision});
+  assert.equal(detached.status,200);
+  room.contextKey=detached.value.id+':'+detached.value.revision;
+  await targets(f,room,[]);
+  const message='我接个电话，先暂停这个话题，等我回来。';
+  assert.equal((await roomSend(f,room,whale,message)).status,200);
+  const state=await settledRoom(f,room);
+  assert.equal(state.directorFailure,null);assert.equal(f.directors.length,1);assert.equal(f.calls.length,0);
+  assert.equal(state.room.turns.length,1);assert.equal(anchorFor(state,message).scene??null,null);
+});
+
 async function preparePause(t,{storage=domain(),pauseOrder=[whale,dragon],pauseScript,directorPause}={}){
   const f=fixture(t,{storage,extraServices:sourceServices(),directorScript:options=>{
     const body=readChatInput(options);

@@ -4,6 +4,33 @@ import {fixture,domain,newRoom,roomSend,roomState,settledRoom,readChatInput,repl
 
 const wire=text=>(async function*(){yield {type:'text-delta',text};yield {type:'finish',reason:{kind:'stop'}};})();
 
+test('a normal conversation can reply to an earlier peer bubble and retry against that exact saved bubble',async t=>{
+  const bubbles=['我只认得第一颗袖扣。','裙摆也有点长。'];
+  let shouldFail=true;
+  const f=fixture(t,{directorScript:req=>{
+    const body=readChatInput(req),speaker=body.events.find(e=>e.author.id===dragon);
+    if(body.events.some(e=>e.author.id===whale))return wire('WAIT');
+    const choice=body.choices.find(c=>speaker?c.kind==='normal'&&c.id===whale&&c.to===dragon&&c.index===0:c.kind==='normal'&&c.id===dragon);
+    return wire(choice?.choiceId??'WAIT');
+  },script:req=>readChatInput(req).speaker.id===dragon?reply(bubbles):reply(['袖扣是旧款。'],shouldFail?'max-tokens':'stop')});
+  await f.ready();
+  const room=await newRoom(f,[dragon,whale],'接住同伴前一句','earlier-peer-bubble');
+  await roomSend(f,room,dragon,'试过这件衣服吗？','normal-bubble');
+  const before=await settledRoom(f,room),failed=before.room.turns.find(turn=>turn.status==='failed');
+  assert.equal(failed?.recipientId,whale);
+  assert.equal(failed.responsePlan.kind,'normal');
+  assert.equal(failed.responsePlan.sourceRef.index,0);
+  assert.equal(failed.responsePlan.evidence,bubbles[0]);
+  shouldFail=false;
+  assert.equal((await f.request('chat',{...room,action:'retry',personaId:whale,id:failed.id,attemptId:'same-sleeve-bubble',
+    revision:before.room.revision,epoch:before.epoch})).status,200);
+  const after=await settledRoom(f,room),retried=after.room.turns.find(turn=>turn.id===failed.id);
+  assert.equal(retried.status,'ready');assert.deepEqual(retried.responsePlan.sourceRef,failed.responsePlan.sourceRef);
+  const attempts=f.calls.map(readChatInput).filter(body=>body.speaker.id===whale);
+  assert.deepEqual(attempts.map(body=>[body.replyTarget.author.id,body.__control.replyTarget.index,body.replyTarget.text]),
+    [[dragon,0,bubbles[0]],[dragon,0,bubbles[0]]]);
+});
+
 test('a rejoined member cannot poll indefinitely or acquire a second chance in a retired cycle',async t=>{
   const f=fixture(t,{directorScript:options=>wire(readChatInput(options).choices.find(c=>c.kind==='normal'&&c.id===whale)?.choiceId??'WAIT'),
     script:()=>reply(['incomplete'],'max-tokens')});

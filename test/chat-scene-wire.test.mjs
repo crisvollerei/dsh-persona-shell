@@ -40,6 +40,25 @@ test('a scene-aware stop may retain a grounded transition while a bare stop gran
   assert.equal(parseDirectorResponse('WAIT N P99',o).basis,'invalid');
 });
 
+test('an empty-room WAIT N pause grants no speaker, work or scene',()=>{
+  const fresh={key:'F',relation:'fresh'};
+  const empty={...options(),sources:[],sourceIds:[],requestLocal:true,sceneCatalog:{options:[fresh],topics:[],current:null,omittedTopics:0}};
+  const request=buildDirectorRequest(empty),stop=request.parse('WAIT N pause');
+  assert.equal(stop.basis,'model');assert.equal(stop.waitForUser,true);assert.equal(stop.next,null);
+  assert.equal(stop.sceneKey,undefined);assert.equal(stop.context.work,'not-needed');assert.deepEqual(stop.context.sourceIds,[]);
+  for(const wire of ['WAIT N P1','WAIT N resume','IDLE N pause','WAIT U pause','WAIT s1 pause','c1 N pause','WAIT N pause\nSCENE | 再等等'])
+    assert.equal(request.parse(wire).basis,'invalid',wire);
+  const prior=options().sceneCatalog;
+  for(const variant of [
+    {sources:options().sources,sourceIds:options().sourceIds},
+    {sceneCatalog:prior},
+    {sceneCatalog:{...prior,options:[fresh]}},
+    {sceneCatalog:{...empty.sceneCatalog,omittedTopics:1}},
+    {sceneCatalog:{...empty.sceneCatalog,options:[{key:'K',relation:'fresh'}]}},
+  ]) assert.equal(buildDirectorRequest({...empty,...variant}).parse('WAIT N pause').basis,'invalid');
+  assert.equal(buildDirectorRequest({...empty,sceneCatalog:prior}).parse('WAIT N P1').sceneKey,'P1');
+});
+
 test('a source-free local stop can name an offered scene directly; a lone C1 still selects a speaker',()=>{
   const o={...options(),requestLocal:true,sources:[],sourceIds:[]};
   const prepared=buildDirectorRequest(o),withWork=buildDirectorRequest({...options(),requestLocal:true});
