@@ -152,7 +152,7 @@ test('director fails closed without normal trigger authority and a forged or fut
   }
 });
 
-test('ordinary follow-up choices locate earlier and middle peer bubbles within a shared menu limit',()=>{
+test('ordinary follow-up choices locate recent middle peer bubbles chronologically',()=>{
   const u=user(),lines=Array.from({length:CHAT_LIMITS.bubbles},(_,index)=>'原话'+index);
   const first=peer('a','a',lines,u),second=peer('b','b',lines,u);
   for (const replies of [[first],[first,second]]) {
@@ -162,8 +162,8 @@ test('ordinary follow-up choices locate earlier and middle peer bubbles within a
     assert.equal(choices.length,CHAT_LIMITS.bubbles);
     for (const [i,event] of replies.entries()) {
       const targets=choices.filter(choice=>choice.eventId==='e'+(i+2));
-      const indices=targets.map(choice=>choice.index).sort((a,b)=>a-b);
-      assert.deepEqual(indices,replies.length===1?[0,1,2,3,4,5]:[0,1,5]);
+      const indices=targets.map(choice=>choice.index);
+      assert.deepEqual(indices,replies.length===1?[0,1,2,3,4,5]:[3,4,5],'keeps newest substantive bubbles in chronological order');
       for (const choice of targets) {
         const {next}=ballot.parse(choice.choiceId);
         assert.equal(next.kind,'normal');assert.equal(next.to,event.author.id);
@@ -172,4 +172,44 @@ test('ordinary follow-up choices locate earlier and middle peer bubbles within a
     }
     assert.equal(buildDirectorRequest({...options,states:[state('c',replies,[])]}).choices.length,0);
   }
+});
+
+test('parenthetical questions, quoted notes and actions remain addressable with spare menu slots',()=>{
+  const u=user(),mixed=peer('s1','a',['（要不要用倒伞做认领暗号？）','（举起写着「请留下接头时间」的木牌）','顺便喝口水吧。'],u);
+  const gestures=peer('s2','b',['（低头）','（挥手）'],u);
+  const events=[u,mixed,gestures];
+  const ballot=buildDirectorRequest({message:u.messages[0],requestLocal:true,phase:'followup',members,
+    events,states:[state('c',[mixed,gestures])]});
+  for (const [alias,event] of [['e2',mixed],['e3',gestures]]) {
+    const targets=ballot.choices.filter(c=>c.eventId===alias);
+    assert.deepEqual(targets.map(c=>ballot.parse(c.choiceId).next.evidence),event.messages.map((text,index)=>({eventId:event.id,index,text})));
+  }
+  mixed.messages=['（整理袖口）','第一句','第二句','第三句','第四句','第五句'];
+  const crowded=buildDirectorRequest({message:u.messages[0],requestLocal:true,phase:'followup',members,
+    events,states:[state('c',[mixed,gestures])]});
+  assert.deepEqual(crowded.choices.filter(c=>c.eventId==='e2').map(c=>c.index),[1,2,3,4,5]);
+  assert.deepEqual(crowded.choices.filter(c=>c.eventId==='e3').map(c=>c.index),[1]);
+});
+
+test('a recent parenthetical question remains a spoken target when both peers fill the menu',()=>{
+  const u=user(), parts=['开场','第一句','第二句','（请问是明天见吗？）','第四句','（转身）'];
+  const a=peer('a1','a',parts,u),b=peer('b1','b',parts,u);
+  const ballot=buildDirectorRequest({message:u.messages[0],requestLocal:true,phase:'followup',members,
+    events:[u,a,b],states:[state('c',[a,b])]});
+  for (const eventId of ['e2','e3'])
+    assert.deepEqual(ballot.choices.filter(c=>c.eventId===eventId).map(c=>c.index),[2,3,4]);
+});
+
+test('follow-up choices order unspoken members ahead of already-spoken speakers while preserving roster ties',()=>{
+  const u=user(),a=peer('a1','a',['A先说了。'],u),b=peer('b1','b',['B接了一句。'],a);
+  const options={message:u.messages[0],requestLocal:true,phase:'followup',members,events:[u,a,b],states:[
+    {...state('a',[b]),spokenCount:1},
+    {...state('b',[]),normalReady:false,spokenCount:1},
+    {...state('c',[u,a,b]),spokenCount:0},
+  ]};
+  const ballot=buildDirectorRequest(options);
+  assert.equal(ballot.choices[0].id,'c','unspoken member c appears ahead of already-spoken member a');
+  const firstA=ballot.choices.findIndex(choice=>choice.id==='a');
+  const lastC=ballot.choices.findLastIndex(choice=>choice.id==='c');
+  assert.ok(lastC<firstA,'all unspoken member choices precede already-spoken choices');
 });

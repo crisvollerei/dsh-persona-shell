@@ -4,6 +4,7 @@ import { normalizeChatContribution } from '../lib/chat-contribution.js';
 import { buildDirectorPrompt, parseDirector } from '../lib/chat-director.js';
 import { buildDirectorRequest, parseDirectorResponse } from '../lib/chat-director-wire.js';
 import { chatSchedulerEventKey } from '../lib/chat-scheduler.js';
+import { buildChatPrompt } from '../lib/chat-prompt.js';
 
 const key = (turnId, roomId = 'room', sourceScope = null) => chatSchedulerEventKey({ roomId, generation: 0, sourceScope, turnId, attemptId: turnId });
 function setup() {
@@ -161,4 +162,37 @@ test('production prompt assigns a concrete contribution without treating labels 
   assert.doesNotMatch(prompt.system, /只需选回应选项，不生成 goal|choiceId=null|waitForUser/);
   const native = buildDirectorPrompt(options);
   assert.match(native.system, /"contribution"/);
+});
+
+test('casual actor instructions surface a concrete compact followup point without turning generic fallback or opening tasks into a script', () => {
+  const persona = { id: 'xiaofeiyu', name: '小肥鱼' };
+  const pack = { identity: '测试角色', voice: ['自然'], address: { user: '你' } };
+  const base = {
+    pack,
+    persona,
+    speaker: persona,
+    participants: [persona],
+    message: '聊聊刚才那枚倒伞纽扣。',
+    phase: 'followup',
+    roomId: 'room',
+    generation: 0,
+  };
+  const specific = buildChatPrompt({
+    ...base,
+    directorAssignment: { id: persona.id, kind: 'normal', to: 'dafeilong', fromFollowupCue: true, goal: '回答要不要把倒伞纽扣当暗号' }
+  });
+  assert.match(specific.system, /directorAssignment\.point 是眼下可接的话头参考/);
+  assert.match(specific.system, /不是台词或新事实/);
+  assert.equal(JSON.parse(specific.messages.at(-1).content.at(-1).text).directorAssignment.point, '回答要不要把倒伞纽扣当暗号');
+  for (const directive of [
+    {goal:'回应选中的这条公开原话。'},
+    {goal:'完成这次未成功的回应，保持原话与回应对象，不重复已完成的其他发言。'},
+    {goal:'旧式开场 JSON 给出的另一句话。'},
+    {goal:task().point,contribution:task()}
+  ]) {
+    const generic = buildChatPrompt({...base,directorAssignment:{id:persona.id,kind:'normal',to:'dafeilong',...directive}});
+    assert.match(generic.system, /按自己的性格接话，怎么说由你决定，也可以沉默。/);
+    assert.doesNotMatch(generic.system, /directorAssignment\.point 是眼下可接的话头参考/);
+    assert.equal(JSON.parse(generic.messages.at(-1).content.at(-1).text).directorAssignment.point, undefined);
+  }
 });

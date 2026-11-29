@@ -78,14 +78,36 @@ test('records without an exact sourceRef retain their bounded old plan and never
   assert.deepEqual(restored.read(f.room.id).turns.at(-1).responsePlan,{kind:'normal',to:'a',evidence:'重复原话'});
 });
 
+test('restore preserves valid compact cues and drops hints from stale references or legacy plans without losing the seat',async()=>{
+  const f=await repeatedSources(),sourceRef=assistantRef(f.room,f.a1.turn,0);
+  const cue={point:'问一声第一泡接的是哪一句。',referenceRevision:0};
+  const seat=await append(f,'with-cue',members[1],{kind:'normal',to:'a',evidence:'重复原话',sourceRef,followupCue:cue});
+  await finish(f,seat,'failed',[]);
+  for (const change of ['none','revision','excluded','invalid exclusions','old plan','missing ref','oversize']) {
+    const raw=f.chat.snapshot(),room=raw.rooms[0],plan=room.turns.at(-1).responsePlan;
+    if(change==='revision') room.referenceRevision=1;
+    if(change==='excluded') room.excludedReferences=[sourceRef];
+    if(change==='invalid exclusions') room.excludedReferences={};
+    if(change==='old plan') delete plan.followupCue;
+    if(change==='missing ref') delete plan.sourceRef;
+    if(change==='oversize') plan.followupCue.point='字'.repeat(181);
+    const restored=createPersonaChat();restored.restore(raw);
+    const saved=restored.read(room.id).turns.at(-1);
+    assert.equal(saved.id,seat.turn.id,change);
+    assert.deepEqual(saved.responsePlan.followupCue,change==='none'?cue:undefined,change);
+  }
+});
+
 test('a confirmed cross-scope retry retains the exact original user part without importing old-scope peer evidence',async()=>{
   const f=await repeatedSources(),sourceRef=userRef(f.room,'part-two'),failed=await append(f,'retry-user',members[1],
-    {kind:'normal',to:'user',evidence:'第二条原话',sourceRef});
+    {kind:'normal',to:'user',evidence:'第二条原话',sourceRef,followupCue:{point:'问一问旧范围中的细节。',referenceRevision:0}});
+  assert.ok(failed.turn.responsePlan.followupCue);
   await finish(f,failed,'failed',[]);let room=f.chat.read(f.room.id);
   const body={roomId:f.room.id,personaId:'b',name:'乙',id:failed.turn.id,attemptId:'new-scope-user',revision:room.revision,
     epoch:f.chat.epoch(),contextKey:'new-context',scopeKey:'new-scope'};
   await assert.rejects(f.chat.retry(body),/chat-context-changed/);
   const retried=await f.chat.retry({...body,previousContextKey:'context'});
+  assert.equal(retried.turn.responsePlan.followupCue,undefined);
   assert.deepEqual(retried.turn.responsePlan.sourceRef,sourceRef);assert.equal(retried.turn.scopeKey,'new-scope');
   assert.deepEqual(retried.room.turns[0].userParts,[{id:'message',text:'第一条原话',at:0},{id:'part-two',text:'第二条原话',at:1}]);
   await finish(f,retried,'ready',['新工作范围里回答相同用户输入。']);
