@@ -52,6 +52,41 @@ test('short English tags require whole tokens even next to Chinese words',()=>{
   for(const text of ['我学AI','Go!','(UI)']) assert.equal(memoryRelevance(entry,recallQuery(text)).tag,true);
 });
 
+test('chat recalls an untagged pet name or meal in everyday phrasing', () => {
+  const memory = createStructuredMemory();
+  const cat = '我养了一只猫，叫红豆。';
+  const breakfast = '我每天早餐都喝无糖豆浆。';
+  for (const content of [cat, breakfast, '周末去买了新雨伞。']) {
+    memory.rememberChat({entry: {kind: 'episode', scope: 'persona', personaId: 'p', content},
+      evidence: {source: 'message', sessionId: 'room:home', eventId: content, quote: content, complete: true}});
+  }
+  const recall = (text, personaId = 'p') => memory.select({purpose: 'chat', sessionId: 'room:new', personaId, text}).map(e => e.content);
+  assert.deepEqual(recall('我家的猫叫什么名字？'), [cat]);
+  assert.deepEqual(recall('早饭喝什么来着？'), [breakfast]);
+  assert.deepEqual(recall('午饭吃点什么？'), []);
+  assert.deepEqual(recall('熊猫爱吃什么？'), []);
+  assert.deepEqual(recall('我家的猫叫什么名字？', 'other'), []);
+});
+
+test('three default chat agreements can recall the oldest without changing their scope or pin priority', () => {
+  let t = 1;
+  const m = createStructuredMemory({now: () => t++});
+  const entries = ['我养了一只猫，叫红豆。', '我每天早餐都喝无糖豆浆。', '备用钥匙放在绿色饼干盒。'].map(content =>
+    m.rememberChat({entry: {scope: 'persona', personaId: 'p', kind: 'agreement', content},
+      evidence: {source: 'message', complete: true, sessionId: 'room:home', eventId: content, quote: content}}));
+  const chosen = () => m.select({purpose: 'chat', personaId: 'p', sessionId: 'room:new', text: '我家的猫叫什么名字？'}).map(e => e.id);
+  assert.deepEqual(chosen(), [entries[0].id, entries[2].id]);
+  m.mutate({action: 'pin', id: entries[1].id, version: entries[1].version, pinned: true});
+  assert.deepEqual(chosen(), [entries[1].id, entries[0].id]);
+});
+
+test('a one-character pet tag matches a pet word, including nicknames, but not a different animal or code', () => {
+  const entry = {content: '红豆睡着了。', tags: ['猫'], evidence: []};
+  for (const text of ['猫咪呢？', '小猫睡醒了吗？']) assert.equal(memoryRelevance(entry, recallQuery(text)).tag, true);
+  for (const text of ['熊猫吃竹子', '看看 `猫`']) assert.equal(memoryRelevance(entry, recallQuery(text)).score, 0);
+  assert.equal(memoryRelevance({content: '青梧是我的幻灯片书签。', tags: [], evidence: []}, recallQuery('我的备用钥匙在哪来着？')).score, 0);
+});
+
 test('room agreements outrank identical-key persona agreements and keep their place in the total budget',()=>{
   const m=createStructuredMemory();
   const room=m.rememberChat({entry:{kind:'agreement',scope:'session',sessionId:'room:x',content:'约定先说结果',key:'rule'},

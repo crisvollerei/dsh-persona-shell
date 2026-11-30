@@ -33,6 +33,28 @@ test('chat memory uses canonical complete evidence and only its authorized actor
   assert.ok(!readChatInput(f.calls.at(-1)).personalContext?.length);
 });
 
+test('recalling a saved bubble in a new room identifies the user as its speaker until the wording changes', async t => {
+  const { f, say, remember } = await setup(t);
+  const text = '青梧是我的幻灯片书签，平时夹在绿色笔记本里。';
+  await say('  ' + text + '  ', whale, 'bookmark');
+  const saved = await remember({ messageId:'bookmark', kind:'episode', content:text });
+  assert.equal(saved.status, 200);
+  const other = await newRoom(f, [whale], '问书签', 'bookmark-room');
+  for (const [id, expected] of [['original','用户聊天原话'], ['edited','整理记录']]) {
+    await roomSend(f, other, whale, '青梧平时夹在哪里？', id);
+    await settledRoom(f, other);
+    const [record] = readChatInput(f.calls.at(-1)).personalContext;
+    assert.equal(record.source, expected);
+    assert.equal(record.content, id === 'original' ? text : '青梧书签夹在绿色笔记本中。');
+    assert.ok(!Object.hasOwn(record, 'evidence'));
+    if (id === 'original') {
+      const { id, version } = saved.value.entry;
+      const edit = await f.request('memory', { action:'update', id, version, pinned:false, content:'青梧书签夹在绿色笔记本中。' });
+      assert.equal(edit.status, 200);
+    }
+  }
+});
+
 test('partial, assistant, stale, nonmember and disabled chat evidence',async t=>{
   const {f,room,s,say,remember}=await setup(t);
   const partial=(await remember({start:2,end:6})).value.entry;

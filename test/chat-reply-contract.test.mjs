@@ -164,9 +164,9 @@ test('actor memory projects only bounded content, approved kinds and coarse time
   const result=build(current,{personalContext:[null,{kind:'other',content:'PRIVATE_KIND'},
     {kind:'episode',content:'a'.repeat(241)},
     {kind:'agreement',content:'请使用保存的称呼',when:'昨天',timeBasis:'记录时间',evidence:'PRIVATE_QUOTE'},
-    {kind:'episode',content:'一起看过雪',when:'PRIVATE_TIME',timeBasis:'PRIVATE_BASIS'},{kind:'context',content:'PRIVATE_THIRD'}]});
-  assert.deepEqual(result.control.personalContext,[{kind:'agreement',content:'请使用保存的称呼',when:'昨天',timeBasis:'记录时间'},
-    {kind:'episode',content:'一起看过雪'}]); assert.doesNotMatch(JSON.stringify(result.messages),/PRIVATE_/);
+    {kind:'episode',content:'一起看过雪',source:'PRIVATE_SOURCE',when:'PRIVATE_TIME',timeBasis:'PRIVATE_BASIS'},{kind:'context',content:'PRIVATE_THIRD'}]});
+  assert.deepEqual(result.control.personalContext,[{kind:'agreement',source:'整理记录',content:'请使用保存的称呼',when:'昨天',timeBasis:'记录时间'},
+    {kind:'episode',source:'整理记录',content:'一起看过雪'}]); assert.doesNotMatch(JSON.stringify(result.messages),/PRIVATE_/);
 });
 
 test('physical cues include an earlier visible speaker in this exchange and an explicitly resumed focus',()=>{
