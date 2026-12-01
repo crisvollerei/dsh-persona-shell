@@ -23,6 +23,21 @@ function makeFile(){
   memory.mutate({action:'add',entry:{kind:'preference',scope:'shared',content:'简洁一点'}});
   return exportAssets({presets:[card],entries:memory.snapshot().entries,rooms:[room]},{plugin:'test'});
 }
+test('export and import keep a correction date distinct from the original event',()=>{
+  let now = 1500;
+  const memory = createStructuredMemory({now:()=>now});
+  const old = memory.mutate({action:'add',entry:{kind:'episode',scope:'persona',personaId:card.id,content:'靴子在门边',occurredAt:1000}});
+  now = 2500;
+  const op = memory.mutate({action:'propose',operation:'revise',id:old.id,version:old.version,content:'今天把靴子移到竹架',statement:'搬好了'});
+  memory.mutate({action:'confirm',id:op.id,version:op.version});
+  const file = exportAssets({presets:[],entries:memory.snapshot().entries,rooms:[]},{type:'memory'});
+  const destination = {presets:[card],entries:[],rooms:[],limit:30};
+  const [entry] = planAssetImport(file,destination).additions;
+  assert.equal(entry.wordingAt,2500);
+  assert.equal(entry.occurredAt,1000);
+  file.memory.entries[0].wordingAt = '明天';
+  assert.throws(()=>planAssetImport(file,destination),/invalid-backup/);
+});
 test('validates the complete file before planning, skips missing rooms or moves them to a chosen private scope',()=>{
   const file=makeFile(), state={presets:[card],entries:[],rooms:[],limit:30};
   assert.doesNotMatch(JSON.stringify(file),/聊天原文不进备份/);

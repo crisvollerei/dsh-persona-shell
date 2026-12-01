@@ -60,6 +60,43 @@ test('crowded shared preferences recall an old address or topic when asked in a 
   assert.deepEqual(select('怎么称呼我？', 'rewrite'), latestFive);
 });
 
+test('after a restart unrelated preferences leave space for the requested experience', () => {
+  let time = 100;
+  const seed = createStructuredMemory({now: () => time++});
+  const content = '备用钥匙在蓝边饼干盒里。';
+  const key = seed.rememberChat({entry: {kind:'episode', scope:'persona', personaId:'p', content},
+    evidence: {eventId:'key#0', quote:content, complete:true, source:'message', sessionId:'room:home'}});
+  for (const preference of ['电影要写片长', '歌单要写歌手', '食谱标火候', '标注车票价格', '路线写明车程', '书单带作者']) {
+    seed.mutate({action:'add',entry:{kind:'preference',scope:'shared',content:preference}});
+  }
+  const memory = createStructuredMemory();
+  memory.restore(seed.snapshot());
+  const read = (text, personaId='p', purpose='chat') => memory.select({text,personaId,purpose,sessionId:'room:new'});
+  const recalled = read('出门前从哪里拿备用钥匙？');
+  assert.equal(recalled.length, 5);
+  assert.ok(recalled.some(e => e.id === key.id));
+  assert.equal(recalled.filter(e => e.kind === 'preference').length, 4);
+  for (const entries of [read('下雨了'), read('备用钥匙', 'other'), read('备用钥匙', 'p', 'rewrite')]) {
+    assert.equal(entries.some(e => e.id === key.id), false);
+  }
+  for (const entry of read('下雨了')) memory.mutate({action:'pin',id:entry.id,version:entry.version,pinned:true});
+  assert.ok(read('备用钥匙').every(e => e.pinned));
+});
+
+test('a matching experience fits the character budget even with long standing preferences', () => {
+  let time = 100;
+  const memory = createStructuredMemory({now: () => time++});
+  const content = '读书会碰头地点是铜铃花窗。'.repeat(9);
+  const meeting = memory.mutate({action:'add',entry:{kind:'episode',scope:'session',sessionId:'room:a',content}});
+  for (const word of ['面包','歌单','车票']) {
+    memory.mutate({action:'add',entry:{kind:'preference',scope:'shared',content:word.repeat(90)}});
+  }
+  const entries = memory.select({purpose:'chat',sessionId:'room:a',text:'读书会怎么走？'});
+  assert.ok(entries.some(e => e.id === meeting.id));
+  assert.equal(entries.length, 3);
+  assert.ok(entries.reduce((sum,e) => sum + e.content.length, 0) <= 600);
+});
+
 test('short English tags require whole tokens even next to Chinese words',()=>{
   const entry={content:'一次课外活动',tags:['AI','go','ui'],evidence:[]};
   assert.deepEqual(memoryRelevance(entry,recallQuery('again good build')),{score:0,tag:false});

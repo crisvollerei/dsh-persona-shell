@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {fixture, whale, dragon, newRoom, roomSend, settledRoom, readChatInput, reply, jsonReply} from './helpers/persona-chat-host.mjs';
-import {candidateSources,verifiedCandidates,chatMemorySource} from '../lib/chat-memory.js';
+import {candidateSources,verifiedCandidates,chatMemorySource,chatMemoryContext} from '../lib/chat-memory.js';
+import {createChatTimeContext} from '../lib/chat-time.js';
+import {exportAssets,planAssetImport} from '../lib/asset-backup.js';
 import {createStructuredMemory} from '../lib/structured-memory.js';
 
 async function setup(t) {
@@ -227,6 +229,35 @@ test('discovery excludes quotes, actors, questions and continuing scenes before 
   room.excludedReferences=[{roomId:room.id,generation:0,kind:'user',messageId:'m0'}];
   assert.deepEqual(candidateSources(room,'a',[]),[]);
   assert.throws(()=>chatMemorySource(room,'a',{room:room.id,part:0,messageId:'m0',kind:'episode',scope:'room'}),/chat-memory-source/);
+});
+
+test('late bookmarks keep the spoken date of the exact user bubble through restart and asset import', () => {
+  const at = date => Date.parse(date + 'T12:00:00Z');
+  const userParts = [{id:'part1', text:'我出门了。', at:at('2026-07-31')},
+    {id:'part2', text:'今天看见了翠鸟。', at:at('2026-08-01')}];
+  const room = {id:'room:home', name:'家', memberIds:[whale], turns:[{messageId:'part1', scopeKey:'a',
+    at:userParts[0].at, userParts, user:userParts.map(p=>p.text).join('\n')}]};
+  const memory = createStructuredMemory({now:()=>at('2026-11-18')});
+  const source = chatMemorySource(room, 'a', {room:room.id, messageId:'part1', part:1, scope:'room', kind:'episode', at:123});
+  const entry = memory.rememberChat(source);
+  const today = createChatTimeContext(null, at('2026-12-01'));
+  const original = {kind:'episode', content:userParts[1].text, source:'用户聊天原话'};
+  const expected = {...original, when:'2026 年 8 月', timeBasis:'发言时间'};
+  assert.equal(entry.evidence[0].at, userParts[1].at);
+  assert.equal(entry.createdAt, at('2026-11-18'));
+  const restored = createStructuredMemory();
+  restored.restore(memory.snapshot());
+  const backup = exportAssets({entries:[entry], rooms:[room], presets:[]}, {type:'memory'});
+  const imported = planAssetImport(backup, {entries:[], rooms:[room], presets:[], limit:30}).additions[0];
+  for (const item of [entry, restored.snapshot().entries[0], imported]) assert.deepEqual(chatMemoryContext(item, today), expected);
+  assert.equal(chatMemoryContext({...entry, occurredAt:at('2026-07-02')}, today).when, '2026 年 7 月');
+  const other = {...entry.evidence[0], eventId:'other#0', at:at('2026-11-19')};
+  assert.deepEqual(chatMemoryContext({...entry, evidence:[...entry.evidence, other]}, today), original);
+  delete backup.memory.entries[0].evidence[0].at;
+  assert.deepEqual(chatMemoryContext(planAssetImport(backup, {entries:[], rooms:[room], presets:[], limit:30}).additions[0], today), original);
+  const renamed = memory.mutate({action:'update', id:entry.id, version:entry.version, content:'据说看见了翠鸟。', pinned:false});
+  const reverted = memory.mutate({action:'update', id:renamed.id, version:renamed.version, content:entry.content, pinned:false});
+  assert.equal(chatMemoryContext(reverted, today).source, '整理记录');
 });
 
 test('discovery never widens a departed or multi-recipient subset to the room',()=>{

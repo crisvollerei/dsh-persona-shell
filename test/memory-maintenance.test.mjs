@@ -1,6 +1,35 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createStructuredMemory} from '../lib/structured-memory.js';
+import {chatMemoryContext} from '../lib/chat-memory.js';
+import {createChatTimeContext} from '../lib/chat-time.js';
+
+test('a corrected memory keeps distinct dates for the new wording and the old event across restart', () => {
+  const july = Date.UTC(2026, 6, 8), november = Date.UTC(2026, 10, 18), december = Date.UTC(2026, 11, 1);
+  let now = july;
+  const memory = createStructuredMemory({now: () => now});
+  const add = occurredAt => memory.mutate({action:'add', entry:{kind:'episode', scope:'persona', personaId:'p',
+    content:'雨靴放进了' + (occurredAt ? '蓝' : '红') + '柜。', occurredAt}});
+  const event = add(july), note = add();
+  now = november;
+  const proposal = memory.mutate({action:'propose', id:event.id, version:1, operation:'revise',
+    statement:'收拾屋子换了地方。', content:'今天把雨靴放到了后门。'});
+  const updated = memory.mutate({action:'update', id:note.id, version:1, pinned:false, content:'雨靴放进了绿柜。'});
+  now = december;
+  const {resultId} = memory.mutate({action:'confirm', id:proposal.id, version:proposal.version});
+  memory.mutate({action:'pin', id:resultId, version:1, pinned:true});
+  memory.mutate({action:'update', id:note.id, version:updated.version, content:updated.content, pinned:true});
+  const snapshot = memory.snapshot();
+  const context = createChatTimeContext(null, now);
+  // Upgrading from a store which still has the confirmed correction in its ledger.
+  delete snapshot.entries.find(e => e.id === resultId).wordingAt;
+  memory.restore(snapshot);
+  const read = id => chatMemoryContext(memory.snapshot().entries.find(e => e.id === id), context);
+  assert.deepEqual(read(resultId), {kind:'episode', source:'整理记录', content:'今天把雨靴放到了后门。',
+    when:'2026 年 11 月（13 天前）', timeBasis:'更正时间', previousEventWhen:'2026 年 7 月'});
+  assert.equal(read(note.id).previousRecordWhen, '2026 年 7 月');
+  assert.equal(read(note.id).when, '2026 年 11 月（13 天前）');
+});
 
 test('capacity preserves active, pinned and recent audit records and clears an expired session first',()=>{
   let at=10;const m=createStructuredMemory({now:()=>at});
@@ -12,6 +41,20 @@ test('capacity preserves active, pinned and recent audit records and clears an e
 });
 const agreement = {kind:'agreement',scope:'persona',personaId:'p1',content:'用户希望汇报先说结论再说细节'};
 const roomQuote = (id, quote, complete=true) => ({eventId:id,quote,complete,source:'message',sessionId:'room:x'});
+
+test('a merge using another bubble verbatim takes the speaking date from that bubble', () => {
+  const now = Date.UTC(2026, 11, 1), memory = createStructuredMemory({now:()=>now});
+  const save = (id, color, at) => {
+    const content = `今天整理玄关时我把雨靴放在门边的${color}柜子里。`;
+    return memory.rememberChat({entry:{...agreement,kind:'episode',content},evidence:{...roomQuote(id,content),at}});
+  };
+  const old = save('one','蓝',Date.UTC(2026, 6, 8));
+  const newer = save('two','绿',Date.UTC(2026, 10, 18));
+  const merged = memory.mutate({action:'merge', keep:old.id, refs:[old,newer], content:newer.content});
+  const context = chatMemoryContext(merged, createChatTimeContext(null, now));
+  assert.equal(context.timeBasis,'发言时间');
+  assert.equal(context.when,'13 天前');
+});
 
 test('mixed chat and manual agreements have separate merge groups and a direct merge leaves both untouched',()=>{
   const m=createStructuredMemory();
