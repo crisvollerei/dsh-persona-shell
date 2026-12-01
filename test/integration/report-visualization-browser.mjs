@@ -248,6 +248,10 @@ async function checkReadableReviewLinks(width,height){
   await paragraph('b40').getByRole('button',{name:'下一处',exact:true}).click();await checkFocus('b12');
   await btn('复制顺畅稿').click();assert.equal(await page.evaluate(()=>window.copiedText),asReadable(source).blocks.map(b=>b.text.trim()).join('\n\n'));
   await btn('复制完整原文').click();assert.equal(await page.evaluate(()=>window.copiedText),source.text);
+  assert.equal(await reader.locator('.rr-status p').textContent(),'已复制完整原文。','the active reading mode confirms which text was copied');
+  await page.evaluate(()=>Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async()=>{throw Error('denied')}}}));
+  await btn('复制完整原文').click();assert.match(await reader.locator('.rr-status p').textContent(),/暂不支持复制/);
+  await page.evaluate(()=>Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async text=>window.copiedText=text}}));
   for(const mode of ['完整原文','重点阅读']){await btn(mode).click();assert.equal(await btn('查看第一处').isVisible(),false);assert.equal(await reader.getByLabel('原始报告全文',{exact:true}).isVisible(),true);}
   await btn('顺畅阅读').click();await btn('查看第一处').waitFor();
   const other=makeLongSource('other',20,'其他报告'),otherDraft=asReadable(other);
@@ -341,6 +345,17 @@ try{
  await readableRaceDialog.getByLabel('原始报告全文',{exact:true}).getByText('只完成本地修改，未验证客户端。',{exact:true}).waitFor();
  assert.deepEqual(await readableRace.evaluate(()=>{const cancel=window.visualMock.posts.find(post=>post.action==='cancel');return[cancel.sessionId,cancel.seq,cancel.presentation];}),['work',10,'readable'],'switching report cancels only the old smooth request');
  await readableRace.evaluate(()=>{window.visualMock.hold=false;window.releaseGeneration();});await readableRace.waitForTimeout(30);assert.equal(await readableRaceDialog.getByLabel('顺畅阅读稿',{exact:true}).count(),0);assert.match(await readableRaceDialog.getByLabel('原始报告全文',{exact:true}).innerText(),/只完成本地修改/);await readableRace.evaluate(()=>window.readingRuntime.close());
+ const otherWindow=await prepare();await otherWindow.evaluate(()=>window.visualMock.readRunning=true);
+ await otherWindow.getByRole('button',{name:'阅读报告',exact:true}).click();
+ const otherReader=otherWindow.getByRole('dialog',{name:'报告阅读页',exact:true});
+ const analyze=otherReader.getByRole('button',{name:'分析阅读重点',exact:true});await analyze.waitFor();
+ await otherWindow.evaluate(()=>window.visualMock.readRunning=false);
+ assert.ok(await analyze.isEnabled(),'a finished job in another window must not lock this page');
+ await otherReader.getByRole('button',{name:'顺畅阅读',exact:true}).click();
+ const generateDraft=otherReader.getByRole('button',{name:'生成顺畅稿',exact:true});await generateDraft.click();
+ await otherReader.getByLabel('顺畅阅读稿',{exact:true}).waitFor();
+ assert.equal(await otherWindow.evaluate(()=>window.visualMock.generations),1);
+ await otherWindow.close();
  const readableBusyRace=await prepare();await readableBusyRace.getByRole('button',{name:'阅读报告',exact:true}).click();
  const readableBusyDialog=readableBusyRace.getByRole('dialog',{name:'报告阅读页',exact:true});await readableBusyDialog.getByRole('button',{name:'分析阅读重点',exact:true}).waitFor();
  await readableBusyRace.evaluate(()=>{window.visualMock.hold=true;window.visualMock.readRunning=true;});await readableBusyDialog.getByRole('button',{name:'分析阅读重点',exact:true}).click();await readableBusyDialog.getByRole('button',{name:'停止分析',exact:true}).waitFor();

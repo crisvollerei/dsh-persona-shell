@@ -87,6 +87,27 @@ test('missing technical literals retain originals while complete literal sets ca
   assert.equal(reordered.value.blocks[0].text, '使用 `b.yml` 与 `a.yml`；检查尚未通过。');
 });
 
+test('readable prompt and parser preserve repeated markers at their original frequency per block', () => {
+  const original = source('先核对 `poster.yml`，归档前再打开 `poster.yml`。\n\n清单存放在 `list.csv`。');
+  const prompt = buildReportReadablePrompt(original);
+  const { blocks } = JSON.parse(prompt.user).source;
+  assert.match(prompt.system, /原块的出现次数/);
+  assert.deepEqual(blocks.map(b => b.text.match(/\[\[\d+\]\]/gu)), [['[[0]]', '[[0]]'], ['[[0]]']]);
+
+  const parse = first => parseReportReadable(wire(original, ([a, b]) => [
+    { ...a, text: first }, { ...b, text: '清单保存在 [[0]]。' },
+  ]), original);
+  const correct = parse('先核对 [[0]]。等到归档前，再打开 [[0]]。');
+  assert.deepEqual(correct.warnings, []);
+  assert.equal(correct.value.blocks[0].text, '先核对 `poster.yml`。等到归档前，再打开 `poster.yml`。');
+  for (const changed of ['先核对。等到归档前，再打开 [[0]]。', '先核对 [[0]] 和 [[0]]。等到归档前，再打开 [[0]]。']) {
+    const result = parse(changed);
+    assert.deepEqual(result.warnings, [{ code: 'readable-block-original', path: '$.blocks[0].text' }]);
+    assert.equal(result.value.blocks[0].text, original.blocks[0].text);
+    assert.equal(result.value.blocks[1].text, '清单保存在 `list.csv`。');
+  }
+});
+
 test('normalization restores source order and fills missing or ambiguous blocks without accepting executable surfaces', () => {
   for (const edit of [blocks => blocks.slice(1), blocks => blocks.reverse(), blocks => blocks.map(block => ({ ...block, ref: 'b1' }))]) {
     const parsed = parseReportReadable(wire(raw, edit), raw);

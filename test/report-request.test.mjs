@@ -14,6 +14,22 @@ const input = (extra = {}) => ({ pack: DEFAULT_PACK, persona: voicePersona,
   masked: '工作助手已完成2项检查，设备尚未验证。', literalCount: 0,
   history: [], memory: [], maxRatio: 1.35, ...extra });
 
+test('voice reports name the real child author only for child work and retain weekday precision', () => {
+  const masked = '我已经登记好了，主工作助手下周三去取。';
+  const voicePresets = BUILTIN_PRESETS.filter(p => p.pack.narration?.mode !== 'relay');
+  assert.equal(voicePresets.length, 4);
+  for (const preset of voicePresets) {
+    const options = input({pack:preset.pack, persona:{id:preset.id,builtin:true}, masked});
+    const child = buildRewritePrompt({...options, sourceIsSubagent:true});
+    assert.ok(child.system.includes(`把作者的“我”说成 ${JSON.stringify(preset.pack.address.subagent)}`));
+    assert.match(child.system, /没有指明经手人的结果可以直接说结果/);
+    const main = buildRewritePrompt(options);
+    assert.doesNotMatch(main.system, /把作者的“我”说成/);
+    assert.match(main.system, /写到星期几就保留到星期几/);
+    assert.ok(main.user.endsWith(masked));
+  }
+});
+
 test('one prepared context shares effective report expression, source and acceptance options', () => {
   for (const preset of BUILTIN_PRESETS) for (const child of [false, true]) {
     const prepared = prepareReportRequest(input({ pack: preset.pack,
