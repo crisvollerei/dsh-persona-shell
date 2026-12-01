@@ -112,7 +112,11 @@
             room:room.id,generation:room.generation,scopeKey,messageId:head.messageId,part:head.userParts?.findIndex(p=>p.id===part.id)??0,
             kind,scope:target?'persona':'room',personaId:target||undefined,content,includeReply,...memoryMetadata(meta),...excerpt})});
           const value=await response.json(); if (!response.ok) throw Error(value.capacity?'记忆已满（200 条）。请到设置 → 记忆管理整理。可清理 '+value.capacity.cleanable+' 条，相近 '+value.capacity.groups+' 组。':value.error);
-          if (form.isConnected) onClose(true);
+          if (form.isConnected) {
+            const entry = value.entry;
+            const scope = entry.scope === 'persona' ? '仅' + (contacts.find(p=>p.id===entry.personaId)?.name ?? entry.personaId) : '本房间';
+            onClose((excerpt ? '片段已留档' : '已记住') + ' · ' + scope);
+          }
         } catch (e) {setBusy(false);setError(({'chat-memory-source':'原话或参考范围已变化，请重新选择。','chat-memory-member':'这位人格已离开房间。',
           'memory-disabled':'请先在设置中开启记忆。','invalid-memory-tags':'最多 6 个标签，每个最多 32 字。'})[e.message]??(e.message.startsWith('记忆已满')?e.message:'未能保存，请重试。'));}
       };
@@ -666,6 +670,12 @@
       const { theme, choose:chooseTheme, notice:themeNotice } = useChatTheme();
       const [workOpen,setWorkOpen]=React.useState(false);
       const [remember,setRemember]=React.useState(null);
+      const [memoryReceipt,setMemoryReceipt]=React.useState(null);
+      React.useEffect(()=>{
+        if (!memoryReceipt) return;
+        const timer=setTimeout(()=>setMemoryReceipt(null),6000);
+        return ()=>clearTimeout(timer);
+      },[memoryReceipt]);
       const [suggestMode, setSuggestMode] = React.useState(false);
       const [suggestions, setSuggestions] = React.useState([]);
       const [suggestBusy, setSuggestBusy] = React.useState(false);
@@ -1238,8 +1248,14 @@
         workOpen&&explicitRoomId?h(WorkDraftPanel,{key:explicitRoomId,roomId:explicitRoomId,scopeKey:quoteScope,generation:data?.room?.generation,
           referenceRevision:data?.room?.referenceRevision??0,discussionRevision:data?.room?.discussion?.revision??0,onClose:closeWorkDraft,onMinimize:minimize}):null,
         roomPanel,
-        remember&&remember.scopeKey===quoteScope&&remember.generation===data.room.generation?h(RememberChatPart,{...remember,key:JSON.stringify([remember.head.messageId,remember.part.id]),room:data.room,contacts:data.contacts,
-          onClose:saved=>{setRemember(null);remember.button?.focus();if(saved)void load(undefined,true);}}):null,
+        remember&&remember.roomId===explicitRoomId&&remember.scopeKey===quoteScope&&remember.generation===data?.room?.generation?h(RememberChatPart,{...remember,key:JSON.stringify([remember.head.messageId,remember.part.id]),room:data.room,contacts:data.contacts,
+          onClose:message=>{
+            setRemember(null);remember.button?.focus();
+            if(message){
+              setMemoryReceipt({roomId:explicitRoomId,generation:remember.generation,scopeKey:quoteScope,partId:remember.part.id,message});
+              void load(undefined,true);
+            }
+          }}):null,
         clearConfirm ? h('div', { className: 'dsh-persona-chat-info' }, explicitRoomId?'清空这个聊天室的记录？成员、参考来源和长期记忆仍保留。':'清空这个角色的聊天？已保存偏好仍保留。',
           h('button', { type: 'button', disabled: busy, onClick: () => act({ action: 'clear', revision: data.room?.revision ?? 0 }) }, '确认清空聊天'),
           h('button', { type: 'button', onClick: () => setClearConfirm(false) }, '取消清空')) : null,
@@ -1254,7 +1270,7 @@
           h('div',{className:'dsh-persona-chat-thread-content',ref:threadContent},...groups.map((group,groupIndex)=>h('div',{key:group.id,'data-chat-message':group.id},
             h('div',{'data-chat-user-head':group.head.id},
             (groupIndex === 0 || group.head.at - groups[groupIndex-1].head.at > 300000 || chatDateBoundary(group.head.at,groups[groupIndex-1].head.at)) ? h(ChatMessageTime,{at:group.head.at,now:chatNow}) : null,
-            group.parts.map((part,partIndex)=>h('div', { key:part.id,className: 'dsh-persona-chat-message', 'data-user': 'true','data-chat-user-part':part.id,
+            group.parts.map((part,partIndex)=>h(React.Fragment,{key:part.id},h('div', { className: 'dsh-persona-chat-message', 'data-user': 'true','data-chat-user-part':part.id,
               'data-arriving':group.id===latestMessage&&(group.head.status==='pending'||chatAnimatedAttempts.has(group.head.attemptId))||undefined },
               h(UserChatAvatar, { profile: data.userProfile, accountUrl: accountAvatar, className: 'dsh-persona-chat-avatar' }), h('div', { className: 'dsh-persona-chat-bubble' },
                 explicitRoomId&&(group.head.memberIdsAtSend?.length>1||group.head.recipients.length>1)?h('small',{className:'dsh-persona-chat-mentions'},group.head.recipients.map(p=>'@'+p.name).join(' ')):null,
@@ -1263,7 +1279,9 @@
               explicitRoomId&&(group.head.scopeKey??group.head.contextKey??null)===quoteScope?h(React.Fragment,null,
                 h(ChatMessageAction,{label:'引用我的消息',title:'引用这句',onClick:()=>chooseQuote(group.head,null,part.text,part.id)}),
                 part.text&&data.memoryEnabled?h(ChatMessageAction,{remember:true,label:'记住我的这句',title:'记住这句',
-                  onClick:e=>setRemember({part,head:group.head,scopeKey:quoteScope,generation:data.room.generation,button:e.currentTarget})}):null):null))),
+                  onClick:e=>{setMemoryReceipt(null);setRemember({part,head:group.head,roomId:explicitRoomId,scopeKey:quoteScope,generation:data.room.generation,button:e.currentTarget});}}):null):null),
+              memoryReceipt?.partId===part.id && memoryReceipt.roomId===explicitRoomId && memoryReceipt.generation===data.room.generation && memoryReceipt.scopeKey===quoteScope
+                ? h('div',{className:'dsh-persona-chat-turn-state',role:'status'},memoryReceipt.message) : null))),
             ...group.responses.map(turn=>h('div',{key:turn.id,'data-chat-turn':turn.id},
             h(ChatTurnReply,{key:turn.attemptId,turn,instance:data.instanceId,roomId:explicitRoomId,running:data.running,
               held:responseHeld(turn),latest:turn.messageId===latestMessage,onPresented:afterPresentation,onSilent:rememberSilence,

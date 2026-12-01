@@ -1041,15 +1041,25 @@ try {
   const formBounds=await rememberForm.boundingBox();assert.ok(formBounds.width<=390&&formBounds.height<=620*.55);
   await page.route('**/persona-shell/chat/memory',route=>route.fulfill({status:409,json:{error:'memory-capacity',capacity:{cleanable:0,groups:0}}}),{times:1});
   await rememberForm.getByRole('button',{name:'记住',exact:true}).click();await rememberForm.getByRole('button',{name:'去整理'}).click();
+  assert.equal(await page.getByText(/^已记住 · /).count(),0);
   await page.getByRole('dialog',{name:'整理记忆',exact:true}).waitFor();await page.keyboard.press('Escape');
   assert.equal(await rememberForm.getByLabel('内容').inputValue(),'窄屏确认的约定');
   await rememberForm.getByRole('button',{name:'记住',exact:true}).click();await rememberForm.waitFor({state:'hidden'});
+  await longUser.locator('xpath=following-sibling::*[1][@role="status"]').filter({hasText:/^已记住 · 仅/}).waitFor();
   assert.ok((await owner('memory')).entries.some(e=>e.content==='窄屏确认的约定'&&e.evidence[0].quote===longOriginal));
   await send('再说说上次的约定。');await settled();
   const usedMemory=page.locator('details').filter({has:page.locator('summary').filter({hasText:/^参考了 \d+ 条记忆$/})}).last();
   await usedMemory.locator(':scope > summary').press('Enter');await usedMemory.getByText(/窄屏确认的约定/).waitFor();
   assert.ok((await usedMemory.boundingBox()).width<=390);await usedMemory.getByRole('button',{name:'不再用于聊天'}).click();
   await usedMemory.getByRole('button',{name:'确认撤销'}).click();await usedMemory.getByText('已撤销',{exact:true}).waitFor();
+  await previousUser.getByRole('button',{name:'记住我的这句'}).press('Enter');
+  await rememberForm.getByLabel('范围').selectOption('');
+  await quoteField.click();
+  await quoteField.evaluate(field=>field.setSelectionRange(0,2));
+  await quoteField.press('Shift+ArrowRight');
+  await rememberForm.getByRole('button',{name:'以所选片段为依据'}).click();
+  await rememberForm.getByRole('button',{name:'记住',exact:true}).click();
+  await previousUser.locator('xpath=following-sibling::*[1][@role="status"]').filter({hasText:'片段已留档 · 本房间'}).waitFor();
   await input().fill('');await page.setViewportSize({width:1100,height:850});
   // Draft preparation is explicit, room-scoped, editable and never sends a task itself.
   // This section deliberately exercises the opt-in dialog after the default-on chat checks above.
