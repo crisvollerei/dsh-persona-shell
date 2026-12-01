@@ -46,6 +46,20 @@ test('coarse time follows local civil dates across midnight, month and year',()=
   for(const [date,label] of [['2025-12-31T23:59:00+08:00','昨天'],['2026-01-01T00:00:00+08:00','今天'],['2025-12-20','12 天前'],['2025-12-01','上个月'],['2025-09-01','2025 年 9 月'],['2026-01-02','最近']])assert.equal(relativeDay(Date.parse(date),time),label);
 });
 
+test('crowded shared preferences recall an old address or topic when asked in a new room', () => {
+  let time = 1;
+  const memory = createStructuredMemory({now: () => time++});
+  const contents = ['以后叫我岚荞。', '谈菜谱时写清火候。', '推荐电影时写上片长。', '报温度时用摄氏度。',
+    '推荐歌曲时带上歌手。', '比较车票时写清是否直达。', '周末出游先列步行路线。'];
+  for (const content of contents) memory.mutate({action: 'add', entry: {kind: 'preference', scope: 'shared', content}});
+  const select = (text, purpose = 'chat') => memory.select({purpose, personaId: 'p', sessionId: 'room:new', text}).map(e => e.content);
+  assert.equal(select('我以前让你怎么称呼我来着？')[0], contents[0]);
+  assert.equal(select('菜谱有什么讲究来着？')[0], contents[1]);
+  const latestFive = contents.slice(-5).reverse();
+  assert.deepEqual(select('嗨'), latestFive);
+  assert.deepEqual(select('怎么称呼我？', 'rewrite'), latestFive);
+});
+
 test('short English tags require whole tokens even next to Chinese words',()=>{
   const entry={content:'一次课外活动',tags:['AI','go','ui'],evidence:[]};
   assert.deepEqual(memoryRelevance(entry,recallQuery('again good build')),{score:0,tag:false});
