@@ -541,7 +541,7 @@ window.__ModuleLoader__.load({
 }
     // END GENERATED CHAT PALETTE
 
-const CLIENT_BUILD = 2026120102;
+const CLIENT_BUILD = 2026120103;
 
     // --- host data -----------------------------------------------------------
 
@@ -1755,7 +1755,8 @@ const CLIENT_BUILD = 2026120102;
       .dsh-persona-chat-recipient-portrait{position:relative;display:inline-flex;flex:none}
       .dsh-persona-chat-recipient-option .dsh-persona-chat-avatar{width:22px;height:22px;border-radius:7px;font-size:9px}
       .dsh-persona-chat button.dsh-persona-chat-recipient-option[aria-checked=true]{background:color-mix(in srgb,var(--chat-brand) 12%,var(--chat-bg));color:var(--chat-text);font-weight:600}
-      .dsh-persona-chat-recipient-option[aria-checked=true] .dsh-persona-chat-recipient-portrait::after{content:'✓';position:absolute;right:-2px;bottom:-1px;display:grid;place-items:center;width:11px;height:11px;border:1px solid var(--chat-bg);border-radius:50%;background:var(--chat-brand);color:white;font:bold 8px/1 system-ui}
+      .dsh-persona-chat-recipient-portrait::after{content:'✓';position:absolute;right:-2px;bottom:-1px;display:grid;place-items:center;width:11px;height:11px;border:1px solid var(--chat-bg);border-radius:50%;background:var(--chat-brand);color:white;font:bold 8px/1 system-ui;pointer-events:none;opacity:0}
+      .dsh-persona-chat-recipient-option[aria-checked=true] .dsh-persona-chat-recipient-portrait::after{opacity:1}
       .dsh-persona-chat-recipient-option[aria-checked=true] .dsh-persona-chat-recipient-portrait[data-order]::after{content:attr(data-order)}
       .dsh-persona-chat-recipient-option:not(:disabled):hover{background:var(--chat-soft)}
       @container chat-participants (max-width:460px){.dsh-persona-chat-recipient[data-density=large]{--recipient-name-display:none;--recipient-padding:3px;--recipient-min:28px;--recipient-justify:center;gap:2px}}
@@ -1788,6 +1789,8 @@ const CLIENT_BUILD = 2026120102;
       .dsh-persona-chat-compose-tools label{color:var(--chat-muted)}
       .dsh-persona-chat-compose-tools label:has(input:checked){color:var(--chat-text)}
       .dsh-persona-chat-compose button[data-primary]{background:var(--chat-brand);font-weight:600}
+      @media(hover:hover){.dsh-persona-chat-compose button[data-primary]:not(:disabled):hover{background:color-mix(in srgb,var(--chat-brand) 92%,black);box-shadow:0 2px 5px color-mix(in srgb,var(--chat-brand) 20%,transparent)}}
+      .dsh-persona-chat .dsh-persona-chat-compose button[data-primary]:not(:disabled):active{background:color-mix(in srgb,var(--chat-brand) 85%,black);box-shadow:inset 0 1px 2px #0002;transform:translateY(1px)}
       .dsh-persona-chat-compose button[data-primary]:disabled{opacity:1;background:color-mix(in srgb,var(--chat-brand) 22%,var(--chat-soft));color:color-mix(in srgb,var(--chat-text) 45%,transparent)}
       .dsh-persona-chat button.dsh-persona-chat-recipient-option[aria-checked=true]{background:color-mix(in srgb,var(--chat-brand) 10%,var(--chat-bg));box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--chat-brand) 28%,transparent)}
       .dsh-persona-chat-quote[data-draft=true]{border-radius:0 8px 8px 0;background:color-mix(in srgb,var(--chat-brand) 6%,var(--chat-soft))}
@@ -1797,7 +1800,6 @@ const CLIENT_BUILD = 2026120102;
       @keyframes dsh-chat-bubble-in{from{opacity:0;transform:translate(-6px,8px) scale(.9)}to{opacity:1;transform:none}}
       @keyframes dsh-chat-avatar-in{from{opacity:0;transform:scale(.55)}to{opacity:1;transform:none}}
       @keyframes dsh-chat-writing{from{box-shadow:inset 2px 0 0 color-mix(in srgb,var(--chat-persona-color,var(--chat-brand)) 55%,transparent),0 0 0 0 color-mix(in srgb,var(--chat-persona-color,var(--chat-brand)) 0%,transparent)}to{box-shadow:inset 2px 0 0 var(--chat-persona-color,var(--chat-brand)),0 0 0 4px color-mix(in srgb,var(--chat-persona-color,var(--chat-brand)) 16%,transparent)}}
-      @keyframes dsh-chat-badge-pop{from{transform:scale(0)}to{transform:none}}
       @keyframes dsh-chat-found{0%{box-shadow:0 0 0 0 color-mix(in srgb,var(--chat-brand) 45%,transparent)}100%{box-shadow:0 0 0 14px color-mix(in srgb,var(--chat-brand) 0%,transparent)}}
       @keyframes dsh-chat-rise{from{opacity:0;transform:translateY(10px) scale(.94)}to{opacity:1;transform:none}}
       .dsh-persona-chat-message[data-arriving=true]{animation:none}
@@ -1807,13 +1809,16 @@ const CLIENT_BUILD = 2026120102;
       .dsh-persona-chat-message[data-arriving=true]>.dsh-persona-chat-avatar{animation:dsh-chat-avatar-in 380ms cubic-bezier(.2,1.3,.4,1) both;animation-timing-function:var(--chat-spring)}
       .dsh-persona-chat-message[data-chat-persona]>.dsh-persona-chat-bubble[data-live=true]{animation:dsh-chat-writing 1.1s ease-in-out infinite alternate}
       .dsh-persona-chat-message[data-arriving=true][data-chat-persona]>.dsh-persona-chat-bubble[data-live=true]{animation:dsh-chat-bubble-in 460ms both,dsh-chat-writing 1.1s 460ms ease-in-out infinite alternate;animation-timing-function:var(--chat-spring),ease-in-out}
-      .dsh-persona-chat-recipient-option[aria-checked=true] .dsh-persona-chat-recipient-portrait::after{animation:dsh-chat-badge-pop 320ms cubic-bezier(.2,1.5,.4,1) both;animation-timing-function:var(--chat-spring)}
+      @media(prefers-reduced-motion:no-preference){
+        .dsh-persona-chat-recipient-portrait::after{transform:scale(.8);transition:opacity 120ms ease-out,transform 140ms ease-out}
+        .dsh-persona-chat-recipient-option[aria-checked=true] .dsh-persona-chat-recipient-portrait::after{transform:none}
+      }
       .dsh-persona-chat-thread .dsh-persona-chat-quoted-highlight{animation:dsh-chat-found 900ms ease-out 2}
       .dsh-persona-chat button.dsh-persona-chat-jump{animation:dsh-chat-rise 360ms both;animation-timing-function:var(--chat-settle)}
       .dsh-persona-chat :is(button,select):not(:where(.dsh-persona-chat-body *)),.dsh-persona-chat-dock button{transition:background-color 120ms ease,border-color 120ms ease,color 120ms ease,box-shadow 120ms ease,opacity 120ms ease,transform 160ms cubic-bezier(.2,1.4,.4,1)}
       .dsh-persona-chat button:not(:disabled):not(:where(.dsh-persona-chat-body *)):active,.dsh-persona-chat-dock button:active{transform:scale(.95);transition-duration:60ms}
       @media(prefers-reduced-motion:reduce){
-        .dsh-persona-chat-message>:is(.dsh-persona-chat-bubble,.dsh-persona-chat-avatar),.dsh-persona-chat-recipient-option .dsh-persona-chat-recipient-portrait::after,.dsh-persona-chat .dsh-persona-chat-quoted-highlight,.dsh-persona-chat button.dsh-persona-chat-jump{animation:none!important}
+        .dsh-persona-chat-message>:is(.dsh-persona-chat-bubble,.dsh-persona-chat-avatar),.dsh-persona-chat .dsh-persona-chat-quoted-highlight,.dsh-persona-chat button.dsh-persona-chat-jump{animation:none!important}
         .dsh-persona-chat-message>.dsh-persona-chat-bubble{transition:none!important}
         .dsh-persona-chat button:active,.dsh-persona-chat-dock button:active{transform:none!important}
       }
@@ -3614,6 +3619,13 @@ const CLIENT_BUILD = 2026120102;
       .dsh-report-reading .rr-review-marker{margin:0 0 5px}.dsh-report-reading .rr-review-marker span{border-inline-start:2px solid var(--rr-accent);padding-inline-start:7px}
       .dsh-report-reading :is(.rr-review-nav,.rr-review-marker) button{font:inherit;color:var(--rr-accent);border:0;background:transparent;padding:3px 2px;text-decoration:underline;text-underline-offset:3px}
       .dsh-report-reading .rr-readable-passage:focus-visible{outline:2px solid var(--rr-accent);outline-offset:4px}
+      .dsh-report-reading .rr-reading-mode button[aria-pressed=true]{background-color:color-mix(in srgb,var(--rr-accent) 10%,var(--rr-bg));box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--rr-accent) 24%,transparent)}
+      .dsh-report-reading :is(.rr-head-actions,.rr-reading-mode) button:enabled:active{background-color:color-mix(in srgb,var(--rr-accent) 16%,var(--rr-bg))}
+      @media(prefers-reduced-motion:no-preference){
+        .dsh-report-reading :is(.rr-head-actions,.rr-reading-mode) button:enabled{transition:background-color 120ms ease-out,box-shadow 120ms ease-out}
+        .dsh-report-reading :is(.rr-head-actions,.rr-reading-mode) button:enabled:active{transition-duration:50ms}
+        .dsh-report-reading .rr-document .rr-fold-toggle::before{transition:transform 140ms ease-out}
+      }
       @media(max-width:600px){.dsh-report-reading,.dsh-report-reading[data-wide=true]{right:7px;bottom:max(7px,env(safe-area-inset-bottom));width:calc(100vw - 14px);height:calc(100dvh - 60px);max-height:calc(100dvh - 60px);border-radius:12px}.dsh-report-reading .rr-head{padding:10px;gap:5px}.dsh-report-reading .rr-head-title h2{font-size:13px}.dsh-report-reading .rr-head-title small{font-size:9px}.dsh-report-reading .rr-head-actions{gap:3px}.dsh-report-reading .rr-head-actions button{font-size:10px;padding:4px 6px}.dsh-report-reading .rr-toolbar{padding:9px 10px;gap:4px}.dsh-report-reading .rr-content{padding:23px 17px 30px}.dsh-report-reading .rr-document{font-size:14px;line-height:1.95}.dsh-report-reading .rr-intro{align-items:flex-start;gap:9px;font-size:11px}.dsh-report-reading .rr-footer{padding:8px 10px}.dsh-report-reading .rr-status{padding:7px 10px}}
       @media(max-width:330px){.dsh-report-reading .rr-head-title small{display:none}.dsh-report-reading .rr-head-actions button{padding:3px 5px;min-width:26px}.dsh-report-reading .rr-toolbar{align-items:flex-start}.dsh-report-reading .rr-content{padding:18px 13px}}
     `;

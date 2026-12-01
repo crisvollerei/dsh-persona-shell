@@ -446,7 +446,8 @@
       .dsh-persona-chat-recipient-portrait{position:relative;display:inline-flex;flex:none}
       .dsh-persona-chat-recipient-option .dsh-persona-chat-avatar{width:22px;height:22px;border-radius:7px;font-size:9px}
       .dsh-persona-chat button.dsh-persona-chat-recipient-option[aria-checked=true]{background:color-mix(in srgb,var(--chat-brand) 12%,var(--chat-bg));color:var(--chat-text);font-weight:600}
-      .dsh-persona-chat-recipient-option[aria-checked=true] .dsh-persona-chat-recipient-portrait::after{content:'✓';position:absolute;right:-2px;bottom:-1px;display:grid;place-items:center;width:11px;height:11px;border:1px solid var(--chat-bg);border-radius:50%;background:var(--chat-brand);color:white;font:bold 8px/1 system-ui}
+      .dsh-persona-chat-recipient-portrait::after{content:'✓';position:absolute;right:-2px;bottom:-1px;display:grid;place-items:center;width:11px;height:11px;border:1px solid var(--chat-bg);border-radius:50%;background:var(--chat-brand);color:white;font:bold 8px/1 system-ui;pointer-events:none;opacity:0}
+      .dsh-persona-chat-recipient-option[aria-checked=true] .dsh-persona-chat-recipient-portrait::after{opacity:1}
       .dsh-persona-chat-recipient-option[aria-checked=true] .dsh-persona-chat-recipient-portrait[data-order]::after{content:attr(data-order)}
       .dsh-persona-chat-recipient-option:not(:disabled):hover{background:var(--chat-soft)}
       @container chat-participants (max-width:460px){.dsh-persona-chat-recipient[data-density=large]{--recipient-name-display:none;--recipient-padding:3px;--recipient-min:28px;--recipient-justify:center;gap:2px}}
@@ -479,6 +480,8 @@
       .dsh-persona-chat-compose-tools label{color:var(--chat-muted)}
       .dsh-persona-chat-compose-tools label:has(input:checked){color:var(--chat-text)}
       .dsh-persona-chat-compose button[data-primary]{background:var(--chat-brand);font-weight:600}
+      @media(hover:hover){.dsh-persona-chat-compose button[data-primary]:not(:disabled):hover{background:color-mix(in srgb,var(--chat-brand) 92%,black);box-shadow:0 2px 5px color-mix(in srgb,var(--chat-brand) 20%,transparent)}}
+      .dsh-persona-chat .dsh-persona-chat-compose button[data-primary]:not(:disabled):active{background:color-mix(in srgb,var(--chat-brand) 85%,black);box-shadow:inset 0 1px 2px #0002;transform:translateY(1px)}
       .dsh-persona-chat-compose button[data-primary]:disabled{opacity:1;background:color-mix(in srgb,var(--chat-brand) 22%,var(--chat-soft));color:color-mix(in srgb,var(--chat-text) 45%,transparent)}
       .dsh-persona-chat button.dsh-persona-chat-recipient-option[aria-checked=true]{background:color-mix(in srgb,var(--chat-brand) 10%,var(--chat-bg));box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--chat-brand) 28%,transparent)}
       .dsh-persona-chat-quote[data-draft=true]{border-radius:0 8px 8px 0;background:color-mix(in srgb,var(--chat-brand) 6%,var(--chat-soft))}
@@ -488,7 +491,6 @@
       @keyframes dsh-chat-bubble-in{from{opacity:0;transform:translate(-6px,8px) scale(.9)}to{opacity:1;transform:none}}
       @keyframes dsh-chat-avatar-in{from{opacity:0;transform:scale(.55)}to{opacity:1;transform:none}}
       @keyframes dsh-chat-writing{from{box-shadow:inset 2px 0 0 color-mix(in srgb,var(--chat-persona-color,var(--chat-brand)) 55%,transparent),0 0 0 0 color-mix(in srgb,var(--chat-persona-color,var(--chat-brand)) 0%,transparent)}to{box-shadow:inset 2px 0 0 var(--chat-persona-color,var(--chat-brand)),0 0 0 4px color-mix(in srgb,var(--chat-persona-color,var(--chat-brand)) 16%,transparent)}}
-      @keyframes dsh-chat-badge-pop{from{transform:scale(0)}to{transform:none}}
       @keyframes dsh-chat-found{0%{box-shadow:0 0 0 0 color-mix(in srgb,var(--chat-brand) 45%,transparent)}100%{box-shadow:0 0 0 14px color-mix(in srgb,var(--chat-brand) 0%,transparent)}}
       @keyframes dsh-chat-rise{from{opacity:0;transform:translateY(10px) scale(.94)}to{opacity:1;transform:none}}
       .dsh-persona-chat-message[data-arriving=true]{animation:none}
@@ -498,13 +500,16 @@
       .dsh-persona-chat-message[data-arriving=true]>.dsh-persona-chat-avatar{animation:dsh-chat-avatar-in 380ms cubic-bezier(.2,1.3,.4,1) both;animation-timing-function:var(--chat-spring)}
       .dsh-persona-chat-message[data-chat-persona]>.dsh-persona-chat-bubble[data-live=true]{animation:dsh-chat-writing 1.1s ease-in-out infinite alternate}
       .dsh-persona-chat-message[data-arriving=true][data-chat-persona]>.dsh-persona-chat-bubble[data-live=true]{animation:dsh-chat-bubble-in 460ms both,dsh-chat-writing 1.1s 460ms ease-in-out infinite alternate;animation-timing-function:var(--chat-spring),ease-in-out}
-      .dsh-persona-chat-recipient-option[aria-checked=true] .dsh-persona-chat-recipient-portrait::after{animation:dsh-chat-badge-pop 320ms cubic-bezier(.2,1.5,.4,1) both;animation-timing-function:var(--chat-spring)}
+      @media(prefers-reduced-motion:no-preference){
+        .dsh-persona-chat-recipient-portrait::after{transform:scale(.8);transition:opacity 120ms ease-out,transform 140ms ease-out}
+        .dsh-persona-chat-recipient-option[aria-checked=true] .dsh-persona-chat-recipient-portrait::after{transform:none}
+      }
       .dsh-persona-chat-thread .dsh-persona-chat-quoted-highlight{animation:dsh-chat-found 900ms ease-out 2}
       .dsh-persona-chat button.dsh-persona-chat-jump{animation:dsh-chat-rise 360ms both;animation-timing-function:var(--chat-settle)}
       .dsh-persona-chat :is(button,select):not(:where(.dsh-persona-chat-body *)),.dsh-persona-chat-dock button{transition:background-color 120ms ease,border-color 120ms ease,color 120ms ease,box-shadow 120ms ease,opacity 120ms ease,transform 160ms cubic-bezier(.2,1.4,.4,1)}
       .dsh-persona-chat button:not(:disabled):not(:where(.dsh-persona-chat-body *)):active,.dsh-persona-chat-dock button:active{transform:scale(.95);transition-duration:60ms}
       @media(prefers-reduced-motion:reduce){
-        .dsh-persona-chat-message>:is(.dsh-persona-chat-bubble,.dsh-persona-chat-avatar),.dsh-persona-chat-recipient-option .dsh-persona-chat-recipient-portrait::after,.dsh-persona-chat .dsh-persona-chat-quoted-highlight,.dsh-persona-chat button.dsh-persona-chat-jump{animation:none!important}
+        .dsh-persona-chat-message>:is(.dsh-persona-chat-bubble,.dsh-persona-chat-avatar),.dsh-persona-chat .dsh-persona-chat-quoted-highlight,.dsh-persona-chat button.dsh-persona-chat-jump{animation:none!important}
         .dsh-persona-chat-message>.dsh-persona-chat-bubble{transition:none!important}
         .dsh-persona-chat button:active,.dsh-persona-chat-dock button:active{transform:none!important}
       }
