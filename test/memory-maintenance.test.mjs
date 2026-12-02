@@ -42,6 +42,47 @@ test('capacity preserves active, pinned and recent audit records and clears an e
 const agreement = {kind:'agreement',scope:'persona',personaId:'p1',content:'用户希望汇报先说结论再说细节'};
 const roomQuote = (id, quote, complete=true) => ({eventId:id,quote,complete,source:'message',sessionId:'room:x'});
 
+for (const scope of [{scope:'shared'}, {scope:'persona', personaId:'p1'}, {scope:'session', sessionId:'work'}]) {
+  test(`expired ${scope.scope} entries allow the same text to be saved and reviewed again`, () => {
+    let at = 10;
+    const m = createStructuredMemory({now:() => at});
+    const active = {kind:'preference', ...scope, content:'路线写明车程'};
+    const candidate = {...active, content:'食谱标明火候'};
+    const old = m.mutate({action:'add', entry:{...active, expiresAt:11}});
+    const oldReview = m.mutate({action:'propose-add', entry:{...candidate, expiresAt:11}});
+    at = 11;
+    const fresh = m.mutate({action:'add', entry:{...active, expiresAt:20}});
+    const freshReview = m.mutate({action:'propose-add', entry:{...candidate, expiresAt:20}});
+    assert.notEqual(fresh.id, old.id);
+    assert.notEqual(freshReview.targetId, oldReview.targetId);
+    assert.throws(() => m.mutate({action:'confirm', ...oldReview}), /memory-conflict/);
+    m.mutate({action:'confirm', ...freshReview});
+    assert.deepEqual(new Set(m.select({...scope, personaId:'p1', sessionId:'work'}).map(e => e.id)), new Set([fresh.id, freshReview.targetId]));
+    assert.equal(m.capacity().cleanable, 2);
+    m.mutate({action:'cleanup', revision:m.revision()});
+    assert.deepEqual(m.snapshot().entries.map(e => e.id), [fresh.id, freshReview.targetId]);
+  });
+}
+
+test('a new bubble can save the same expired fact indefinitely with its own evidence', () => {
+  let at = 10;
+  const m = createStructuredMemory({now:() => at});
+  const content = '我家猫叫红豆。';
+  const save = (eventId, expiresAt) => m.rememberChat({
+    entry:{kind:'user-fact', scope:'persona', personaId:'p1', content, expiresAt},
+    evidence:{...roomQuote(eventId,content), at},
+  });
+  const old = save('then#0', 11);
+  at = 12;
+  const fresh = save('now#0', null);
+  m.restore(m.snapshot());
+  const [selected] = m.select({purpose:'chat', sessionId:'room:new', personaId:'p1', audiencePersonaId:'p1', text:'我家猫叫什么'});
+  assert.notEqual(selected.id, old.id);
+  assert.equal(selected.id, fresh.id);
+  assert.equal(selected.expiresAt, null);
+  assert.deepEqual(selected.evidence.map(ref => ref.eventId), ['now#0']);
+});
+
 test('a merge using another bubble verbatim takes the speaking date from that bubble', () => {
   const now = Date.UTC(2026, 11, 1), memory = createStructuredMemory({now:()=>now});
   const save = (id, color, at) => {
@@ -54,6 +95,23 @@ test('a merge using another bubble verbatim takes the speaking date from that bu
   const context = chatMemoryContext(merged, createChatTimeContext(null, now));
   assert.equal(context.timeBasis,'发言时间');
   assert.equal(context.when,'13 天前');
+});
+
+test('merge retains the chosen wording and its speaking date even when its evidence comes fifth', () => {
+  const now = Date.UTC(2026, 11, 1), memory = createStructuredMemory({now:() => now});
+  const entry = {...agreement, kind:'episode', content:'今天整理玄关时我把雨靴放在门边的蓝柜子里。'};
+  let old;
+  for (let i = 0; i < 4; i++) old = memory.rememberChat({entry, evidence:{...roomQuote('old' + i, entry.content), at:Date.UTC(2026, 6, 8)}});
+  const desired = entry.content.replace('蓝','绿');
+  const newer = memory.rememberChat({entry:{...entry, content:desired}, evidence:{...roomQuote('new',desired), at:Date.UTC(2026, 10, 18)}});
+  const merged = memory.mutate({action:'merge', keep:old.id, refs:[old,newer], content:desired});
+  memory.restore(memory.snapshot());
+  const kept = memory.snapshot().entries.find(e => e.id === merged.id);
+  assert.equal(kept.evidence.length, 4);
+  assert.ok(kept.evidence.some(e => e.eventId === 'new'));
+  assert.deepEqual(chatMemoryContext(kept, createChatTimeContext(null, now)), {
+    kind:'episode', content:desired, source:'用户聊天原话', when:'13 天前', timeBasis:'发言时间',
+  });
 });
 
 test('mixed chat and manual agreements have separate merge groups and a direct merge leaves both untouched',()=>{

@@ -97,6 +97,39 @@ test('a matching experience fits the character budget even with long standing pr
   assert.ok(entries.reduce((sum,e) => sum + e.content.length, 0) <= 600);
 });
 
+for (const pressure of ['count', 'characters']) for (const protectedBy of ['pin','question']) {
+  test(`topic reservation under ${pressure} pressure keeps a shared preference protected by ${protectedBy}`, () => {
+    let at = 100;
+    const m = createStructuredMemory({now:() => at++});
+    const add = (kind, scope, content) => m.mutate({action:'add', entry:{kind, scope, personaId:'p', content}});
+    const text = '用中文告诉我我家猫叫什么名字';
+    const instruction = protectedBy === 'pin' ? '车票写明价格' : '用中文回答';
+    const shared = add('preference','shared', pressure === 'count' ? instruction : instruction.repeat(5));
+    if (protectedBy === 'pin') m.mutate({action:'pin', id:shared.id, version:shared.version, pinned:true});
+    const words = pressure === 'count' ? ['食谱','片长','歌单','路程'] : ['食谱','片长','歌单'];
+    const persona = words.map(word => add('preference','persona', pressure === 'count' ? word : word.repeat(85)));
+    const content = '我家的猫叫红豆。';
+    const topic = add('user-fact','persona', pressure === 'count' ? content : content.repeat(10));
+    const {entries, omitted} = m.selection({purpose:'chat', personaId:'p', audiencePersonaId:'p', text});
+    assert.deepEqual(entries.map(e => e.id), [...persona.slice(1).reverse().map(e => e.id), shared.id, topic.id]);
+    assert.ok(omitted.some(e => e.id === persona[0].id && e.reason === (pressure === 'count' ? 'limit' : 'budget')));
+  });
+}
+
+test('a topic too long alongside protected preferences leaves the remaining budget available', () => {
+  const m = createStructuredMemory();
+  const context = {kind:'preference', scope:'persona', personaId:'p'};
+  const prefs = ['歌单','食谱','路程'].map((word,i) => {
+    const e = m.mutate({action:'add', entry:{...context, content:word.repeat(i === 2 ? 30 : 115)}});
+    if (i < 2) m.mutate({action:'pin', id:e.id, version:e.version, pinned:true});
+    return e;
+  });
+  const topic = m.mutate({action:'add', entry:{...context, kind:'episode', content:'铜铃花窗'.repeat(45)}});
+  const result = m.selection({purpose:'chat', personaId:'p', text:'铜铃花窗'});
+  assert.deepEqual(new Set(result.entries.map(e => e.id)), new Set(prefs.map(e => e.id)));
+  assert.ok(result.omitted.some(e => e.id === topic.id && e.reason === 'budget'));
+});
+
 test('short English tags require whole tokens even next to Chinese words',()=>{
   const entry={content:'一次课外活动',tags:['AI','go','ui'],evidence:[]};
   assert.deepEqual(memoryRelevance(entry,recallQuery('again good build')),{score:0,tag:false});

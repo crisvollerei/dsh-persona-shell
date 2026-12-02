@@ -366,9 +366,12 @@
         active: '使用中', candidate: '待核对', superseded: '已替代', rejected: '已忽略', retracted: '已撤销',
         chat:'聊天室原话',manual: '手动记录', explicit: '用户明确表达', model: '后台整理', legacy: '旧版迁移', correction: '已确认更正' };
       const personaName = (id) => presets.find((p) => p.id === id)?.name ?? '已移除的人格';
+      const isRoom = id => typeof id === 'string' && (id.startsWith('room:') || /^chat:[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/iu.test(id));
+      const channel = e => e.origin === 'chat' ? 'chat-message'
+        : e.chatOnly === true || Object.hasOwn(dailyMemoryKinds, e.kind) || isRoom(e.sessionId) ? 'chat-settings' : 'general';
       const scopeLabel = (entry) => entry.scope === 'shared' ? '所有人格共享'
         : entry.scope === 'persona' ? '仅 ' + personaName(entry.personaId)
-        : (entry.sessionId?.startsWith('room:')||/^chat:[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/iu.test(entry.sessionId)?'房间 · '+(rooms.find(r=>r.id===entry.sessionId)?.name??data?.roomNames?.[entry.sessionId]??'已移除房间')
+        : (isRoom(entry.sessionId)?'房间 · '+(rooms.find(r=>r.id===entry.sessionId)?.name??data?.roomNames?.[entry.sessionId]??'已移除房间')
           : '会话 · '+(data?.sessionTitles?.[entry.sessionId]??(entry.sessionId===data?.sessionId?'当前会话':String(entry.sessionId).slice(0, 32))))
           + (entry.personaId ? ' · 仅 ' + personaName(entry.personaId) : ' · 角色共享');
       const errorText = (code) => ({
@@ -447,7 +450,8 @@
         || (entry.scope === 'session' && entry.sessionId === data?.sessionId
           && (!entry.personaId || entry.personaId === data?.activePersonaId));
       const live = (entry) => entry.status === 'active' && (entry.expiresAt === null || entry.expiresAt > Date.now());
-      const matches=e=>(!kindFilter||kindFilter===e.kind)&&(!query||[e.content,...(e.tags??[])].join(' ').toLowerCase().includes(query.trim().toLowerCase()));
+      const matchesQuery=e=>[e.content,...(e.tags??[])].join(' ').toLowerCase().includes(query.trim().toLowerCase());
+      const matches=e=>(!kindFilter||kindFilter===e.kind)&&matchesQuery(e);
       const all = scopePending ? [] : (data?.entries ?? []).filter(e=>scoped(e)&&matches(e));
       const pending = scopePending ? [] : (data?.operations ?? []).filter((op) => op.status === 'pending' && scoped(op.target) && matches(op.target));
       const adoptionIds = new Set(pending.filter((op) => op.kind === 'accept').map((op) => op.targetId));
@@ -475,7 +479,7 @@
         const target = data.entries.find((e) => e.id === op.targetId);
         const currentConflicts = target && op.kind === 'accept' ? data.entries.filter((e) => e.id !== target.id && live(e)
           && e.kind === target.kind && e.key === target.key && e.scope === target.scope
-          && e.personaId === target.personaId && e.sessionId === target.sessionId && (e.origin==='chat')===(target.origin==='chat')).map((e) => ({ id: e.id, version: e.version })) : [];
+          && e.personaId === target.personaId && e.sessionId === target.sessionId && channel(e)===channel(target)).map((e) => ({ id: e.id, version: e.version })) : [];
         const stale = !target || target.version !== op.targetVersion
           || (target.expiresAt !== null && target.expiresAt <= Date.now())
           || (op.kind === 'accept' && JSON.stringify(currentConflicts) !== JSON.stringify(op.conflicts));
@@ -581,9 +585,13 @@
           h('button', { type: 'button', style: primaryButtonStyle, disabled: busy || scopePending || !manual.content.trim()
             || (manual.scope === 'room' && !rooms.some(r=>r.id===manual.roomId)) || (manual.scope === 'session' && !data?.sessionId) || (manual.scope === 'shared' && ['agreement', 'episode'].includes(manual.kind)),
             onClick: async () => {
-              if (await write({ action: 'propose-add', entry: { kind: manual.kind, content: manual.content, ...scopeFields(manual.scope), ...memoryMetadata(manual) } })) {
+              const added = { kind: manual.kind, content: manual.content, ...scopeFields(manual.scope), ...memoryMetadata(manual) };
+              if (await write({ action: 'propose-add', entry: added })) {
                 const next = { ...manual, content: '' }; setManual(next); keepDraft(memoryAddDrafts, draftKey, next);
-                if(manual.scope==='room')setFilter('all');setView('pending');
+                if (!scoped(added)) setFilter('all');
+                if (kindFilter && kindFilter !== added.kind) setKindFilter('');
+                if (!matchesQuery(added)) setQuery('');
+                setView('pending');
               }
             } }, '预览新记忆')),
         h('p', { style: hintStyle }, manual.scope === 'shared' ? '这条内容会供所有人格使用。'

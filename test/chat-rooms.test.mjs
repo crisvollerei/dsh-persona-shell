@@ -40,6 +40,21 @@ test('recipient changes retain one shared timeline and cannot relabel pending or
   await assert.rejects(chat.send({roomId:room.id,personaId:'stranger',name:'外人',content:'不应调用',requestId:'bad',revision:4}),/not-member/);
 });
 
+test('queued room edits validate and retire jobs against consecutive committed audiences',async()=>{
+  const writing=Promise.withResolvers(),release=Promise.withResolvers(),transitions=[];
+  let paused=false;
+  const chat=createPersonaChat({persist:async()=>{if(paused){writing.resolve();await release.promise;}}});
+  const room=await create(chat);
+  paused=true;
+  const update=(configRevision,memberIds)=>chat.update({roomId:room.id,epoch:0,configRevision,memberIds},{
+    validate(previous){assert.deepEqual(previous.memberIds,configRevision===0?['whale','dragon']:['whale']);},
+    onUpdated(previous,current){transitions.push([previous.memberIds,current.memberIds]);}
+  });
+  const shrink=update(0,['whale']);await writing.promise;
+  const expand=update(1,['whale','dragon']);release.resolve();await Promise.all([shrink,expand]);
+  assert.deepEqual(transitions,[[['whale','dragon'],['whale']],[['whale'],['whale','dragon']]]);
+});
+
 test('room edits retain historical speakers, reject stale saves and validate the member limit',async()=>{
   const chat=createPersonaChat(),room=await create(chat),first=await send(chat,room);await finish(chat,first);
   const changed=await chat.update({roomId:room.id,revision:2,epoch:0,name:'新标题',memberIds:['dragon']});

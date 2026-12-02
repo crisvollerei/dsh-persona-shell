@@ -16,6 +16,10 @@ async function eventually(check) {
 function proposal(source) {
   return {eventId:source.id,quote:source.text,content:source.text,kind:'user-preference',scope:source.scope};
 }
+async function discover(f,room) {
+  const state=await roomState(f,room);
+  return f.request('chat/memory',{action:'discover',room:room.roomId,generation:state.room.generation,scopeKey:state.scopeKey,referenceRevision:state.room.referenceRevision??0});
+}
 
 for (const initiallyEnabled of [false,true]) test('collection requires uninterrupted opt-in from admission through the saved input, initially '+initiallyEnabled,async t=>{
   let waiting=false, target=false,release;
@@ -90,10 +94,18 @@ for (const change of ['collection','members','read','global','clear','dispose'])
   else if (change==='clear') await f.request('chat',{...room,action:'clear',personaId:whale,revision:state.room.revision,epoch:state.epoch});
   else await settings(f,room,change==='members'?{memberIds:[whale]}:change==='read'?{memoryRead:false}:{memoryCollect:false});
   assert.equal(signal.aborted,true);release();await flush();
-  if (change!=='dispose') assert.deepEqual((await f.request('memory')).value.entries,[]);
+  if (change==='dispose') return;
+  assert.deepEqual((await f.request('memory')).value.entries,[]);
+  if (change==='global') await f.request('settings',{memory:true});
+  if (change==='collection') await settings(f,room,{memoryCollect:true});
+  const newId=change==='clear'?'late':'new-policy';
+  await roomSend(f,room,whale,'我喜欢绿色的纸',newId);await settledRoom(f,room);
+  await eventually(async()=>(await f.request('memory')).value.entries.length===1);
+  const sources=f.calls.filter(memoryPrompt).map(call=>JSON.parse(call.messages[0].content[0].text).sources.map(s=>[s.id,s.text]));
+  assert.deepEqual(sources,[[['late#0','我喜欢用蓝色的钢笔']],[[newId+'#0','我喜欢绿色的纸']]]);
 });
 
-test('broadcast proposals remain room candidates and a mis-scoped proposal is consumed once even after restart', async t=>{
+test('broadcast proposals remain room candidates and a rejected model response stays discoverable after restart', async t=>{
   let invalid=false;
   const batches=[];
   function script(options) {
@@ -113,7 +125,126 @@ test('broadcast proposals remain room candidates and a mis-scoped proposal is co
   await f.dispose();
   const reopened=fixture(t,{runtime,script,storage:f.storage});await reopened.ready();
   const state=await roomState(reopened,room);
-  const discover=await reopened.request('chat/memory',{action:'discover',room:room.roomId,generation:state.room.generation,scopeKey:state.scopeKey,referenceRevision:state.room.referenceRevision??0});
-  assert.deepEqual(discover.value,{count:0});assert.equal(batches.length,2);
-  assert.equal((await reopened.request('memory')).value.entries.length,1);
+  assert.equal(state.room.turns.find(t=>t.id==='one').memoryScannedParts,undefined);
+  invalid=false;
+  assert.deepEqual((await discover(reopened,room)).value,{count:1});
+  assert.deepEqual(batches[2].map(s=>s.id),['one#0']);
+  assert.deepEqual((await discover(reopened,room)).value,{count:0});
+  assert.equal(batches.length,3);
+});
+
+test('manual discovery can find an agreement on a bubble already scanned for daily facts',async t=>{
+  const f=fixture(t,{runtime,script(options){
+    if (!memoryPrompt(options)) return reply();
+    const {sources}=JSON.parse(options.messages[0].content[0].text);
+    return jsonReply({entries:options.system.includes('kind 可用 agreement') ? [{...proposal(sources[0]),kind:'agreement'}] : []});
+  }});
+  await f.ready();await f.request('settings',{memory:true});
+  const room=await newRoom(f,[whale]);await settings(f,room,{memoryCollect:true});
+  await roomSend(f,room,whale,'我们约好每周三碰面','meet');await settledRoom(f,room);
+  await eventually(async()=>(await roomState(f,room)).room.turns.find(t=>t.id==='meet')?.memoryScannedParts?.includes(0));
+  assert.deepEqual((await f.request('memory')).value.entries,[]);
+  assert.deepEqual((await discover(f,room)).value,{count:1});
+  assert.equal((await f.request('memory')).value.entries[0].kind,'agreement');
+});
+
+for (const failure of ['new-input','stream','memory-save','receipt-save']) test('unfinished background collection can resume on new input after '+failure,async t=>{
+  const batches=[];
+  let firstSignal,release,failedWrite=false;
+  const gate=new Promise(resolve=>{release=resolve;});t.after(release);
+  const storage=domain(undefined,{beforePut(id,value){
+    if (!failedWrite && (failure==='memory-save' && id==='structuredMemory' && value.entries.some(entry=>entry.evidence.some(e=>e.eventId==='first#0'))
+      || failure==='receipt-save' && id==='personaChats' && value.rooms.some(room=>room.turns.some(turn=>turn.id==='first' && turn.memoryScannedParts?.length)))) {
+      failedWrite=true;throw Error('disk');
+    }
+  }});
+  const f=fixture(t,{runtime,storage,script(options){
+    if (!memoryPrompt(options)) return reply();
+    const {sources}=JSON.parse(options.messages[0].content[0].text);
+    batches.push(sources.map(s=>s.id));
+    if (batches.length===1) {
+      firstSignal=options.signal;
+      if (failure==='new-input') return (async function*(){await gate;yield* jsonReply({entries:sources.map(proposal)});})();
+      if (failure==='stream') return (async function*(){yield {type:'error'};})();
+    }
+    return jsonReply({entries:sources.map(proposal)});
+  }});
+  await f.ready();await f.request('settings',{memory:true});
+  const room=await newRoom(f,[whale]);await settings(f,room,{memoryCollect:true});
+  await roomSend(f,room,whale,'我喜欢黑色墨水','first');await settledRoom(f,room);
+  await eventually(()=>firstSignal && (!failure.endsWith('-save') || failedWrite));await flush();
+  assert.deepEqual(batches,[['first#0']]);
+  assert.equal((await roomState(f,room)).room.turns.find(t=>t.id==='first').memoryScannedParts,undefined);
+  assert.deepEqual((await f.request('memory')).value.entries,[]);
+  await roomSend(f,room,whale,'我喜欢用钢笔','second');
+  if (failure==='new-input') assert.equal(firstSignal.aborted,true);
+  release();await settledRoom(f,room);
+  await eventually(async()=>(await f.request('memory')).value.entries.length===2);
+  assert.deepEqual(batches,[['first#0'],['first#0','second#0']]);
+  const state=await roomState(f,room);
+  assert.deepEqual(state.room.turns.filter(t=>t.phase==='anchor').map(t=>t.memoryScannedParts),[[0],[0]]);
+});
+
+for (const mode of ['new','policy-changed','already-saved']) test('retry-input collects only newly committed owner bubbles under uninterrupted opt-in: '+mode,async t=>{
+  const batches=[];
+  let failed=false,retrying=false,saving=false,release;
+  const gate=new Promise(resolve=>{release=resolve;});t.after(release);
+  const storage=domain(undefined,{async beforePut(id,value){
+    if (!failed && (mode==='already-saved' ? id==='chatInputQueue' && value.receipts.some(r=>r.requestId==='retry' && r.completed)
+      : id==='personaChats' && value.rooms.some(r=>r.turns.some(t=>t.id==='retry')))) {
+      failed=true;throw Error('disk');
+    }
+    if (mode==='policy-changed' && retrying && id==='chatInputQueue') {saving=true;await gate;}
+  }});
+  const f=fixture(t,{runtime,storage,script(options){
+    if (!memoryPrompt(options)) return reply();
+    const {sources}=JSON.parse(options.messages[0].content[0].text);batches.push(sources.map(s=>s.id));
+    return jsonReply({entries:sources.map(proposal)});
+  }});
+  await f.ready();await f.request('settings',{memory:true});
+  const room=await newRoom(f,[whale]);
+  await roomSend(f,room,whale,'我日常使用黑色墨水','retry');
+  const failedState=await eventually(async()=>{const state=await roomState(f,room);return state.queuedInputs[0]?.status==='failed' && state;});
+  await settings(f,room,{memoryCollect:true});
+  retrying=true;
+  const retry=f.request('chat',{action:'retry-input',...room,personaId:whale,requestId:'retry',epoch:failedState.epoch});
+  if (mode==='policy-changed') {
+    await eventually(()=>saving);await settings(f,room,{memoryCollect:false});await settings(f,room,{memoryCollect:true});release();
+  }
+  assert.equal((await retry).status,200);await settledRoom(f,room);await flush();
+  if (mode==='new') await eventually(async()=>(await f.request('memory')).value.entries.length===1);
+  assert.deepEqual(batches,mode==='new'?[['retry#0']]:[]);
+});
+
+test('retrying a restored failed input batch admits each unpublished bubble with its own evidence',async t=>{
+  let failAnchor=true,speaking=false,release;
+  const gate=new Promise(resolve=>{release=resolve;});t.after(release);
+  const storage=domain(undefined,{beforePut(id,value){
+    if (failAnchor && id==='personaChats' && value.rooms.some(room=>room.turns.some(turn=>turn.id==='ink'))) {
+      failAnchor=false;throw Error('disk');
+    }
+  }});
+  const f=fixture(t,{runtime,storage,script(){speaking=true;return (async function*(){await gate;yield* reply();})();}});
+  await f.ready();await f.request('settings',{memory:true});
+  const room=await newRoom(f,[whale]);
+  await roomSend(f,room,whale,'等一下','initial');await eventually(()=>speaking);
+  await roomSend(f,room,whale,'我喜欢用褐色墨水','ink');
+  await roomSend(f,room,whale,'我喜欢用方格纸','paper');
+  const queued=(await roomState(f,room)).queuedInputs[0];
+  assert.deepEqual(queued.parts.map(part=>part.id),['ink','paper']);
+  release();await eventually(async()=>(await roomState(f,room)).queuedInputs[0]?.status==='failed');
+  await f.dispose();
+
+  const reopened=fixture(t,{runtime,storage,script(options){
+    if (!memoryPrompt(options)) return reply();
+    const {sources}=JSON.parse(options.messages[0].content[0].text);
+    return jsonReply({entries:sources.map(proposal)});
+  }});
+  await reopened.ready();
+  const ctx=(await reopened.request('chat-context',{action:'open',roomId:room.roomId,viewer:'reopened',sequence:1,sessionId:'work'})).value;
+  const changed=await settings(reopened,room,{memoryCollect:true});assert.equal(changed.status,200);
+  const retry=await reopened.request('chat',{action:'retry-input',roomId:room.roomId,contextKey:ctx.id+':'+ctx.revision,personaId:whale,requestId:'ink',epoch:changed.value.epoch});
+  assert.equal(retry.status,200);await settledRoom(reopened,room);
+  const entries=await eventually(async()=>{const {entries}= (await reopened.request('memory')).value;return entries.length===2 && entries;});
+  assert.deepEqual(entries.map(e=>[e.evidence[0].eventId,e.evidence[0].quote]).sort(),[['ink#0','我喜欢用褐色墨水'],['ink#1','我喜欢用方格纸']]);
 });

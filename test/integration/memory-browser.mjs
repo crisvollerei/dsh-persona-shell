@@ -165,6 +165,7 @@ try {
   await page.getByRole('button', { name: '确认采用', exact: true }).click(); await status('已确认');
   await page.locator('[data-settings-fold="memory-add"] > summary').click();
   const draft = page.getByLabel('新增记忆内容'); await draft.fill('称呼我为阿晴');
+  await page.getByLabel('筛选记忆').selectOption('room:weekend');
   failNext = true; await page.getByRole('button', { name: '预览新记忆', exact: true }).click(); await status('保存失败');
   assert.equal(await draft.inputValue(), '称呼我为阿晴');
   await page.getByRole('button', { name: '预览新记忆', exact: true }).click(); await page.getByRole('button', { name: '确认采用', exact: true }).waitFor();
@@ -251,6 +252,17 @@ try {
   await imported.getByRole('button',{name:'核对并采用'}).click();await review.getByText('个人事实 · 所有人格共享').waitFor();
   await review.getByRole('button',{name:'确认采用'}).click();await status('已确认');await view('使用中');
   await imported.getByText('个人事实 · 使用中').waitFor();
+  const roomPref = backupSource.mutate({action:'add',entry:{kind:'preference',scope:'session',sessionId:'room:gone',content:'请用中文回复。'}});
+  const general = add(roomPref.content,'dragon');
+  const backup = exportAssets({presets:[],entries:[roomPref],rooms:[{id:'room:gone',name:'旧房间'}]},{type:'memory'});
+  const [chatOnly] = planAssetImport(backup,{rooms:[],entries:memory.snapshot().entries,presets:[{id:'dragon'}],limit:8},'dragon').additions;
+  assert.equal(chatOnly.chatOnly,true);
+  const saved = memory.snapshot(); memory.restore({...saved,entries:[...saved.entries,chatOnly]});
+  await page.getByRole('button',{name:'刷新记忆',exact:true}).click(); await view('待确认');
+  await page.getByLabel('筛选类型').selectOption('preference');
+  await row(chatOnly.id).getByRole('button',{name:'核对并采用'}).click();
+  await review.getByRole('button',{name:'确认采用'}).click({timeout:3000}); await status('已确认');
+  assert.equal(memory.versionStatus(general.id),'active'); assert.equal(memory.versionStatus(chatOnly.id),'active');
   assert.deepEqual(errors, []); assert.deepEqual(external, []);
   console.log(JSON.stringify({ result: 'passed', cases: ['confirmation-first', 'exact evidence', 'save retry', 'retract without inverse',
     'dismiss without changes', 'candidate provenance', 'manual add review', 'private isolation', 'history', 'keyboard', 'light/dark/mobile',

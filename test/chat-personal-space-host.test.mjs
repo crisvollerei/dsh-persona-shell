@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { fixture, whale, dragon, newRoom, roomState, roomSend, settledRoom, readChatInput } from './helpers/persona-chat-host.mjs';
+import { fixture, whale, dragon, newRoom, roomState, roomSend, settledRoom, readChatInput, reply } from './helpers/persona-chat-host.mjs';
 
 async function ok(response) {
   const {status, value} = await response;
@@ -37,6 +37,10 @@ test('a drink preference survives a cold Host and follows its persona only in pr
 
   const f = fixture(t, {storage:first.storage});
   await f.ready();
+  const settings = await ok(f.request('memory'));
+  const restored = settings.entries.find(e => e.id === entry.id);
+  assert.equal(restored.sessionId, null);
+  assert.equal(settings.roomNames[restored.evidence[0].sessionId], 'tea-source');
   const owner = await ask(f, [whale], 'later', question);
   assert.deepEqual(owner.records.map(e => [e.kind,e.content]), [['user-preference',tea]]);
   const ledger = await ok(f.request('chat-references?room='+encodeURIComponent(owner.state.room.id)));
@@ -51,4 +55,34 @@ test('a drink preference survives a cold Host and follows its persona only in pr
   assert.deepEqual(after.records.map(e=>e.content), [revised]);
   await ok(f.request('chat/memory', {...source, action:'retract', id:entries[0].id, version:entries[0].version, statement:'忘掉我的饮料口味。'}));
   assert.deepEqual((await ask(f, [whale], 'forgotten', question)).records, []);
+});
+
+for (const change of ['expand', 'expire']) test(`a private reply cannot commit if its memory becomes unavailable during generation: ${change}`, async t => {
+  const started = Promise.withResolvers(), finish = Promise.withResolvers();
+  const clock = Date.now;
+  let offset = 0;
+  t.mock.method(Date, 'now', () => clock() + offset);
+  const fact = '我家的猫叫红豆。';
+  const f = fixture(t, {config:{memory:true}, script:options => (async function* () {
+    started.resolve(readChatInput(options).personalContext);
+    await finish.promise;
+    yield* reply(['你家的猫叫红豆。']);
+  })()});
+  await f.ready();
+  const expiresAt = Date.now() + 86400000;
+  await ok(f.request('memory', {action:'add', entry:{kind:'user-fact',scope:'persona',personaId:whale,content:fact,expiresAt}}));
+  const binding = await newRoom(f,[whale],'私聊');
+  await ok(roomSend(f,binding,whale,'我家的猫叫什么名字？'));
+  try {
+    assert.deepEqual((await started.promise).map(e=>e.content), [fact]);
+    const {room, epoch} = await roomState(f, binding);
+    await ok(f.request('chat-rooms',{action:'update',roomId:room.id,configRevision:room.configRevision,epoch,
+      ...(change==='expand'?{memberIds:[whale,dragon]}:{name:'改了名的私聊'})}));
+    assert.equal(f.calls[0].signal.aborted, change==='expand', 'only widening the audience should interrupt the stream');
+    if(change==='expire') offset = 86400001;
+  } finally { finish.resolve(); }
+  const state = await settledRoom(f,binding);
+  const turns = state.room.turns.filter(turn=>turn.phase!=='anchor');
+  assert.ok(turns.some(turn=>turn.status==='cancelled'));
+  assert.ok(turns.every(turn=>!turn.assistant.includes('你家的猫叫红豆。')));
 });

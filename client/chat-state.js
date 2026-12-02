@@ -1,4 +1,6 @@
     const chatUpdates = new Set();
+    const chatMemoryUpdates = new Set();
+    const notifyChatMemoryChanged = () => { for (const update of chatMemoryUpdates) update(); };
     const chatProfileUpdates = new Set();
     const chatUserAddressState={draft:null,saving:false,notice:''},chatUserAddressListeners=new Set();
     let chatUserAddressDraftVersion=0;
@@ -294,7 +296,6 @@
       .dsh-persona-chat{transition:width 210ms cubic-bezier(.2,.8,.2,1),height 210ms cubic-bezier(.2,.8,.2,1)}
       .dsh-persona-chat .dsh-persona-chat-compose textarea{transition:height 190ms ease,border-color 120ms ease,box-shadow 120ms ease}
       .dsh-persona-chat :is(button,select):not(:where(.dsh-persona-chat-body *)),.dsh-persona-chat-dock button{transition:background-color 120ms ease,border-color 120ms ease,color 120ms ease,box-shadow 120ms ease,opacity 120ms ease}
-      .dsh-persona-chat-info[role=dialog]{max-height:min(52vh,55%);box-sizing:border-box;overflow-y:auto;overscroll-behavior:contain}
       .dsh-persona-chat :is(.dsh-persona-work-draft,.dsh-persona-chat-room-panel,.dsh-persona-chat-appearance,.dsh-persona-chat-sources),.dsh-persona-chat-info[role=group]{animation:dsh-chat-panel-in 160ms ease-out}
       .dsh-persona-chat-message[data-arriving=true],.dsh-persona-chat-typing{animation:dsh-chat-message-in 170ms ease-out}
       @media(prefers-reduced-motion:reduce){
@@ -368,6 +369,7 @@
       .dsh-persona-chat-message:hover>.dsh-persona-chat-quote-action,.dsh-persona-chat-message:focus-within>.dsh-persona-chat-quote-action{opacity:1;pointer-events:auto}
       .dsh-persona-chat .dsh-persona-chat-quote-action[data-bookmarked=true]{opacity:1;pointer-events:auto;color:var(--chat-brand)}
       .dsh-persona-chat-bookmarks,.dsh-persona-chat-bookmarks form,.dsh-persona-chat-bookmarks label{display:grid;gap:6px;min-width:0;overflow-wrap:anywhere}
+      .dsh-persona-chat-info[role=dialog]{min-height:0;max-height:min(52dvh,55%);flex-shrink:1;box-sizing:border-box;overflow-y:auto;overscroll-behavior:contain}
       .dsh-persona-chat-bookmarks>section{min-width:0;padding-block:5px;border-top:1px solid var(--chat-border)}
       .dsh-persona-chat-bookmarks small{color:var(--chat-muted)}.dsh-persona-chat-bookmarks p{margin:3px 0 6px;white-space:pre-wrap}
       .dsh-persona-chat-bookmarks :is(textarea,input){width:100%;box-sizing:border-box}.dsh-persona-chat-bookmarks>button{justify-self:start}
