@@ -121,6 +121,7 @@ const browser = await chromium.launch({ headless: true, ...(values.executable ? 
 const cleanup=[];
 try {
   const page = await browser.newPage({ viewport: { width: 1100, height: 1000 } });
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
   const backupSource=fixture({after:fn=>cleanup.push(fn)}),backupTarget=fixture({after:fn=>cleanup.push(fn)});
   await Promise.all([backupSource.ready(),backupTarget.ready()]);await backupSource.request('settings',{memory:true});
   const b=await newRoom(backupSource,[whale]);await roomSend(backupSource,b,whale,'我们一起看过烟花','backup-source');const {room}=await settledRoom(backupSource,b);
@@ -145,6 +146,13 @@ try {
     + 'font-family:"Segoe UI","Microsoft YaHei",sans-serif}#app{max-width:880px;margin:auto}button{font:inherit}'
     + '@media(max-width:600px){body{padding:16px}}'
     + '</style></head><body><main id="app"></main></body></html>');
+  await page.evaluate(() => {
+    window.settingsReveals = [];
+    document.addEventListener('animationstart', event => {
+      if (event.animationName === 'dsh-settings-reveal') window.settingsReveals.push(
+        event.target.dataset.settingsPanel || event.target.parentElement?.dataset.settingsFold || event.target.className);
+    });
+  });
   await page.addScriptTag({ content: bundle });
   for(const message of ['暂时无法读取设置，请重试。','设置未能读取。请重新连接 DSH 后重试。','设置未能读取。请重新连接 DSH 后重试。','暂时无法读取设置，请重试。']){
     await page.getByText(message,{exact:true}).waitFor();
@@ -181,6 +189,7 @@ try {
   assert.equal(await cat.locator('img').evaluate(i=>getComputedStyle(i).objectPosition),'50% 7%');
   // Changing the active card may change its status, never its slot or the size of its neighbours.
   const cards=page.locator('.dsh-persona-preset');
+  await page.getByRole('tabpanel').evaluate(el => Promise.all(el.getAnimations().map(animation => animation.finished)));
   const geometry=()=>cards.evaluateAll(nodes=>nodes.map(el=>{
     const b=el.getBoundingClientRect(),grid=el.parentElement.getBoundingClientRect();
     return [el.dataset.presetId, b.x-grid.x, b.y-grid.y, b.width, b.height];
@@ -791,9 +800,15 @@ try {
   await fold('memory-add').locator(':scope > summary').click();
   const memoryDraft = page.getByRole('textbox', { name: '新增记忆内容' });
   await memoryDraft.fill('这个草稿在折叠后依然保留');
+  await page.waitForFunction(() => window.settingsReveals.includes('memory-add'));
+  await page.emulateMedia({ reducedMotion: 'reduce' });
   await tab('人格');
   await tab('记忆');
+  assert.equal(await page.getByRole('tabpanel').evaluate(el=>getComputedStyle(el).animationName),'none');
+  assert.equal(await fold('memory-add').locator(':scope > .dsh-persona-fold-body').evaluate(el=>getComputedStyle(el).animationName),'none');
+  assert.equal(await page.getByRole('tab',{name:'记忆',exact:true}).evaluate(el=>getComputedStyle(el,'::after').transitionDuration),'0s');
   assert.equal(await memoryDraft.inputValue(), '这个草稿在折叠后依然保留');
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
   await capture('settings-memory-open', 1100, 'light');
   await capture('settings-memory-mobile', 390, 'light');
   await tab('外观');
@@ -910,6 +925,9 @@ try {
   await backup.getByRole('button',{name:'预览导入'}).click();await backup.getByText(/跳过重复 1/).waitFor();
   await page.getByRole('tab',{name:'记忆',exact:true}).click();await page.getByLabel('筛选记忆').selectOption('all');
   await page.getByRole('button',{name:/^待确认 /}).click();await page.locator('[data-memory-id="'+restored.id+'"]').waitFor();
+  for (const area of ['persona','rewrite','chat','memory','appearance','usage','advanced','dsh-persona-memory-list']) {
+    assert.ok(await page.evaluate(area => window.settingsReveals.includes(area), area), `${area} shows entry feedback`);
+  }
   assert.deepEqual(errors, []); assert.deepEqual(external, []);
   console.log(JSON.stringify({ result: 'passed', initialHeight, defaultVisibleEditors: 0,
     cases: ['delayed persistence acknowledgement', 'applied settings failure and empty-patch retry', 'pending and memory-only feedback', 'final-only process dependencies preserve choices', 'initial settings 503/auth/network failures and explicit read retry', 'provider discovery waits for authenticated settings', '200 metadata error and manual catalogue/list retry', 'progressive disclosure', 'colloquial report default, autosave and retry', 'failed save retains hidden draft', 'generated preset retry',

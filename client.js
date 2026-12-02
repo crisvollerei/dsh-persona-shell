@@ -541,7 +541,7 @@ window.__ModuleLoader__.load({
 }
     // END GENERATED CHAT PALETTE
 
-const CLIENT_BUILD = 2026120204;
+const CLIENT_BUILD = 2026120301;
 
     // --- host data -----------------------------------------------------------
 
@@ -1001,6 +1001,14 @@ const CLIENT_BUILD = 2026120204;
       h('span', { style: { minWidth: 0, whiteSpace: 'pre-wrap' } }, notice.text));
     }
 
+    const HEADER_CONTROL_CSS = `
+      :is(.dsh-persona-header-action,[data-persona-shell="controls"]>button):focus-visible{outline:2px solid var(--dsw-alias-brand-primary,currentColor);outline-offset:-2px}
+      @media (hover:hover){.dsh-persona-header-action:enabled:hover{box-shadow:inset 0 0 0 1px currentColor}}
+      @media (prefers-reduced-motion:no-preference){
+        :is(.dsh-persona-header-action,[data-persona-shell="controls"]>button){transition:transform 110ms ease-out,box-shadow 120ms ease-out,color 120ms ease-out,border-color 120ms ease-out,background-color 120ms ease-out}
+        :is(.dsh-persona-header-action,[data-persona-shell="controls"]>button):enabled:active{transform:scale(.96)}
+      }`;
+
     /**
      * The per-session switch in the conversation header.
      *
@@ -1061,8 +1069,8 @@ const CLIENT_BUILD = 2026120204;
             ? (t?.('shell.personaSwitchFailed') ?? '保存失败')
             : (t?.('shell.personaSwitchHint') ?? '仅对当前会话生效');
 
-      return h(React.Fragment, null, h(WorkInputBridge,{sessionId,useInput,inputActions,useSessions}),h('button', {
-        type: 'button',
+      return h(React.Fragment, null, h(WorkInputBridge,{sessionId,useInput,inputActions,useSessions}), h('style',null,HEADER_CONTROL_CSS),h('button', {
+        type: 'button', className: 'dsh-persona-header-action',
         role: 'switch',
         'aria-checked': enabled,
         title,
@@ -1088,8 +1096,8 @@ const CLIENT_BUILD = 2026120204;
           opacity: pending ? 0.6 : 1,
         },
       }, h('span', null, label), h('span', null, stateText)),
-      h('button', { type: 'button', onClick: () => setPanel(true), style: headerButtonStyle,
-        'aria-haspopup': 'dialog', title: '设置当前会话的人格、转述范围与接力' },
+      h('button', { type: 'button', className: 'dsh-persona-header-action', onClick: () => setPanel(true), style: headerButtonStyle,
+        'aria-haspopup': 'dialog', 'aria-expanded': panel, title: '设置当前会话的人格、转述范围与接力' },
         '会话设置'),
       panel ? h(ConversationPanel, { key: sessionId, sessionId, conversation, onClose: () => setPanel(false) }) : null,
       h(PersonaChatLauncher, { sessionId, conversation }));
@@ -1606,6 +1614,11 @@ const CLIENT_BUILD = 2026120204;
       .dsh-persona-chat .dsh-persona-chat-compose textarea{transition:height 190ms ease,border-color 120ms ease,box-shadow 120ms ease}
       .dsh-persona-chat :is(button,select):not(:where(.dsh-persona-chat-body *)),.dsh-persona-chat-dock button{transition:background-color 120ms ease,border-color 120ms ease,color 120ms ease,box-shadow 120ms ease,opacity 120ms ease}
       .dsh-persona-chat :is(.dsh-persona-work-draft,.dsh-persona-chat-room-panel,.dsh-persona-chat-appearance,.dsh-persona-chat-sources),.dsh-persona-chat-info[role=group]{animation:dsh-chat-panel-in 160ms ease-out}
+      @media(prefers-reduced-motion:no-preference){
+        .dsh-persona-chat :is(.dsh-persona-chat-info[role=dialog],.dsh-persona-chat-info[role=region],.dsh-persona-chat-support-menu,.dsh-persona-chat-suggest),
+        .dsh-persona-chat-compose .dsh-persona-chat-quote[data-draft=true],.dsh-persona-chat-image-drafts>div{animation:dsh-chat-panel-in 160ms ease-out}
+        .dsh-persona-chat-bookmarks form,.dsh-persona-chat-bookmarks details[open]>blockquote,.dsh-persona-chat-info[role=dialog] details[open]>label{animation:dsh-chat-surface-in 140ms ease-out}
+      }
       .dsh-persona-chat-message[data-arriving=true],.dsh-persona-chat-typing{animation:dsh-chat-message-in 170ms ease-out}
       @media(prefers-reduced-motion:reduce){
         .dsh-persona-chat,.dsh-persona-chat-dock,.dsh-persona-chat :is(button,select,textarea):not(:where(.dsh-persona-chat-body *)),.dsh-persona-chat-dock button{transition:none!important}
@@ -1964,7 +1977,7 @@ const CLIENT_BUILD = 2026120204;
       }, []);
       React.useEffect(()=>{if(sessionId)chatRuntime.foreground(sessionId);},[sessionId]);
       return h(React.Fragment, null,
-        h('button', { type: 'button', style: headerButtonStyle, 'aria-haspopup': 'dialog', 'aria-expanded':open, title:error||'打开聊天室', onClick: () => {
+        h('button', { type: 'button', className: 'dsh-persona-header-action', style: headerButtonStyle, 'aria-haspopup': 'dialog', 'aria-expanded':open, title:error||'打开聊天室', onClick: () => {
           try {chatRuntime.open(sessionId,conversation);setError('');}catch(e){setError(e.message);}
         } }, '聊天室'));
     }
@@ -2415,7 +2428,7 @@ const CLIENT_BUILD = 2026120204;
     };
     function ChatSupportMenu({id,capabilities,disabled,busy,notice,onToggle,onInsert,onClose}){
       const known=typeof capabilities?.research==='boolean'&&typeof capabilities?.reason==='boolean';
-      return h('section',{id,'aria-label':'聊天室子代理能力','aria-busy':busy,style:{padding:'8px 10px',marginBottom:7,border:'1px solid var(--chat-border)',borderRadius:8,background:'var(--chat-soft)',fontSize:12,maxHeight:'min(240px,30vh)',overflowY:'auto',overflowWrap:'anywhere'}},
+      return h('section',{id,className:'dsh-persona-chat-support-menu','aria-label':'聊天室子代理能力','aria-busy':busy,style:{padding:'8px 10px',marginBottom:7,border:'1px solid var(--chat-border)',borderRadius:8,background:'var(--chat-soft)',fontSize:12,maxHeight:'min(240px,30vh)',overflowY:'auto',overflowWrap:'anywhere'}},
         h('div',{style:{display:'flex',alignItems:'center',justifyContent:'space-between',gap:8}},h('strong',null,'子代理辅助'),h('button',{type:'button','aria-label':'收起子代理入口',onClick:onClose},'收起')),
         h('p',{style:{margin:'4px 0 7px',fontSize:11,color:'var(--chat-muted)'}},'发送消息后，成员可按需调查、推演或整理会话参考。'),
         h('div',{style:{display:'flex',flexWrap:'wrap',gap:8}},...Object.entries(chatSupportCards).filter(([id])=>id!=='summarize'||typeof capabilities?.summarize==='boolean').map(([template,card])=>{
@@ -2871,7 +2884,7 @@ const CLIENT_BUILD = 2026120204;
         .sort((a,b)=>(chatUi.get(b.id)?.visitedAt??b.at??0)-(chatUi.get(a.id)?.visitedAt??a.at??0));
       const availableMembers=room?.memberIds.filter(id=>contacts.some(p=>p.id===id&&!p.archived))??[];
       const viewingMember=availableMembers.includes(memoryMember)?memoryMember:availableMembers[0];
-      const panelView=panel?h('div',{className:'dsh-persona-chat-room-panel',role:'region','aria-label':panel==='memory'?'她记得的事':panel==='rooms'?'聊天室列表':panel==='create'?'创建聊天室':'管理聊天室'},
+      const panelView=panel?h('div',{key:panel,className:'dsh-persona-chat-room-panel',role:'region','aria-label':panel==='memory'?'她记得的事':panel==='rooms'?'聊天室列表':panel==='create'?'创建聊天室':'管理聊天室'},
         h('header',null,h('strong',null,panel==='memory'?'她记得的事':panel==='rooms'?'聊天室':panel==='create'?'新建聊天室':'房间资料与成员'),h('button',{type:'button',onClick:dismissPanel},'收起面板')),
         notice?h('p',{role:'status'},notice):null,
         panel==='edit' && data.memoryEnabled?h('div',{className:'dsh-persona-chat-room-buttons'},h('button',{type:'button',ref:memoryEntry,disabled:busy||!availableMembers.length,onClick:()=>{setNotice('');setMemoryMember(room.targetPersonaIds.find(id=>availableMembers.includes(id)));setPanel('memory');}},'她记得的事'),h('button',{type:'button',disabled:busy,onClick:discover},'整理本房近期记忆候选')):null,
@@ -3711,6 +3724,12 @@ const CLIENT_BUILD = 2026120204;
       .dsh-persona-action-note{color:var(--dsw-alias-label-secondary);font-size:12px;margin:8px 0}
       .dsh-persona-action-box{padding:12px 14px;border-radius:10px;background:var(--dsw-alias-bg-layer-2,#f6f8fb);margin:16px 0}
       .dsh-persona-action-buttons{display:flex;gap:8px;flex-wrap:wrap;margin-top:16px}
+      @media(prefers-reduced-motion:no-preference){
+        @keyframes dsh-action-enter{from{opacity:0;translate:0 4px}to{opacity:1;translate:0 0}}
+        .dsh-persona-action[data-native][open]{animation:dsh-action-enter 160ms ease-out}
+        .dsh-persona-action-surface button:not(.dsh-floating-resize):enabled{transition:background-color 120ms ease,transform 100ms ease}
+        .dsh-persona-action-surface button:not(.dsh-floating-resize):enabled:active{transform:translateY(1px)}
+      }
       @media(max-width:520px){.dsh-persona-action-surface{padding:18px}}
     `;
     function ActionDialog({ title, onClose, children }) {
@@ -3836,8 +3855,15 @@ const CLIENT_BUILD = 2026120204;
       .dsh-report-reading .rr-reading-mode button[aria-pressed=true]{background-color:color-mix(in srgb,var(--rr-accent) 10%,var(--rr-bg));box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--rr-accent) 24%,transparent)}
       .dsh-report-reading :is(.rr-head-actions,.rr-reading-mode) button:enabled:active{background-color:color-mix(in srgb,var(--rr-accent) 16%,var(--rr-bg))}
       @media(prefers-reduced-motion:no-preference){
-        .dsh-report-reading :is(.rr-head-actions,.rr-reading-mode) button:enabled{transition:background-color 120ms ease-out,box-shadow 120ms ease-out}
-        .dsh-report-reading :is(.rr-head-actions,.rr-reading-mode) button:enabled:active{transition-duration:50ms}
+        .dsh-report-reading .rr-reading-mode{position:relative;isolation:isolate;display:grid;grid-template-columns:repeat(3,1fr)}
+        .dsh-report-reading .rr-reading-mode::before{content:'';position:absolute;z-index:-1;pointer-events:none;inset:2px auto 2px 2px;width:calc((100% - 10px) / 3);border-radius:6px;background:var(--rr-soft);transition:transform 160ms cubic-bezier(.2,.8,.2,1)}
+        .dsh-report-reading .rr-reading-mode:has(>button:nth-child(2)[aria-pressed=true])::before{transform:translateX(calc(100% + 3px))}
+        .dsh-report-reading .rr-reading-mode:has(>button:nth-child(3)[aria-pressed=true])::before{transform:translateX(calc(200% + 6px))}
+        .dsh-report-reading .rr-reading-mode button[aria-pressed=true]{background:transparent}
+        .dsh-report-reading :is(.rr-head-actions,.rr-reading-mode,.rr-guide,.rr-intro,.rr-status,.rr-footer,.rr-review-nav,.rr-readable-note) button:enabled{transition:background-color 120ms ease-out,box-shadow 120ms ease-out,transform 100ms ease-out}
+        .dsh-report-reading :is(.rr-head-actions,.rr-reading-mode,.rr-guide,.rr-intro,.rr-status,.rr-footer,.rr-review-nav,.rr-readable-note) button:enabled:active{transform:translateY(1px);transition-duration:50ms}
+        @keyframes rr-reveal{from{opacity:0;transform:translateY(-3px)}to{opacity:1;transform:none}}
+        .dsh-report-reading :is(.rr-appearance[open]>.rr-appearance-options,.rr-readable-original,.rr-explanation[open]>p){animation:rr-reveal 150ms ease-out}
         .dsh-report-reading .rr-document .rr-fold-toggle::before{transition:transform 140ms ease-out}
       }
       @media(max-width:600px){.dsh-report-reading,.dsh-report-reading[data-wide=true]{right:7px;bottom:max(7px,env(safe-area-inset-bottom));width:calc(100vw - 14px);height:calc(100dvh - 60px);max-height:calc(100dvh - 60px);border-radius:12px}.dsh-report-reading .rr-head{padding:10px;gap:5px}.dsh-report-reading .rr-head-title h2{font-size:13px}.dsh-report-reading .rr-head-title small{font-size:9px}.dsh-report-reading .rr-head-actions{gap:3px}.dsh-report-reading .rr-head-actions button{font-size:10px;padding:4px 6px}.dsh-report-reading .rr-toolbar{padding:9px 10px;gap:4px}.dsh-report-reading .rr-content{padding:23px 17px 30px}.dsh-report-reading .rr-document{font-size:14px;line-height:1.95}.dsh-report-reading .rr-intro{align-items:flex-start;gap:9px;font-size:11px}.dsh-report-reading .rr-footer{padding:8px 10px}.dsh-report-reading .rr-status{padding:7px 10px}}
@@ -4805,6 +4831,13 @@ const CLIENT_BUILD = 2026120204;
       }
       .persona-shell-comparison[data-native][open] { display: flex; flex-direction: column; }
       .persona-shell-comparison[data-native]::backdrop { background: var(--dsw-alias-bg-mask-1); }
+      @media (prefers-reduced-motion: no-preference) {
+        @keyframes dsh-comparison-reveal { from { opacity: .45 } to { opacity: 1 } }
+        .persona-shell-comparison[data-native][open],
+        .persona-shell-comparison-surface[data-narrow=true] .persona-shell-comparison-pane:not([hidden]) { animation: dsh-comparison-reveal 150ms ease-out; }
+        .persona-shell-comparison :is(.persona-shell-comparison-tabs,.persona-shell-comparison-header) button { transition: background-color 140ms ease-out,transform 100ms ease-out; }
+        .persona-shell-comparison :is(.persona-shell-comparison-tabs,.persona-shell-comparison-header) button:active { transform: translateY(1px); }
+      }
       @media (pointer: coarse) { .persona-shell-comparison button { min-height: 44px; min-width: 44px; } }
     `;
     let nextComparisonId = 0;
@@ -5694,8 +5727,8 @@ const CLIENT_BUILD = 2026120204;
       '.dsh-persona-persona-tools>.dsh-persona-fold{margin-bottom:0}',
       '.dsh-persona-fold>summary{position:relative;display:flex;align-items:center;gap:12px;list-style:none;cursor:pointer;padding:15px 39px 15px 17px;min-height:66px;user-select:none}',
       '.dsh-persona-fold>summary::-webkit-details-marker{display:none}',
-      '.dsh-persona-fold>summary::after{content:"+";position:absolute;right:17px;top:50%;transform:translateY(-50%);font-size:19px;line-height:1;color:var(--dsh-persona-muted);font-weight:400}',
-      '.dsh-persona-fold[open]>summary::after{content:"-"}',
+      '.dsh-persona-fold>summary::after{content:"›";position:absolute;right:17px;top:50%;transform:translateY(-50%);font-size:19px;line-height:1;color:var(--dsh-persona-muted);font-weight:400}',
+      '.dsh-persona-fold[open]>summary::after{transform:translateY(-50%) rotate(90deg)}',
       '.dsh-persona-fold[open]>summary{border-bottom:1px solid var(--dsh-persona-border)}',
       '.dsh-persona-fold-title{display:block;font-size:13px;font-weight:600;line-height:1.6}',
       '.dsh-persona-fold-note{display:block;font-size:11px;line-height:1.6;color:var(--dsh-persona-muted);margin-top:2px}',
@@ -5757,7 +5790,8 @@ const CLIENT_BUILD = 2026120204;
       .dsh-persona-settings button:hover:not(:disabled){filter:brightness(.96)}
       .dsh-persona-settings .dsh-persona-settings-tabs button{position:relative;flex:1;min-width:48px;min-height:38px;padding:8px 10px!important;border:0!important;border-radius:0!important;background:none;color:var(--dsh-persona-muted);font-size:13px!important;font-weight:500;white-space:nowrap}
       .dsh-persona-settings .dsh-persona-settings-tabs button[aria-selected=true]{color:var(--dsh-persona-accent);font-weight:650}
-      .dsh-persona-settings .dsh-persona-settings-tabs button[aria-selected=true]::after{content:'';position:absolute;bottom:0;left:16px;right:16px;height:2px;border-radius:2px;background:var(--dsh-persona-accent)}
+      .dsh-persona-settings .dsh-persona-settings-tabs button::after{content:'';position:absolute;bottom:0;left:16px;right:16px;height:2px;border-radius:2px;background:var(--dsh-persona-accent);opacity:0;transform:scaleX(.6)}
+      .dsh-persona-settings .dsh-persona-settings-tabs button[aria-selected=true]::after{opacity:1;transform:scaleX(1)}
       .dsh-persona-settings .dsh-persona-section{padding:0;margin:0;border:0;border-radius:0;background:none}
       .dsh-persona-settings .dsh-persona-section-heading{margin-bottom:18px;gap:0}
       .dsh-persona-settings .dsh-persona-step{display:none}
@@ -5791,6 +5825,15 @@ const CLIENT_BUILD = 2026120204;
       .dsh-persona-settings .dsh-persona-footer-note{padding-top:14px;margin-top:22px;border-top:1px solid var(--dsh-persona-border);font-size:11px}
       .dsh-persona-settings .dsh-persona-avatar-editor{background:var(--dsh-persona-soft)}
       .dsh-persona-settings .dsh-persona-memory-toolbar{margin-top:18px}
+      @keyframes dsh-settings-reveal{from{opacity:.55;transform:translateY(4px)}to{opacity:1;transform:none}}
+      @media(prefers-reduced-motion:no-preference){
+        .dsh-persona-settings>[role=tabpanel]:not([hidden]),.dsh-persona-settings :is(.dsh-persona-avatar-editor,.dsh-persona-memory-list,.dsh-persona-memory-editor,.dsh-persona-room-discussion-editor){animation:dsh-settings-reveal 180ms ease-out}
+        .dsh-persona-settings .dsh-persona-settings-tabs button::after{transition:opacity 130ms ease-out,transform 180ms ease-out}
+        .dsh-persona-settings button{transition:background-color 120ms,border-color 120ms,color 120ms,filter 120ms,transform 100ms ease-out}
+        .dsh-persona-settings button:not([role=tab]):enabled:active{transform:translateY(1px)}
+        .dsh-persona-settings details[open]>:not(summary){animation:dsh-settings-reveal 160ms ease-out}
+        .dsh-persona-settings .dsh-persona-fold>summary::after{transition:transform 150ms ease-out}
+      }
       @media(max-width:520px){.dsh-persona-settings .dsh-persona-settings-hero{align-items:flex-start}.dsh-persona-settings .dsh-persona-save-state{padding-top:6px}.dsh-persona-settings .dsh-persona-preset-grid{grid-template-columns:minmax(0,1fr)}.dsh-persona-settings .dsh-persona-preset{padding:12px}.dsh-persona-settings .dsh-persona-persona-tools,.dsh-persona-settings .dsh-persona-common-grid,.dsh-persona-settings .dsh-persona-advanced-grid{grid-template-columns:minmax(0,1fr)}}
       @media(prefers-reduced-motion:reduce){.dsh-persona-settings button{transition:none}}
       @media(max-width:520px){.dsh-persona-settings .dsh-persona-settings-tabs{gap:4px}.dsh-persona-settings .dsh-persona-settings-tabs button{padding:8px 6px!important}}
@@ -6621,10 +6664,10 @@ const CLIENT_BUILD = 2026120204;
             h('button', { key: id, type: 'button', 'aria-pressed': view === id,
               onClick: () => { setView(id); setEditing(undefined); if (memoryList.current) memoryList.current.scrollTop = 0; } }, name + ' ' + count))),
         h('div', { className: 'dsh-persona-memory-footer' }, h('span', { style: hintStyle, role: 'status', 'aria-live': 'polite' }, notice)),
-        h('div', { className: 'dsh-persona-memory-list', ref: memoryList }, ...(view === 'pending' ? pendingRows : []), ...memoryRows),
-        scopePending ? h('p', { style: hintStyle }, '正在读取当前人格的记忆…') : entries.length + (view === 'pending' ? pending.length : 0) === 0
-          ? h('p', { style: hintStyle }, view === 'pending' ? '暂时没有需要确认的内容。' : view === 'history' ? '还没有历史记录。'
-            : '还没有正在使用的记忆，可以手动记一条。') : null,
+        h('div', { key: view, className: 'dsh-persona-memory-list', ref: memoryList }, ...(view === 'pending' ? pendingRows : []), ...memoryRows,
+          scopePending ? h('p', { style: hintStyle }, '正在读取当前人格的记忆…') : entries.length + (view === 'pending' ? pending.length : 0) === 0
+            ? h('p', { style: hintStyle }, view === 'pending' ? '暂时没有需要确认的内容。' : view === 'history' ? '还没有历史记录。'
+              : '还没有正在使用的记忆，可以手动记一条。') : null),
         settingsFold('memory-add', '手动记一条', '选择内容与适用范围', manualEditor, { badge: manual.content.trim() ? '有草稿' : undefined }),
         settingsFold('memory-clear', '清理记忆', '清空所有人格的记忆与待确认内容', clearControl));
     }

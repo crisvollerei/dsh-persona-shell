@@ -91,6 +91,21 @@ try {
       const s=getComputedStyle(e); return e.getBoundingClientRect().height===24 && s.fontSize==='12px' && parseFloat(s.borderTopWidth)>0;
     }), true, name + ' is a compact outlined button independent of the header font');
   }
+  const headerAction = page.getByRole('button', { name: '会话设置', exact: true });
+  for (const reducedMotion of ['no-preference','reduce']) {
+    await page.emulateMedia({ reducedMotion });
+    await headerAction.hover();
+    await page.mouse.down();
+    if (reducedMotion === 'no-preference') {
+      await page.waitForFunction(() => getComputedStyle(document.querySelector('header [aria-haspopup]')).transform.startsWith('matrix(0.96,'));
+    } else {
+      assert.equal(await headerAction.evaluate(b => getComputedStyle(b).transform), 'none');
+    }
+    // Release outside the button so the dialog is still closed for the opening-read test.
+    await page.mouse.move(1,1);
+    await page.mouse.up();
+  }
+  await page.emulateMedia({ reducedMotion:'no-preference' });
   const close = (title) => page.getByRole('button', { name: '关闭' + title, exact: true }).click();
   const capture = async (name, width = 1100, dark = false) => {
     await page.setViewportSize({ width, height: 900 });

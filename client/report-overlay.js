@@ -607,6 +607,13 @@
       }
       .persona-shell-comparison[data-native][open] { display: flex; flex-direction: column; }
       .persona-shell-comparison[data-native]::backdrop { background: var(--dsw-alias-bg-mask-1); }
+      @media (prefers-reduced-motion: no-preference) {
+        @keyframes dsh-comparison-reveal { from { opacity: .45 } to { opacity: 1 } }
+        .persona-shell-comparison[data-native][open],
+        .persona-shell-comparison-surface[data-narrow=true] .persona-shell-comparison-pane:not([hidden]) { animation: dsh-comparison-reveal 150ms ease-out; }
+        .persona-shell-comparison :is(.persona-shell-comparison-tabs,.persona-shell-comparison-header) button { transition: background-color 140ms ease-out,transform 100ms ease-out; }
+        .persona-shell-comparison :is(.persona-shell-comparison-tabs,.persona-shell-comparison-header) button:active { transform: translateY(1px); }
+      }
       @media (pointer: coarse) { .persona-shell-comparison button { min-height: 44px; min-width: 44px; } }
     `;
     let nextComparisonId = 0;

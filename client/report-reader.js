@@ -20,6 +20,12 @@
       .dsh-persona-action-note{color:var(--dsw-alias-label-secondary);font-size:12px;margin:8px 0}
       .dsh-persona-action-box{padding:12px 14px;border-radius:10px;background:var(--dsw-alias-bg-layer-2,#f6f8fb);margin:16px 0}
       .dsh-persona-action-buttons{display:flex;gap:8px;flex-wrap:wrap;margin-top:16px}
+      @media(prefers-reduced-motion:no-preference){
+        @keyframes dsh-action-enter{from{opacity:0;translate:0 4px}to{opacity:1;translate:0 0}}
+        .dsh-persona-action[data-native][open]{animation:dsh-action-enter 160ms ease-out}
+        .dsh-persona-action-surface button:not(.dsh-floating-resize):enabled{transition:background-color 120ms ease,transform 100ms ease}
+        .dsh-persona-action-surface button:not(.dsh-floating-resize):enabled:active{transform:translateY(1px)}
+      }
       @media(max-width:520px){.dsh-persona-action-surface{padding:18px}}
     `;
     function ActionDialog({ title, onClose, children }) {
@@ -145,8 +151,15 @@
       .dsh-report-reading .rr-reading-mode button[aria-pressed=true]{background-color:color-mix(in srgb,var(--rr-accent) 10%,var(--rr-bg));box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--rr-accent) 24%,transparent)}
       .dsh-report-reading :is(.rr-head-actions,.rr-reading-mode) button:enabled:active{background-color:color-mix(in srgb,var(--rr-accent) 16%,var(--rr-bg))}
       @media(prefers-reduced-motion:no-preference){
-        .dsh-report-reading :is(.rr-head-actions,.rr-reading-mode) button:enabled{transition:background-color 120ms ease-out,box-shadow 120ms ease-out}
-        .dsh-report-reading :is(.rr-head-actions,.rr-reading-mode) button:enabled:active{transition-duration:50ms}
+        .dsh-report-reading .rr-reading-mode{position:relative;isolation:isolate;display:grid;grid-template-columns:repeat(3,1fr)}
+        .dsh-report-reading .rr-reading-mode::before{content:'';position:absolute;z-index:-1;pointer-events:none;inset:2px auto 2px 2px;width:calc((100% - 10px) / 3);border-radius:6px;background:var(--rr-soft);transition:transform 160ms cubic-bezier(.2,.8,.2,1)}
+        .dsh-report-reading .rr-reading-mode:has(>button:nth-child(2)[aria-pressed=true])::before{transform:translateX(calc(100% + 3px))}
+        .dsh-report-reading .rr-reading-mode:has(>button:nth-child(3)[aria-pressed=true])::before{transform:translateX(calc(200% + 6px))}
+        .dsh-report-reading .rr-reading-mode button[aria-pressed=true]{background:transparent}
+        .dsh-report-reading :is(.rr-head-actions,.rr-reading-mode,.rr-guide,.rr-intro,.rr-status,.rr-footer,.rr-review-nav,.rr-readable-note) button:enabled{transition:background-color 120ms ease-out,box-shadow 120ms ease-out,transform 100ms ease-out}
+        .dsh-report-reading :is(.rr-head-actions,.rr-reading-mode,.rr-guide,.rr-intro,.rr-status,.rr-footer,.rr-review-nav,.rr-readable-note) button:enabled:active{transform:translateY(1px);transition-duration:50ms}
+        @keyframes rr-reveal{from{opacity:0;transform:translateY(-3px)}to{opacity:1;transform:none}}
+        .dsh-report-reading :is(.rr-appearance[open]>.rr-appearance-options,.rr-readable-original,.rr-explanation[open]>p){animation:rr-reveal 150ms ease-out}
         .dsh-report-reading .rr-document .rr-fold-toggle::before{transition:transform 140ms ease-out}
       }
       @media(max-width:600px){.dsh-report-reading,.dsh-report-reading[data-wide=true]{right:7px;bottom:max(7px,env(safe-area-inset-bottom));width:calc(100vw - 14px);height:calc(100dvh - 60px);max-height:calc(100dvh - 60px);border-radius:12px}.dsh-report-reading .rr-head{padding:10px;gap:5px}.dsh-report-reading .rr-head-title h2{font-size:13px}.dsh-report-reading .rr-head-title small{font-size:9px}.dsh-report-reading .rr-head-actions{gap:3px}.dsh-report-reading .rr-head-actions button{font-size:10px;padding:4px 6px}.dsh-report-reading .rr-toolbar{padding:9px 10px;gap:4px}.dsh-report-reading .rr-content{padding:23px 17px 30px}.dsh-report-reading .rr-document{font-size:14px;line-height:1.95}.dsh-report-reading .rr-intro{align-items:flex-start;gap:9px;font-size:11px}.dsh-report-reading .rr-footer{padding:8px 10px}.dsh-report-reading .rr-status{padding:7px 10px}}

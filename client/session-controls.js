@@ -34,6 +34,14 @@
       h('span', { style: { minWidth: 0, whiteSpace: 'pre-wrap' } }, notice.text));
     }
 
+    const HEADER_CONTROL_CSS = `
+      :is(.dsh-persona-header-action,[data-persona-shell="controls"]>button):focus-visible{outline:2px solid var(--dsw-alias-brand-primary,currentColor);outline-offset:-2px}
+      @media (hover:hover){.dsh-persona-header-action:enabled:hover{box-shadow:inset 0 0 0 1px currentColor}}
+      @media (prefers-reduced-motion:no-preference){
+        :is(.dsh-persona-header-action,[data-persona-shell="controls"]>button){transition:transform 110ms ease-out,box-shadow 120ms ease-out,color 120ms ease-out,border-color 120ms ease-out,background-color 120ms ease-out}
+        :is(.dsh-persona-header-action,[data-persona-shell="controls"]>button):enabled:active{transform:scale(.96)}
+      }`;
+
     /**
      * The per-session switch in the conversation header.
      *
@@ -94,8 +102,8 @@
             ? (t?.('shell.personaSwitchFailed') ?? '保存失败')
             : (t?.('shell.personaSwitchHint') ?? '仅对当前会话生效');
 
-      return h(React.Fragment, null, h(WorkInputBridge,{sessionId,useInput,inputActions,useSessions}),h('button', {
-        type: 'button',
+      return h(React.Fragment, null, h(WorkInputBridge,{sessionId,useInput,inputActions,useSessions}), h('style',null,HEADER_CONTROL_CSS),h('button', {
+        type: 'button', className: 'dsh-persona-header-action',
         role: 'switch',
         'aria-checked': enabled,
         title,
@@ -121,8 +129,8 @@
           opacity: pending ? 0.6 : 1,
         },
       }, h('span', null, label), h('span', null, stateText)),
-      h('button', { type: 'button', onClick: () => setPanel(true), style: headerButtonStyle,
-        'aria-haspopup': 'dialog', title: '设置当前会话的人格、转述范围与接力' },
+      h('button', { type: 'button', className: 'dsh-persona-header-action', onClick: () => setPanel(true), style: headerButtonStyle,
+        'aria-haspopup': 'dialog', 'aria-expanded': panel, title: '设置当前会话的人格、转述范围与接力' },
         '会话设置'),
       panel ? h(ConversationPanel, { key: sessionId, sessionId, conversation, onClose: () => setPanel(false) }) : null,
       h(PersonaChatLauncher, { sessionId, conversation }));

@@ -297,6 +297,11 @@
       .dsh-persona-chat .dsh-persona-chat-compose textarea{transition:height 190ms ease,border-color 120ms ease,box-shadow 120ms ease}
       .dsh-persona-chat :is(button,select):not(:where(.dsh-persona-chat-body *)),.dsh-persona-chat-dock button{transition:background-color 120ms ease,border-color 120ms ease,color 120ms ease,box-shadow 120ms ease,opacity 120ms ease}
       .dsh-persona-chat :is(.dsh-persona-work-draft,.dsh-persona-chat-room-panel,.dsh-persona-chat-appearance,.dsh-persona-chat-sources),.dsh-persona-chat-info[role=group]{animation:dsh-chat-panel-in 160ms ease-out}
+      @media(prefers-reduced-motion:no-preference){
+        .dsh-persona-chat :is(.dsh-persona-chat-info[role=dialog],.dsh-persona-chat-info[role=region],.dsh-persona-chat-support-menu,.dsh-persona-chat-suggest),
+        .dsh-persona-chat-compose .dsh-persona-chat-quote[data-draft=true],.dsh-persona-chat-image-drafts>div{animation:dsh-chat-panel-in 160ms ease-out}
+        .dsh-persona-chat-bookmarks form,.dsh-persona-chat-bookmarks details[open]>blockquote,.dsh-persona-chat-info[role=dialog] details[open]>label{animation:dsh-chat-surface-in 140ms ease-out}
+      }
       .dsh-persona-chat-message[data-arriving=true],.dsh-persona-chat-typing{animation:dsh-chat-message-in 170ms ease-out}
       @media(prefers-reduced-motion:reduce){
         .dsh-persona-chat,.dsh-persona-chat-dock,.dsh-persona-chat :is(button,select,textarea):not(:where(.dsh-persona-chat-body *)),.dsh-persona-chat-dock button{transition:none!important}
@@ -655,7 +660,7 @@
       }, []);
       React.useEffect(()=>{if(sessionId)chatRuntime.foreground(sessionId);},[sessionId]);
       return h(React.Fragment, null,
-        h('button', { type: 'button', style: headerButtonStyle, 'aria-haspopup': 'dialog', 'aria-expanded':open, title:error||'打开聊天室', onClick: () => {
+        h('button', { type: 'button', className: 'dsh-persona-header-action', style: headerButtonStyle, 'aria-haspopup': 'dialog', 'aria-expanded':open, title:error||'打开聊天室', onClick: () => {
           try {chatRuntime.open(sessionId,conversation);setError('');}catch(e){setError(e.message);}
         } }, '聊天室'));
     }

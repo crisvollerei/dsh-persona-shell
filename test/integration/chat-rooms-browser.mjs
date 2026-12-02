@@ -495,6 +495,13 @@ try {
   if(values['daily-memory-only']){
     finishOpening();for(let i=0;i<20;i++)await new Promise(setImmediate);
     await owner('settings',{enabled:true,memory:true});await open();
+    await page.emulateMedia({reducedMotion:'no-preference'});
+    await page.evaluate(()=>{
+      window.__roomPanelEntrances=[];
+      document.addEventListener('animationstart',e=>{
+        if(e.animationName==='dsh-chat-panel-in'&&e.target.matches('.dsh-persona-chat-room-panel'))window.__roomPanelEntrances.push(e.target.getAttribute('aria-label'));
+      });
+    });
     const text='我喝奶茶只喝三分糖。你记一下。',content='我喝奶茶只喝三分糖';
     await send(text);await settled();
     const offer=page.getByRole('group',{name:'保存这条长期记忆',exact:true});
@@ -516,7 +523,9 @@ try {
     const bubble=page.locator('[data-chat-user-part]').filter({hasText:text}),saved=bubble.getByRole('button',{name:'查看这句的记忆',exact:true});
     await saved.waitFor();await page.getByRole('button',{name:'关闭聊天室',exact:true}).click();await open();
     await saved.press('Enter');const marks=page.getByRole('dialog',{name:'这句的记忆',exact:true});
+    assert.equal(await marks.evaluate(el=>getComputedStyle(el).animationName),'dsh-chat-panel-in');
     await marks.getByText('查看原话依据',{exact:true}).click();await marks.getByText(text,{exact:true}).waitFor();
+    assert.equal(await marks.locator('blockquote').evaluate(el=>getComputedStyle(el).animationName),'dsh-chat-surface-in');
     const updated='我喝奶茶只喝无糖。';await marks.getByRole('button',{name:'更正',exact:true}).click();await marks.getByLabel('更正内容').fill(updated);
     let heldBookmark;const bookmarkStarted=new Promise(resolve=>{heldBookmark=resolve;});
     await page.route('**/persona-shell/chat/memory',heldBookmark,{times:1});
@@ -540,11 +549,13 @@ try {
     const draft={kind:'user-preference',scope:'persona',personaId:'大肥鱼（默认）',content:'我爱用蓝瓷杯。'};
     await owner('memory',{action:'propose-add',entry:draft});await owner('memory',{action:'propose-add',entry:{...draft,content:'我喜欢玫瑰花茶。'}});
     await openSpace();await space.getByText('待核对（2）').waitFor();
+    await page.waitForFunction(()=>window.__roomPanelEntrances.includes('她记得的事'));
     const card=content=>space.locator('section').filter({hasText:content});
     await card(draft.content).getByRole('button',{name:'采用'}).press('Enter');await space.getByText('待核对（1）').waitFor();
     await card('我喜欢玫瑰花茶。').getByRole('button',{name:'忽略'}).click();await space.getByText(/^待核对（/).waitFor({state:'hidden'});
     await card(draft.content).getByRole('button',{name:'更正',exact:true}).click();await space.getByLabel('更正内容').fill(oldCup);
     await space.getByRole('button',{name:'确认更正'}).click();await space.getByText(oldCup,{exact:true}).waitFor();
+    assert.equal(await page.evaluate(()=>window.__roomPanelEntrances.filter(name=>name==='她记得的事').length),1,'saving and refreshing memory cards does not replay the page entrance');
     await space.getByRole('button',{name:'收起面板'}).click();await send(changeCupQuote);await settled();await members();
     await page.getByRole('button',{name:'整理本房近期记忆候选'}).click();await page.getByRole('status').filter({hasText:'已整理 1 条候选'}).waitFor();
     await openSpace();const revision=space.getByRole('region',{name:'待核对记忆'});
@@ -553,7 +564,9 @@ try {
     await revision.getByRole('button',{name:'采用'}).click();await revision.waitFor({state:'hidden'});await space.getByText(oldCup,{exact:true}).waitFor({state:'hidden'});
     await card(newCup).getByRole('button',{name:'忘掉',exact:true}).click();await space.getByRole('button',{name:'确认忘掉'}).click();await space.getByText(newCup,{exact:true}).waitFor({state:'hidden'});
     await owner('memory',{action:'propose-add',entry:{...draft,content:'独处时才核对这句。'}});
+    const memberEntrances=await page.evaluate(()=>window.__roomPanelEntrances.filter(name=>name==='管理聊天室').length);
     await space.getByRole('button',{name:'返回成员'}).press('Enter');assert.ok(await page.getByRole('button',{name:'她记得的事',exact:true}).evaluate(b=>b===document.activeElement));
+    await page.waitForFunction(count=>window.__roomPanelEntrances.filter(name=>name==='管理聊天室').length>count,memberEntrances);
     await read.uncheck();await collect.check();await page.getByRole('button',{name:'保存聊天室',exact:true}).click();await read.waitFor({state:'hidden'});
     await members();assert.equal(await read.isChecked(),false);assert.equal(await collect.isChecked(),true);
     await read.check();await collect.uncheck();await page.getByLabel('成员 大肥龙',{exact:true}).check();
@@ -566,7 +579,9 @@ try {
     await marks.getByText('仅大肥龙 · 日常偏好').waitFor();await marks.getByText('查看原话依据').click();await marks.getByText(groupText,{exact:true}).waitFor();
     await marks.getByRole('button',{name:'关闭'}).click();const roomText='我们点单先报取餐名，你记一下。';await send(roomText);await settled();
     await offer.getByRole('button',{name:'记为本房日常偏好'}).click();await page.getByRole('status').filter({hasText:'已记住 · 本房间 · 日常偏好'}).waitFor();
+    await page.emulateMedia({reducedMotion:'reduce'});
     await members();await openSpace();await space.getByText('我们点单先报取餐名',{exact:true}).waitFor();await space.getByText(fact,{exact:true}).waitFor();
+    assert.equal(await space.evaluate(el=>getComputedStyle(el).animationName),'none','member navigation respects reduced motion');
     assert.equal(await space.getByText('独处时才核对这句。').count(),0);assert.equal(await space.getByText(/^待核对（/).count(),0);
     assert.equal(await space.getByText('我喝茶喜欢用玻璃杯',{exact:true}).count(),0);
     assert.deepEqual(errors,[]);assert.deepEqual(external,[]);console.log(JSON.stringify({result:'passed-daily-memory',pageErrors:errors}));

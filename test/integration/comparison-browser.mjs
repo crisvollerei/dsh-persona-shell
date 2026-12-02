@@ -139,9 +139,15 @@ try {
     }
     const original = page.locator('[data-comparison-side="original"]');
     await original.evaluate(node => { node.scrollTop=280; node.dispatchEvent(new Event('scroll',{bubbles:true})); });
+    const activePane = page.getByRole('tabpanel');
+    await page.emulateMedia({reducedMotion:'no-preference'});
     await page.getByRole('tab', { name:'人格版', exact:true }).click();
+    assert.equal(await activePane.evaluate(el=>getComputedStyle(el).animationName),'dsh-comparison-reveal');
+    await page.emulateMedia({reducedMotion:'reduce'});
     await page.locator('[data-comparison-side="persona"]').evaluate(node => { node.scrollTop=160; node.dispatchEvent(new Event('scroll',{bubbles:true})); });
     await page.getByRole('tab', { name:'原文', exact:true }).click();
+    assert.equal(await activePane.evaluate(el=>getComputedStyle(el).animationName),'none');
+    await page.emulateMedia({reducedMotion:'no-preference'});
     assert.equal(await original.evaluate(node=>node.scrollTop),280);
     await page.keyboard.press('End');
     assert.equal(await page.getByRole('tab', {name:'人格版',exact:true}).getAttribute('aria-selected'),'true');

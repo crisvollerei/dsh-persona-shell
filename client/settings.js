@@ -130,8 +130,8 @@
       '.dsh-persona-persona-tools>.dsh-persona-fold{margin-bottom:0}',
       '.dsh-persona-fold>summary{position:relative;display:flex;align-items:center;gap:12px;list-style:none;cursor:pointer;padding:15px 39px 15px 17px;min-height:66px;user-select:none}',
       '.dsh-persona-fold>summary::-webkit-details-marker{display:none}',
-      '.dsh-persona-fold>summary::after{content:"+";position:absolute;right:17px;top:50%;transform:translateY(-50%);font-size:19px;line-height:1;color:var(--dsh-persona-muted);font-weight:400}',
-      '.dsh-persona-fold[open]>summary::after{content:"-"}',
+      '.dsh-persona-fold>summary::after{content:"›";position:absolute;right:17px;top:50%;transform:translateY(-50%);font-size:19px;line-height:1;color:var(--dsh-persona-muted);font-weight:400}',
+      '.dsh-persona-fold[open]>summary::after{transform:translateY(-50%) rotate(90deg)}',
       '.dsh-persona-fold[open]>summary{border-bottom:1px solid var(--dsh-persona-border)}',
       '.dsh-persona-fold-title{display:block;font-size:13px;font-weight:600;line-height:1.6}',
       '.dsh-persona-fold-note{display:block;font-size:11px;line-height:1.6;color:var(--dsh-persona-muted);margin-top:2px}',
@@ -193,7 +193,8 @@
       .dsh-persona-settings button:hover:not(:disabled){filter:brightness(.96)}
       .dsh-persona-settings .dsh-persona-settings-tabs button{position:relative;flex:1;min-width:48px;min-height:38px;padding:8px 10px!important;border:0!important;border-radius:0!important;background:none;color:var(--dsh-persona-muted);font-size:13px!important;font-weight:500;white-space:nowrap}
       .dsh-persona-settings .dsh-persona-settings-tabs button[aria-selected=true]{color:var(--dsh-persona-accent);font-weight:650}
-      .dsh-persona-settings .dsh-persona-settings-tabs button[aria-selected=true]::after{content:'';position:absolute;bottom:0;left:16px;right:16px;height:2px;border-radius:2px;background:var(--dsh-persona-accent)}
+      .dsh-persona-settings .dsh-persona-settings-tabs button::after{content:'';position:absolute;bottom:0;left:16px;right:16px;height:2px;border-radius:2px;background:var(--dsh-persona-accent);opacity:0;transform:scaleX(.6)}
+      .dsh-persona-settings .dsh-persona-settings-tabs button[aria-selected=true]::after{opacity:1;transform:scaleX(1)}
       .dsh-persona-settings .dsh-persona-section{padding:0;margin:0;border:0;border-radius:0;background:none}
       .dsh-persona-settings .dsh-persona-section-heading{margin-bottom:18px;gap:0}
       .dsh-persona-settings .dsh-persona-step{display:none}
@@ -227,6 +228,15 @@
       .dsh-persona-settings .dsh-persona-footer-note{padding-top:14px;margin-top:22px;border-top:1px solid var(--dsh-persona-border);font-size:11px}
       .dsh-persona-settings .dsh-persona-avatar-editor{background:var(--dsh-persona-soft)}
       .dsh-persona-settings .dsh-persona-memory-toolbar{margin-top:18px}
+      @keyframes dsh-settings-reveal{from{opacity:.55;transform:translateY(4px)}to{opacity:1;transform:none}}
+      @media(prefers-reduced-motion:no-preference){
+        .dsh-persona-settings>[role=tabpanel]:not([hidden]),.dsh-persona-settings :is(.dsh-persona-avatar-editor,.dsh-persona-memory-list,.dsh-persona-memory-editor,.dsh-persona-room-discussion-editor){animation:dsh-settings-reveal 180ms ease-out}
+        .dsh-persona-settings .dsh-persona-settings-tabs button::after{transition:opacity 130ms ease-out,transform 180ms ease-out}
+        .dsh-persona-settings button{transition:background-color 120ms,border-color 120ms,color 120ms,filter 120ms,transform 100ms ease-out}
+        .dsh-persona-settings button:not([role=tab]):enabled:active{transform:translateY(1px)}
+        .dsh-persona-settings details[open]>:not(summary){animation:dsh-settings-reveal 160ms ease-out}
+        .dsh-persona-settings .dsh-persona-fold>summary::after{transition:transform 150ms ease-out}
+      }
       @media(max-width:520px){.dsh-persona-settings .dsh-persona-settings-hero{align-items:flex-start}.dsh-persona-settings .dsh-persona-save-state{padding-top:6px}.dsh-persona-settings .dsh-persona-preset-grid{grid-template-columns:minmax(0,1fr)}.dsh-persona-settings .dsh-persona-preset{padding:12px}.dsh-persona-settings .dsh-persona-persona-tools,.dsh-persona-settings .dsh-persona-common-grid,.dsh-persona-settings .dsh-persona-advanced-grid{grid-template-columns:minmax(0,1fr)}}
       @media(prefers-reduced-motion:reduce){.dsh-persona-settings button{transition:none}}
       @media(max-width:520px){.dsh-persona-settings .dsh-persona-settings-tabs{gap:4px}.dsh-persona-settings .dsh-persona-settings-tabs button{padding:8px 6px!important}}

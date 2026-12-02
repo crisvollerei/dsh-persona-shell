@@ -128,6 +128,21 @@ try {
   assert.equal(await page.evaluate(() => window.themeObservers.size), 0, 'no theme observer before opening');
   assert.equal(await page.evaluate(() => window.themeHost.reads), 0, 'no Host request before opening');
   await open(page); await appearancePanel(page);
+  const appearanceMotion = () => dialog(page).locator('.rr-appearance-options').evaluate(el => getComputedStyle(el).animationName);
+  const modeIndicator = dialog(page).getByRole('group', {name:'阅读范围'});
+  await page.emulateMedia({ reducedMotion:'no-preference' });
+  assert.equal(await appearanceMotion(), 'rr-reveal');
+  await appearancePanel(page, false); await button(page, '重点阅读').click();
+  await page.waitForFunction(() => {
+    const group = document.querySelector('.rr-reading-mode');
+    const indicator = getComputedStyle(group, '::before');
+    return Math.abs(new DOMMatrixReadOnly(indicator.transform).m41 - group.firstElementChild.getBoundingClientRect().width - 3) < 1;
+  });
+  await page.emulateMedia({ reducedMotion:'reduce' }); await appearancePanel(page);
+  assert.equal(await appearanceMotion(), 'none');
+  assert.equal(await modeIndicator.evaluate(el => getComputedStyle(el, '::before').content), 'none');
+  await appearancePanel(page, false); await button(page, '完整原文').click(); await appearancePanel(page);
+  await page.emulateMedia({ reducedMotion:'no-preference' });
   await assertQuiet(page); assert.equal(await dialog(page).locator('.rr-appearance summary').innerText(), '阅读外观');
   assert.equal(await dialog(page).getAttribute('data-reading-theme'), 'system');
   assert.equal(await dialog(page).getAttribute('data-reading-appearance'), 'light', 'native light body beats OS dark');
