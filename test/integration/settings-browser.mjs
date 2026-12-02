@@ -110,7 +110,7 @@ const entry = [
   'if(route.endsWith("/chat-model-options"))return reply({provider:host.settings.chatProvider||host.settings.provider,model:host.settings.chatModel||host.settings.model,status:"available",efforts:[{id:"off",name:"关闭"},{id:"low",name:"低"},{id:"high",name:"高"}],defaultEffort:"high"});',
   'if(route.endsWith("/chat-profile")){if(options?.method==="POST"){const patch=JSON.parse(options.body);host.profilePosts.push(patch);if(host.failProfile){host.failProfile=false;return reply({error:"storage-not-ready"},false)}if(host.conflictProfile){host.conflictProfile=false;Object.assign(host.userProfile,{revision:host.userProfile.revision+1,userGender:"female",userAddress:"另一处已更新的称呼"})}if(patch.revision!==host.userProfile.revision)return{ok:false,status:409,json:async()=>({error:"profile-conflict",state:structuredClone(host.userProfile)})};Object.assign(host.userProfile,patch,{revision:host.userProfile.revision+1})}return reply(host.userProfile)}',
   'if(route.endsWith("/memory")){if(options){const b=JSON.parse(options.body);if(b.action==="add")host.entries.push({...b.entry,id:"memory1",status:"active",origin:"manual",version:1,expiresAt:null,evidence:[]})}',
-  'const imported=host.testingBackup ? (await window.readImportedMemory()).entries:[];return reply({entries:[...host.entries,...imported],activePersonaId:host.presets.find(p=>p.name===host.settings.presetName).id,activePresetName:host.settings.presetName,sessionId:"main",extraction:{pending:0,status:"idle"}})}',
+  'const imported=host.testingBackup ? (await window.readImportedMemory()).entries:[];return reply({entries:[...host.entries,...imported],usage:host.memoryUsage,activePersonaId:host.presets.find(p=>p.name===host.settings.presetName).id,activePresetName:host.settings.presetName,sessionId:"main",extraction:{pending:0,status:"idle"}})}',
   'return reply({})};',
   'createRoot(document.getElementById("app")).render(h(plugin.__testing.SettingsSection));',
 ].join('\n');
@@ -234,6 +234,8 @@ try {
         assert.equal(await page.locator('#app').evaluate(el=>el.scrollTop), point.top);
         await region.evaluate(el=>{el.scrollTop=el.scrollHeight;});
       }
+      // A wheel notch can finish the nested scroll gesture before the next one reaches the parent.
+      await page.mouse.wheel(0, 80);
       await page.mouse.wheel(0, 80);
       await page.waitForFunction(top=>document.getElementById('app').scrollTop>top, point.top, {timeout:2000});
       await region.evaluate(el=>{el.scrollTop=0;});
@@ -814,6 +816,10 @@ try {
   await page.getByRole('combobox',{name:'模型',exact:true}).selectOption('rewrite-small');
   await tab('聊天室');
   const researchToggle=page.getByRole('checkbox',{name:'允许调查资料',exact:true}),reasonToggle=page.getByRole('checkbox',{name:'允许深入推演',exact:true});
+  for(const toggle of [researchToggle,reasonToggle,page.getByRole('checkbox',{name:'允许按需整理工作参考',exact:true})]){
+    assert.equal(await toggle.evaluate(el=>getComputedStyle(el.closest('label')).flexDirection),'row');
+  }
+  assert.match(await reasonToggle.evaluate(el=>document.getElementById(el.getAttribute('aria-describedby')).textContent),/默认启用思考/);
   assert.equal(await researchToggle.isChecked(),false);assert.equal(await reasonToggle.isChecked(),false);
   assert.equal(await page.getByRole('combobox',{name:'深入推演提供方',exact:true}).count(),0);
   await researchToggle.check();await reasonToggle.check();await page.getByRole('combobox',{name:'深入推演提供方',exact:true}).selectOption('local');
@@ -839,6 +845,15 @@ try {
   const memoryDraft = page.getByRole('textbox', { name: '新增记忆内容' });
   await memoryDraft.fill('这个草稿在折叠后依然保留');
   await page.waitForFunction(() => window.settingsReveals.includes('memory-add'));
+  await checkWheelHandoff(page.locator('.dsh-persona-memory-list'), false);
+  await page.evaluate(()=>{
+    const host=window.settingsMock,personaId=host.presets.find(p=>p.name===host.settings.presetName).id;
+    host.memoryUsage={version:1,records:Array.from({length:14},(_,i)=>({id:'scroll-'+i,personaId,sessionId:'main',at:Date.now(),channel:'report',selected:[],omitted:[]}))};
+  });
+  await fold('memory-usage').locator(':scope > summary').click();
+  await page.locator('[data-memory-usage="scroll-0"]').waitFor();
+  await checkWheelHandoff(page.locator('.dsh-persona-usage-list'), true);
+  await fold('memory-usage').locator(':scope > summary').click();
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await tab('人格');
   await tab('记忆');

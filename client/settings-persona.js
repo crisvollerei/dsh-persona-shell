@@ -24,9 +24,9 @@
         }catch{if(!abort.signal.aborted)setError('试说未完成，请核对草稿和模型后重试。');}
         finally{pending.current=null;if(!abort.signal.aborted)setBusy(false);}
       };
-      return h('fieldset',{disabled:busy},h('legend',null,'试说一句'),h('label',null,'样板',h('select',{value:mode,onChange:e=>{setMode(e.target.value);setResult(null);setError('');}},
+      return h('fieldset',{disabled:busy},h('legend',null,'试说一句'),h('label',{style:fieldStyle},'样板',h('select',{style:inputStyle,value:mode,onChange:e=>{setMode(e.target.value);setResult(null);setError('');}},
         h('option',{value:'report'},'工作汇报'),h('option',{value:'strict'},'严格转述'),h('option',{value:'chat'},'日常闲聊'))),
-        h('button',{type:'button',onMouseDown:e=>e.preventDefault(),onClick:run},busy?'正在试说…':'试说一句'),
+        h('button',{type:'button',style:toggleStyle,onMouseDown:e=>e.preventDefault(),onClick:run},busy?'正在试说…':'试说一句'),
         result?h('div',{'aria-live':'polite'},h('blockquote',null,result.original),h('p',null,result.text),
           result.fallback?h('p',null,reportFallbackReason({status:'skipped',reason:result.fallback})):null,
           result.reasons?.length?h('p',null,'建议核对措辞 · '+result.reasons.map(reason=>REVIEW_REASON_LABELS[reason]??'表达有变化').join('、')):null):null,

@@ -138,9 +138,16 @@ try {
     const indicator = getComputedStyle(group, '::before');
     return Math.abs(new DOMMatrixReadOnly(indicator.transform).m41 - group.firstElementChild.getBoundingClientRect().width - 3) < 1;
   });
+  const selectedPaint = () => modeIndicator.evaluate(el => {
+    const css = getComputedStyle(el, '::before');
+    return [css.backgroundColor, css.boxShadow];
+  });
+  const animatedPaint = await selectedPaint();
+  assert.notEqual(animatedPaint[1], 'none', 'the moving selection carries the outline');
   await page.emulateMedia({ reducedMotion:'reduce' }); await appearancePanel(page);
   assert.equal(await appearanceMotion(), 'none');
-  assert.equal(await modeIndicator.evaluate(el => getComputedStyle(el, '::before').content), 'none');
+  assert.deepEqual(await selectedPaint(), animatedPaint, 'reduced motion preserves the selected segment');
+  assert.equal(await modeIndicator.evaluate(el => getComputedStyle(el, '::before').transitionDuration), '0s');
   await appearancePanel(page, false); await button(page, '完整原文').click(); await appearancePanel(page);
   await page.emulateMedia({ reducedMotion:'no-preference' });
   await assertQuiet(page); assert.equal(await dialog(page).locator('.rr-appearance summary').innerText(), '阅读外观');

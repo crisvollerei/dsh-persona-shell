@@ -165,6 +165,12 @@ try {
   await page.getByRole('button', { name: '确认采用', exact: true }).click(); await status('已确认');
   await page.locator('[data-settings-fold="memory-add"] > summary').click();
   const draft = page.getByLabel('新增记忆内容'); await draft.fill('称呼我为阿晴');
+  const fieldColors=el=>{const s=getComputedStyle(el);return [s.backgroundColor,s.color,s.borderTopColor];};
+  const darkColors=await draft.evaluate(fieldColors);
+  assert.equal(darkColors[0],'rgb(23, 33, 45)');
+  for(const label of ['筛选记忆','筛选类型','搜索记忆','标签（最多 6 个）','有效期','发生日期（可选）']){
+    assert.deepEqual(await page.getByLabel(label,{exact:true}).evaluate(fieldColors),darkColors,label+' follows the active theme');
+  }
   await page.getByLabel('筛选记忆').selectOption('room:weekend');
   failNext = true; await page.getByRole('button', { name: '预览新记忆', exact: true }).click(); await status('保存失败');
   assert.equal(await draft.inputValue(), '称呼我为阿晴');

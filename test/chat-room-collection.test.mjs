@@ -23,7 +23,7 @@ async function discover(f,room) {
   return f.request('chat/memory',{action:'discover',room:room.roomId,generation:state.room.generation,scopeKey:state.scopeKey,referenceRevision:state.room.referenceRevision??0});
 }
 
-for (const ending of ['confirm','settings-source','dismiss','edited','excluded','wrong-target','wrong-quote']) test('room daily revision keeps its evidence and requires a current target: '+ending,async t=>{
+for (const ending of ['confirm','settings-source','read-paused','dismiss','edited','excluded','wrong-target','wrong-quote']) test('room daily revision keeps its evidence and requires a current target: '+ending,async t=>{
   let request;
   const f=fixture(t,{runtime,script(options){
     if (!memoryPrompt(options)) return reply();
@@ -60,6 +60,12 @@ for (const ending of ['confirm','settings-source','dismiss','edited','excluded',
     assert.equal(exclude.status,200,JSON.stringify(exclude.value));
   }
   const apply=()=>reopened.request('memory',{action:ending==='dismiss'?'dismiss':'confirm',id:op.id,version:op.version});
+  if(ending==='read-paused') {
+    assert.equal((await settings(reopened,room,{memoryRead:false})).status,200);
+    assert.equal((await apply()).status,409);
+    assert.equal((await reopened.request('memory')).value.operations[0].status,'pending');
+    assert.equal((await settings(reopened,room,{memoryRead:true})).status,200);
+  }
   const response=await apply();
   if(['edited','excluded'].includes(ending)){assert.equal(response.value.error,'memory-conflict');return;}
   assert.equal(response.status,200,JSON.stringify(response.value));
@@ -89,6 +95,65 @@ test('group discovery sees only room targets for broadcast; addressed, shared an
   await settings(f,room,{targetPersonaIds:[]});await roomSend(f,room,whale,'以后改常温吧','all');await settledRoom(f,room);
   assert.equal((await discover(f,room)).status,200);assert.deepEqual(batch.targets.map(r=>[r.scope,r.content]),[['room',coldTea]]);
   await settings(f,room,{memoryRead:false});assert.equal((await discover(f,room)).status,200);assert.deepEqual(batch.targets,[]);
+});
+
+for (const change of ['clear','delete','expand','detach','exclude','legacy-clear']) test('a retired chat correction leaves both pending lists and stays retired after reopening: '+change, async t => {
+  const f=fixture(t,{runtime,config:{memory:true},script(options){
+    if (!memoryPrompt(options)) return reply();
+    const {sources,targets}=JSON.parse(options.messages[0].content[0].text);
+    return jsonReply({entries:[reviseTea(sources[0],targets[0])]});
+  }});
+  await f.ready();
+  const observer=await newRoom(f,[whale],'另一个私聊','observer');
+  const source=await newRoom(f,[whale],'改口的房间','source');
+  const old=(await f.request('memory',{action:'add',entry:{kind:'user-preference',scope:'persona',personaId:whale,content:coldTea}})).value.result;
+  await roomSend(f,source,whale,'以后都改喝常温茶','change');
+  const state=await settledRoom(f,source);
+  assert.equal((await discover(f,source)).value.count,1);
+  const op=(await f.request('memory')).value.operations[0];
+  const view=async host=>{
+    const {room}=await roomState(host,observer);
+    return (await host.request('chat/memory',{action:'space',room:room.id,generation:room.generation,configRevision:room.configRevision,personaId:whale})).value;
+  };
+  assert.equal((await view(f)).pending[0].id,op.id);
+  let response;
+  if (change==='expand') response=await settings(f,source,{memberIds:[whale,dragon]});
+  if (change==='clear' || change==='legacy-clear') response=await f.request('chat',{action:'clear',roomId:source.roomId,personaId:whale,revision:state.room.revision,epoch:state.epoch});
+  if (change==='delete') response=await f.request('chat-rooms',{action:'delete',roomId:source.roomId,revision:state.room.revision,epoch:state.epoch,retractMemories:false});
+  if (change==='detach') response=await f.request('chat-context',{action:'detach',...source,sessionId:'work',revision:Number(source.contextKey.split(':').at(-1))});
+  if (change==='exclude') response=await f.request('chat-references',{roomId:source.roomId,excluded:true,referenceRevision:state.room.referenceRevision??0,
+    epoch:state.epoch,ref:{roomId:source.roomId,generation:state.room.generation,kind:'user',messageId:'change'}});
+  assert.equal(response.status,200,response.value?.error);
+  if(change==='expand') assert.equal((await settings(f,source,{memberIds:[whale]})).status,200);
+  assert.deepEqual((await view(f)).pending,[]);
+  assert.equal((await f.request('memory')).value.operations.find(o=>o.id===op.id).status,'expired');
+  assert.equal((await f.request('memory',{action:'confirm',id:op.id,version:op.version})).status,409);
+  await f.dispose();
+  // Older versions left the original proposal pending even after clearing its source.
+  if (change==='legacy-clear') f.storage.tables.get('profile').get('structuredMemory').operations=[op];
+  const reopened=fixture(t,{storage:f.storage,runtime});await reopened.ready();
+  assert.equal((await reopened.request('memory')).value.operations.find(o=>o.id===op.id).status,'expired');
+  assert.deepEqual((await view(reopened)).entries.map(e=>[e.id,e.content]),[[old.id,coldTea]]);
+  assert.deepEqual((await view(reopened)).pending,[]);
+});
+
+test('room discovery bounds revision targets and keeps other suggestions alongside a no-change revision', async t=>{
+  let batch;
+  const f=fixture(t,{runtime,config:{memory:true},script(options){
+    if (!memoryPrompt(options)) return reply();
+    batch=JSON.parse(options.messages[0].content[0].text);
+    const [old,addition]=batch.sources, target=batch.targets[0];
+    return jsonReply({entries:[{...reviseTea(old,target),kind:target.kind,content:' '+target.content+' '},proposal(addition)]});
+  }});
+  await f.ready();const room=await newRoom(f,[whale]);
+  for(let i=0;i<23;i++) assert.equal((await f.request('memory',{action:'add',entry:{kind:'user-fact',scope:'persona',personaId:whale,content:`我收藏了编号 ${i} 的唱片`}})).status,200);
+  await roomSend(f,room,whale,'那些收藏的唱片还在','same');await settledRoom(f,room);
+  await roomSend(f,room,whale,'我喜欢素色手柄的杯子','new');await settledRoom(f,room);
+  assert.deepEqual((await discover(f,room)).value,{count:1});
+  assert.equal(batch.targets.length,20);
+  const {operations,entries}=(await f.request('memory')).value;
+  assert.deepEqual(operations,[]);
+  assert.deepEqual(entries.filter(e=>e.status==='candidate').map(e=>e.content),['我喜欢素色手柄的杯子']);
 });
 
 for (const initiallyEnabled of [false,true]) test('collection requires uninterrupted opt-in from admission through the saved input, initially '+initiallyEnabled,async t=>{

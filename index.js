@@ -91,7 +91,7 @@ const MAX_SESSION_SWITCHES = 500;
  * loaded" are indistinguishable from the transcript alone; the public probe
  * publishes both ids so a restart can be verified with one request.
  */
-const HOST_BUILD = 2026120302;
+const HOST_BUILD = 2026120303;
 const DIRECTOR_REASONS = new Set(['wire-type','wire-size','control','json','duplicate-key','shape','choice','goal','contribution','actor','event','evidence',
   'stale-event','author','normal-ineligible','peer-ineligible','peer-call','non-stop','tool-call','too-long','scene','support']);
 const DIRECTOR_FINISHES = new Set(['stop','max-tokens','tool-calls','error','aborted']);
@@ -528,6 +528,21 @@ export function apply(ctx, rawConfig, runtime = {}) {
     return roomContexts.get(roomId);
   }
   const roomScopeKey = room => room ? room.id+':sources:'+(room.sourceVersion??0) : null;
+  function verifyRevisionSource(op, room) {
+    verifyChatRevisionSource(op,room,roomScopeKey(room),presets.map(p=>p.id));
+  }
+  function expireStaleChatRevisions(roomId) {
+    const rooms = new Map();
+    return memories.expireChatRevisions(op => {
+      const id = op.evidence[0]?.sessionId;
+      if (!rooms.has(id)) rooms.set(id,chats.read(id));
+      try { verifyRevisionSource(op,rooms.get(id)); return true; }
+      catch (error) {
+        if (error.message === 'memory-conflict' || error.message === 'chat-memory-source') return false;
+        throw error;
+      }
+    },roomId);
+  }
   function capturedRoomContext(roomId,key,options){
     const source=contextForRoom(roomId);if(!source||!key)throw Error('context-not-open');
     const value=source.capture(key,options),selection=source.selection(key),room=chats.read(roomId);
@@ -933,8 +948,9 @@ export function apply(ctx, rawConfig, runtime = {}) {
       let chatRevision;
       function verifyChatRevision(op) {
         ensureChatRecords();
-        const room = chats.read(op.evidence[0].sessionId);
-        verifyChatRevisionSource(op,room,roomScopeKey(room),presets.map(p=>p.id));
+        const room=chats.read(op.evidence[0]?.sessionId);
+        if (room?.memoryRead === false) throw Error('memory-conflict');
+        verifyRevisionSource(op,room);
         chatRevision = op;
       }
       const staged = createStructuredMemory({verifyChatRevision});
@@ -998,9 +1014,11 @@ export function apply(ctx, rawConfig, runtime = {}) {
   }
 
   function memoryState() {
-    const snapshot = memories.snapshot();
+    let snapshot = memories.snapshot();
     ensureChatProfile();
-    if (snapshot.entries.some(e => isMemoryRoom(e.sessionId) || e.contextRef || e.evidence.some(ref => isMemoryRoom(ref.sessionId)))) ensureChatRecords();
+    if (snapshot.entries.some(e => isMemoryRoom(e.sessionId) || e.contextRef || e.evidence.some(ref => isMemoryRoom(ref.sessionId)))
+      || snapshot.operations.some(op=>op.status==='pending' && op.evidence.some(ref=>isMemoryRoom(ref.sessionId)))) ensureChatRecords();
+    if (chatRecordsLoaded && expireStaleChatRevisions()) snapshot=memories.snapshot();
     for(const entry of snapshot.entries){
       if(!entry.contextRef)continue;
       const room=chats.read(entry.contextRef.roomId);
@@ -1613,7 +1631,7 @@ export function apply(ctx, rawConfig, runtime = {}) {
     ROUTE + '/chat-work-draft', ROUTE + '/chat/suggestions',
   ]);
   const handleChatRoutes = createHostChatRoutes({
-    memories, saveMemoryMutation, discoverChatMemory, cancelCandidateJobs, captureChatMemoryInput, armRoomMemory, roomMemoryCount:id=>memories.roomCount(id,true),
+    memories, saveMemoryMutation, discoverChatMemory, cancelCandidateJobs, captureChatMemoryInput, armRoomMemory, expireStaleChatRevisions,
     activeChats, activeModelMetadata, activePresetId, activeSuggestions, activeWorkDrafts,
     armChatInput, cancelledWorkDrafts, capturedRoomContext, cfg, chatContext, chatContextState,
     chatDirectorClocks, chatDirectorFailures, chatInputBindings,

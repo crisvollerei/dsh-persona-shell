@@ -35,7 +35,8 @@
     }
 
     const HEADER_CONTROL_CSS = `
-      :is(.dsh-persona-header-action,[data-persona-shell="controls"]>button):focus-visible{outline:2px solid var(--dsw-alias-brand-primary,currentColor);outline-offset:-2px}
+      :is(.dsh-persona-header-action,[data-persona-shell="controls"]>button):focus-visible{outline:2px solid var(--dsw-alias-brand-primary,currentColor)}
+      [data-persona-shell="controls"]>button:focus-visible{outline-offset:2px}.dsh-persona-header-action:focus-visible{outline-offset:-2px}
       @media (hover:hover){.dsh-persona-header-action:enabled:hover{box-shadow:inset 0 0 0 1px currentColor}}
       @media (prefers-reduced-motion:no-preference){
         :is(.dsh-persona-header-action,[data-persona-shell="controls"]>button){transition:transform 110ms ease-out,box-shadow 120ms ease-out,color 120ms ease-out,border-color 120ms ease-out,background-color 120ms ease-out}

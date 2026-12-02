@@ -156,7 +156,7 @@
       '.dsh-persona-memory .dsh-persona-fold{margin-top:13px;margin-bottom:0}',
       '.dsh-persona-memory .dsh-persona-fold>summary{min-height:52px;padding:11px 36px 11px 13px}',
       '.dsh-persona-memory .dsh-persona-fold-body{padding:13px}',
-      '.dsh-persona-memory-list{position:relative;max-height:min(64vh,680px);overflow:auto;overscroll-behavior:contain;min-width:0;padding-right:4px;scroll-padding:10px}',
+      '.dsh-persona-memory-list{position:relative;max-height:min(64vh,680px);overflow:auto;min-width:0;padding-right:4px;scroll-padding:10px}',
       '.dsh-persona-memory-entry{padding:14px 0;border-top:1px solid var(--dsh-persona-border)}',
       '.dsh-persona-memory-entry:first-child{border-top:0}',
       '.dsh-persona-memory-content{font-size:13px;line-height:1.8;margin:5px 0;overflow-wrap:anywhere;white-space:pre-wrap}',
@@ -170,7 +170,7 @@
       '.dsh-persona-memory-review,.dsh-persona-memory-editor{border:1px solid var(--dsh-persona-border);border-radius:9px;padding:14px;margin:10px 0;background:var(--dsh-persona-soft);overflow-wrap:anywhere}',
       '.dsh-persona-memory-review-heading{display:flex;justify-content:space-between;align-items:baseline;gap:8px;flex-wrap:wrap;font-size:13px}.dsh-persona-memory-evidence blockquote{margin:5px 0 10px;padding:8px 12px;border-left:2px solid var(--dsh-persona-accent);white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;line-height:1.8;background:var(--dsh-persona-bg)}',
       '.dsh-persona-usage-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:12px 0}.dsh-persona-usage-stat{padding:10px;border:1px solid var(--dsh-persona-border);border-radius:8px;background:var(--dsh-persona-soft);font-size:11px;color:var(--dsh-persona-muted)}.dsh-persona-usage-stat strong{display:block;font-size:20px;line-height:1.4;font-weight:600;color:var(--dsh-persona-text);font-variant-numeric:tabular-nums}',
-      '.dsh-persona-usage-list{max-height:420px;overflow:auto;overscroll-behavior:contain;padding:1px}.dsh-persona-usage-record{border:1px solid var(--dsh-persona-border);border-radius:8px;margin:0 0 8px;overflow-wrap:anywhere}.dsh-persona-usage-record>summary{padding:11px;cursor:pointer;font-size:12px;line-height:1.7}.dsh-persona-usage-record>summary>span{margin-right:8px;display:inline-block;max-width:100%}.dsh-persona-usage-record-body{padding:0 12px 12px;font-size:12px}.dsh-persona-usage-record-body ul{list-style:none;padding:0;margin:7px 0 12px}.dsh-persona-usage-record-body li{padding:6px 0;border-bottom:1px solid var(--dsh-persona-border)}.dsh-persona-usage-reason{display:block;color:var(--dsh-persona-muted);font-size:11px;margin-top:2px}',
+      '.dsh-persona-usage-list{max-height:420px;overflow:auto;padding:1px}.dsh-persona-usage-record{border:1px solid var(--dsh-persona-border);border-radius:8px;margin:0 0 8px;overflow-wrap:anywhere}.dsh-persona-usage-record>summary{padding:11px;cursor:pointer;font-size:12px;line-height:1.7}.dsh-persona-usage-record>summary>span{margin-right:8px;display:inline-block;max-width:100%}.dsh-persona-usage-record-body{padding:0 12px 12px;font-size:12px}.dsh-persona-usage-record-body ul{list-style:none;padding:0;margin:7px 0 12px}.dsh-persona-usage-record-body li{padding:6px 0;border-bottom:1px solid var(--dsh-persona-border)}.dsh-persona-usage-reason{display:block;color:var(--dsh-persona-muted);font-size:11px;margin-top:2px}',
       '.dsh-persona-usage-bar{height:6px;display:flex;overflow:hidden;border-radius:8px;background:var(--dsh-persona-border);margin:10px 0}.dsh-persona-usage-bar>span{height:100%;background:var(--dsh-persona-accent)}.dsh-persona-usage-bar[data-sent=false]>span{background:var(--dsh-persona-muted)}',
       '.dsh-persona-memory-editor textarea,.dsh-persona-memory textarea{width:100%;min-height:72px;margin:6px 0;resize:vertical}.dsh-persona-memory-delete{margin-top:10px;font-size:11px}.dsh-persona-memory-review p{margin:8px 0}',
       '.dsh-persona-memory-footer{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:12px}',
@@ -280,18 +280,18 @@
         const result=await res.json();setPreview(confirm?null:result);
         if(confirm){setFile(null);setStatus('已导入 '+result.summary.personas.length+' 张人格卡、'+result.summary.entries+' 条记忆。');await onImported(result.summary);}
       }catch(e){setStatus(e.message?.startsWith('现有')?e.message:'无法读取或保存这份备份，请核对文件。');}finally{setBusy(false);}}
-      return h('fieldset',{disabled:busy},h('legend',null,'本地备份'),h('label',null,'导出范围',h('select',{value:type,onChange:e=>setType(e.target.value)},
+      return h('fieldset',{disabled:busy},h('legend',null,'本地备份'),h('label',{style:fieldStyle},'导出范围',h('select',{style:inputStyle,value:type,onChange:e=>setType(e.target.value)},
         h('option',{value:'both'},'自定义人格卡与记忆'),h('option',{value:'personas'},'自定义人格卡'),h('option',{value:'memory'},'记忆'),...presets.map(p=>h('option',{key:p.id,value:'card:'+p.id},'单卡 · '+p.name)))),
-        ['both','memory'].includes(type)?h('div',null,h('label',null,h('input',{type:'checkbox',checked:history,onChange:e=>setHistory(e.target.checked)}),'包含候选和历史条目'),h('p',null,'文件包含你的依据原话，请妥善保管。')):null,
+        ['both','memory'].includes(type)?h('div',null,h('label',{style:toggleRowStyle},h('input',{type:'checkbox',checked:history,onChange:e=>setHistory(e.target.checked)}),'包含候选和历史条目'),h('p',null,'文件包含你的依据原话，请妥善保管。')):null,
         type!=='memory'?h('p',null,'卡片包含你填入的聊天表达材料。'):null,
-        h('button',{type:'button',onClick:download},'导出 JSON'),h('label',null,'导入文件',h('input',{type:'file',accept:'.json,application/json',onChange:e=>{
+        h('button',{type:'button',style:toggleStyle,onClick:download},'导出 JSON'),h('label',{style:fieldStyle},'导入文件',h('input',{style:inputStyle,type:'file',accept:'.json,application/json',onChange:e=>{
           const selected=e.currentTarget.files[0];e.currentTarget.value='';setFile(selected);setPreview(null);setStatus('');
         }})),
-        file?h('div',null,h('label',null,'缺失房间的记忆',h('select',{value:fallback,onChange:e=>{setFallback(e.target.value);setPreview(null);}},h('option',{value:''},'跳过'),...presets.map(p=>h('option',{key:p.id,value:p.id},'转为私有 · '+p.name)))),
-          h('span',null,file.name),h('button',{type:'button',onClick:()=>load(false)},'预览导入')):null,
+        file?h('div',null,h('label',{style:fieldStyle},'缺失房间的记忆',h('select',{style:inputStyle,value:fallback,onChange:e=>{setFallback(e.target.value);setPreview(null);}},h('option',{value:''},'跳过'),...presets.map(p=>h('option',{key:p.id,value:p.id},'转为私有 · '+p.name)))),
+          h('span',null,file.name),h('button',{type:'button',style:toggleStyle,onClick:()=>load(false)},'预览导入')):null,
         preview?h('div',null,h('p',null,'将新增人格卡 '+preview.summary.personas.length+' 张（'+(preview.summary.personas.join('、')||'无')+'），记忆 '+preview.summary.entries+' 条。导入的活跃记忆需要重新采纳。'),
           h('p',null,'跳过重复 '+preview.summary.duplicates+'，缺少人格 '+preview.summary.missingPersona+'，缺少房间 '+preview.summary.missingRoom+'，容量不足 '+preview.summary.capacity+'。'+preview.summary.rooms.join('、')),
-          h('button',{type:'button',onClick:()=>load(true)},'确认导入'),h('button',{type:'button',onClick:()=>setPreview(null)},'取消')):null,
+          h('button',{type:'button',style:primaryButtonStyle,onClick:()=>load(true)},'确认导入'),h('button',{type:'button',style:toggleStyle,onClick:()=>setPreview(null)},'取消')):null,
         h('p',{role:'status'},status));
     }
     // INCLUDE settings-chat.js#profile
@@ -905,14 +905,14 @@
           h('div',{className:'dsh-persona-process-options',style:{borderBottom:0,paddingBottom:0}},
             h(ChatThinkingControls,{visible:activeTab==='chat',settings,save}))),h('section',{className:'dsh-persona-section','aria-label':'聊天室辅助能力'},
           settingsHeading('','辅助能力','开启后由判断线程按需使用，每条请求最多一个任务；调查只访问公开网页，推演不联网。'),
-          h('label',{style:{...fieldStyle,display:'flex',gap:8}},h('input',{type:'checkbox',checked:settings.chatResearchEnabled===true,onChange:e=>save({chatResearchEnabled:e.target.checked})}),'允许调查资料'),
-          h('p',{style:hintStyle},'使用 DSH 已配置的搜索服务。最多 4 个模型步骤、3 次搜索、4 次网页读取，60 秒内结束；不读取文件或执行命令。'),
-          h('label',{style:{...fieldStyle,display:'flex',gap:8}},h('input',{type:'checkbox',checked:settings.chatDeepReasoningEnabled===true,onChange:e=>save({chatDeepReasoningEnabled:e.target.checked})}),'允许深入推演'),
-          h('label',{style:{...fieldStyle,display:'flex',gap:8}},h('input',{type:'checkbox',checked:settings.chatSummarizeEnabled===true,onChange:e=>save({chatSummarizeEnabled:e.target.checked})}),'允许按需整理工作参考'),
-          h('p',{style:hintStyle},'一次独立模型请求，默认启用思考，最多 60 秒。未另选模型时沿用聊天室模型；无法启用思考时会提示，不会静默关闭思考。'),
+          h('label',{style:toggleRowStyle},h('input',{type:'checkbox','aria-describedby':tabsId.current+'-research-hint',checked:settings.chatResearchEnabled===true,onChange:e=>save({chatResearchEnabled:e.target.checked})}),'允许调查资料'),
+          h('p',{style:hintStyle,id:tabsId.current+'-research-hint'},'使用 DSH 已配置的搜索服务。最多 4 个模型步骤、3 次搜索、4 次网页读取，60 秒内结束；不读取文件或执行命令。'),
+          h('label',{style:toggleRowStyle},h('input',{type:'checkbox','aria-describedby':tabsId.current+'-reason-hint',checked:settings.chatDeepReasoningEnabled===true,onChange:e=>save({chatDeepReasoningEnabled:e.target.checked})}),'允许深入推演'),
+          h('p',{style:hintStyle,id:tabsId.current+'-reason-hint'},'一次独立模型请求，默认启用思考，最多 60 秒。未另选模型时沿用聊天室模型；无法启用思考时会提示，不会静默关闭思考。'),
           settings.chatDeepReasoningEnabled?h('div',null,h('label',{style:fieldStyle},h('span',{style:labelStyle},'深入推演模型'),h('select',{style:inputStyle,'aria-label':'深入推演提供方',value:settings.chatDeepReasoningProvider??'',onChange:e=>save({chatDeepReasoningProvider:e.target.value,chatDeepReasoningModel:''})},h('option',{value:''},'沿用聊天室模型'),...providers.map(p=>h('option',{key:p.provider,value:p.provider},p.name??p.provider)))),
             settings.chatDeepReasoningProvider?h('label',{style:fieldStyle},h('span',{style:labelStyle},'模型名称'),h('select',{style:inputStyle,'aria-label':'深入推演模型名称',value:settings.chatDeepReasoningModel??'',onChange:e=>save({chatDeepReasoningModel:e.target.value})},h('option',{value:''},'提供方默认'),...supportModels.map(m=>h('option',{key:m.id,value:m.id},m.name??m.id)))):null,
-            supportModelsFailed?h('p',{style:hintStyle},'模型列表暂不可用，已保存的选择仍保留。'):null):null),h(RoomReferencesPanel,{visible:activeTab==='chat'}))),
+            supportModelsFailed?h('p',{style:hintStyle},'模型列表暂不可用，已保存的选择仍保留。'):null):null,
+          h('label',{style:toggleRowStyle},h('input',{type:'checkbox',checked:settings.chatSummarizeEnabled===true,onChange:e=>save({chatSummarizeEnabled:e.target.checked})}),'允许按需整理工作参考')),h(RoomReferencesPanel,{visible:activeTab==='chat'}))),
         panel('memory', h('section', { className: 'dsh-persona-section', 'aria-label': '记忆与约定' },
           settingsHeading('', '记忆与约定', '查看原话依据，管理人格与房间使用的长期记忆。'), h(MemoryPanel, { settings, save, presets, importRevision:memoryImportRevision }))),
         panel('appearance', h('section', { className: 'dsh-persona-section', 'aria-label': '聊天室外观' },

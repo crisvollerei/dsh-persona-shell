@@ -45,6 +45,8 @@
       .dsh-model-usage .mu-foot{margin-top:16px}.dsh-model-usage .mu-foot>summary{font-size:12px;color:var(--usage-quiet);cursor:pointer}
       .dsh-model-usage .mu-foot p{margin-top:6px}.dsh-model-usage .mu-notice{border:1px dashed var(--usage-rule);border-radius:12px;padding:20px;color:var(--usage-quiet)}
       .dsh-model-usage .mu-notice strong{display:block;font-size:14px;color:var(--usage-ink);margin-bottom:4px}
+      .dsh-model-usage .mu-timing{overflow-x:auto;margin-bottom:16px}.dsh-model-usage .mu-timing table{width:100%;border-collapse:collapse;margin:8px 0;font-size:12px}
+      .dsh-model-usage .mu-timing :is(th,td){padding:6px 8px;border-bottom:1px solid var(--usage-rule);text-align:end;white-space:nowrap}.dsh-model-usage .mu-timing :is(th,td):first-child{text-align:start}
       @container(max-width:470px){.dsh-model-usage .mu-hero{grid-template-columns:minmax(0,1fr);gap:12px;padding:14px}.dsh-model-usage .mu-bars{height:35px}.dsh-model-usage .mu-legend{gap:6px}.dsh-model-usage .mu-legend small{font-size:11px}.dsh-model-usage .mu-metric{font-size:29px}}
       @media(max-width:520px){.dsh-persona-settings .dsh-persona-settings-tabs{gap:2px}.dsh-persona-settings .dsh-persona-settings-tabs button{min-width:37px;padding:8px 3px!important}}
     `;
@@ -148,7 +150,7 @@
             h('button', { type: 'button', className: 'mu-refresh', disabled: state === 'loading', onClick: () => refresh((n) => n + 1) }, '刷新'))),
         data && ['failed', 'memory-only'].includes(data.persistence) ? h('p', { role: 'status', style: { marginBottom: '10px' } },
           data.persistence === 'failed' ? '最近一次保存失败，这部分用量可能无法在重启后保留。' : '本地存储不可用，当前记录仅在这次运行中保留。') : null,
-        data?.chatTiming&&Object.values(data.chatTiming.paths).some(r=>r.count>0)?h('section',{style:{overflowX:'auto'}},h('h4',null,'聊天室响应（最近 200 轮）'),
+        data?.chatTiming&&Object.values(data.chatTiming.paths).some(r=>r.count>0)?h('section',{className:'mu-timing'},h('h4',null,'聊天室响应（最近 200 轮）'),
           h('table',null,h('thead',null,h('tr',null,...['路径','轮数','首字 P50','首字 P90','完成 P50','平均调用'].map(n=>h('th',{key:n},n)))),
             h('tbody',null,...Object.entries(data.chatTiming.paths).map(([path,r])=>h('tr',{key:path},...[{direct:'单人直答',directed:'定向首答',director:'经判断',context:'筛选工作参考',support:'带辅助任务'}[path],r.count,
               ...[r.firstText.p50,r.firstText.p90,r.done.p50].map(n=>n==null?'—':(n/1000).toFixed(1)+' s'),r.avgCalls?.toFixed(1)??'—'].map((v,i)=>h('td',{key:i},v)))))),

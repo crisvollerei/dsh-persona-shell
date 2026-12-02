@@ -59,20 +59,21 @@
     function RoomReferencesPanel({visible}){
       const [expanded,setExpanded]=React.useState(false),[data,setData]=React.useState(null),[busy,setBusy]=React.useState(false),[saving,setSaving]=React.useState(false);
       const [info,setInfo]=React.useState(''),[roomId,setRoomId]=React.useState(''),[recordId,setRecordId]=React.useState('');
+      const [retracting,setRetracting]=React.useState(null);
       const current=React.useRef({token:0,room:'',record:'',abort:null,writing:0});
       const accept=value=>{setData(value);const room=value.room?.id??'';
         if(room!==current.current.room)current.current.record='';current.current.room=room;setRoomId(room);
         if(!value.records?.some(r=>r.id===current.current.record))current.current.record=value.records?.find(r=>r.sentAt!==null)?.id??value.records?.[0]?.id??'';
         setRecordId(current.current.record);};
-      const load=async(target=current.current.room)=>{
+      const load=async(target=current.current.room,receipt='')=>{
         const own=current.current;if(own.writing)return;const token=++own.token;own.abort?.abort();const abort=new AbortController();own.abort=abort;
-        setBusy(true);setInfo('');
+        setBusy(true);setInfo(receipt);setRetracting(null);
         try{const response=await fetch(ROUTE+'/chat-references'+(target?'?room='+encodeURIComponent(target):''),{signal:abort.signal});
           const value=await response.json();if(!response.ok)throw Object.assign(Error(),{status:response.status});
           if(typeof value.initialized!=='boolean'||!Array.isArray(value.rooms)||!Array.isArray(value.records))throw Error();
           if(token===own.token&&!abort.signal.aborted)accept(value);
         }catch(error){if(token===own.token&&!abort.signal.aborted){if(error.status===404){own.room='';setRoomId('');setData(null);}
-          setInfo(error.status===404?'这个房间已删除，请刷新房间列表。':'参考信息暂时无法读取，可以重试。');}}
+          setInfo(receipt+(error.status===404?'这个房间已删除，请刷新房间列表。':'参考信息暂时无法读取，可以重试。'));}}
         finally{if(token===own.token)setBusy(false);}
       };
       React.useEffect(()=>{
@@ -90,15 +91,15 @@
         finally{if(own.writing===token)own.writing=0;if(token===own.token)setSaving(false);}
       };
       const retract=async ref=>{
-        if(current.current.writing)return;
-        const own=current.current,token=++own.token; own.writing=token;setSaving(true);
+        if(busy||saving||current.current.writing||retracting?.id!==ref.id||retracting.version!==ref.version)return;
+        const own=current.current,token=++own.token; own.writing=token;setSaving(true);setInfo('');
         const write=async body=>{const response=await fetch(ROUTE+'/memory',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});
           if(!response.ok)throw Error();return (await response.json()).result;};
         try{const op=await write({action:'propose',operation:'retract',id:ref.id,version:ref.version,statement:'在本轮参考中撤销这条记忆'});
-          await write({action:'confirm',id:op.id,version:op.version});}
+          await write({action:'confirm',id:op.id,version:op.version});notifyChatMemoryChanged();}
         catch{if(token===own.token)setInfo('未能确认撤销，请刷新后核对。');return;}
         finally{if(own.writing===token){own.writing=0;setSaving(false);}}
-        if(token===own.token)await load();
+        if(token===own.token)await load(own.room,'已撤销，这条记忆已在原适用范围内停用。');
       };
       const changeDiscussion=async(body)=>{
         if(busy||saving||current.current.writing||!data?.room)return false;const own=current.current,token=++own.token,abort=new AbortController();own.abort?.abort();own.abort=abort;own.writing=token;
@@ -149,7 +150,7 @@
           h('p',{className:'dsh-persona-room-reference-status'},'当前接入：'+(data.currentSources?.length?data.currentSources.map(s=>s.name+(s.primary?'（主要）':'')).join('、'):'未接入工作会话')+'。这里只显示已保存的选择。'),
           h(RoomDiscussionPanel,{key:data.room.id,data,busy,saving,change:changeDiscussion}),
           data.records?.length?h('label',{style:fieldStyle},h('span',{style:labelStyle},'查看哪次回复'),
-            h('select',{style:inputStyle,'aria-label':'选择房间参考记录',value:recordId,disabled:saving,onChange:e=>{current.current.record=e.target.value;setRecordId(e.target.value);}},
+            h('select',{style:inputStyle,'aria-label':'选择房间参考记录',value:recordId,disabled:saving,onChange:e=>{current.current.record=e.target.value;setRecordId(e.target.value);setRetracting(null);setInfo('');}},
               ...data.records.map(r=>h('option',{key:r.id,value:r.id},r.personaName+' · '+phase(r)+' · '+time(r.at)
                 +(r.sentAt===null?' · 尚未发出':'')+(r.request?.available?' · '+brief(r.request.text):'')))))
             :h('p',{style:hintStyle},'这个房间还没有参考使用记录。发送聊天后会在这里记录。'),
@@ -199,12 +200,17 @@
                 ...record.notes.map(n=>excerpt(n,record.inScope)),
                 !record.notes.length?h('p',null,'这次没有额外选入较早的聊天片段。'):null,
                 record.quote?h('div',null,h('strong',null,'用户本次明确引用'),excerpt(record.quote)):null),
-              h('section',{className:'dsh-persona-room-reference-card','aria-label':'本次人格偏好'},h('h4',null,'本次记忆 · '+record.personaName),
+              h('section',{className:'dsh-persona-room-reference-card','aria-label':'本次记忆'},h('h4',null,'本次记忆 · '+record.personaName),
                 h('p',null,'只用于这位人格的这次回应；其他成员不会因此取得她的私有偏好。'),
                 ...[false,true].map(personal=>{const refs=record.memory.filter(ref=>!!ref.personal===personal);return refs.length?h('div',{key:String(personal)},
                   h('strong',null,personal?'日常记忆与约定':'表达偏好与约定'),...refs.map(ref=>h('div',{key:ref.id},ref.available?h(React.Fragment,null,
                     h('p',null,ref.content+' · '+({persona:record.personaName,session:data.room.name,shared:'所有人格'}[ref.scope]??'')),
-                    ...(ref.evidence??[]).map((quote,i)=>h('blockquote',{key:i},quote)),h('button',{type:'button',disabled:saving,onClick:()=>void retract(ref)},'撤销')):
+                    ...(ref.evidence??[]).map((quote,i)=>h('blockquote',{key:i},quote)),
+                    retracting?.id===ref.id&&retracting.version===ref.version?h('div',{role:'group','aria-label':'核对撤销记忆'},
+                      h('p',null,'撤销后，这条记忆将在原适用范围内停用。'),
+                      h('button',{type:'button',style:toggleStyle,disabled:busy||saving,onClick:()=>void retract(ref)},'确认撤销'),
+                      h('button',{type:'button',style:toggleStyle,disabled:saving,onClick:()=>setRetracting(null)},'取消')):
+                      h('button',{type:'button',style:toggleStyle,disabled:busy||saving,onClick:()=>setRetracting(ref)},'撤销')):
                     (ref.status??'该版本已更改、撤销或不再适用，不显示旧内容。')))):null;}),
                 !record.memory.length?h('p',null,record.memoryEnabled?'这次没有选入长期记忆。':'发起这次请求时，记忆读取已关闭。'):null))) :null,
           data.excluded?.length?h('details',null,h('summary',null,'已暂停的旧话题 · '+data.excluded.length),
@@ -306,11 +312,11 @@
         '　日常偏好与事实 '+data.entries.filter(e=>e.status!=='candidate'&&Object.hasOwn(dailyMemoryKinds,e.kind)).length+
         '　会话情况 '+data.entries.filter(e=>e.status!=='candidate'&&e.kind==='context').length+'　经历 '+data.entries.filter(e=>e.status!=='candidate'&&e.kind==='episode').length+
         '　待核对 '+data.entries.filter(e=>e.status==='candidate').length),
-        h('button',{type:'button',disabled:busy||!capacity.cleanable,onClick:()=>write({action:'cleanup',revision:data.revision})},'清理到期或过期历史 '+capacity.cleanable+' 条'),
+        h('button',{type:'button',style:toggleStyle,disabled:busy||!capacity.cleanable,onClick:()=>write({action:'cleanup',revision:data.revision})},'清理到期或过期历史 '+capacity.cleanable+' 条'),
         ...capacity.similar.map(group=>{const records=group.map(ref=>data.entries.find(e=>e.id===ref.id));return h('form',{key:JSON.stringify(group),onSubmit:event=>{
           event.preventDefault();const fields=event.currentTarget.elements;void write({action:'merge',refs:group,keep:fields.keep.value,content:fields.content.value.trim()||records.find(e=>e.id===fields.keep.value).content});}},
-          h('label',null,'相近条目 · 选择保留项',h('select',{name:'keep'},...records.map(e=>h('option',{key:e.id,value:e.id},e.content)))),h('input',{name:'content',maxLength:240,placeholder:'可选：合并后的内容'}),h('button',{disabled:busy},'确认合并'));}),
-        capacity.used>=capacity.limit?h('p',null,'合并后的旧条目保留为历史。需要立即腾出空间时，可在记忆设置的历史列表中删除已核对的条目。'):null);
+          h('label',{style:fieldStyle},'相近条目 · 选择保留项',h('select',{name:'keep',style:inputStyle},...records.map(e=>h('option',{key:e.id,value:e.id},e.content)))),h('input',{name:'content',style:inputStyle,maxLength:240,'aria-label':'合并后的内容',placeholder:'可选：合并后的内容'}),h('button',{style:toggleStyle,disabled:busy},'确认合并'));}),
+        capacity.used>=capacity.limit?h('p',null,'合并后的旧条目保留为历史。需要立即腾出空间时，可在「历史」中删除已核对的条目。'):null);
     }
     function MemoryPanel({ settings, save, presets, importRevision }) {
       const [data, setData] = React.useState(undefined);
@@ -515,10 +521,10 @@
         + (entry.expiresAt !== null && entry.expiresAt <= Date.now() ? '已过期' : labels[entry.status] ?? entry.status)),
       h('div', { className: 'dsh-persona-memory-content' }, entry.content),
       h('div', { style: hintStyle }, scopeLabel(entry) + (entry.pinned ? ' · 已置顶' : '')),
-      entry.origin==='chat'&&!entry.evidence.some(e=>e.complete && e.source==='message')?h('small',null,'仅留档核对（不注入聊天）'):null,
+      entry.origin==='chat'&&!entry.evidence.some(e=>e.complete && e.source==='message')?h('small',null,'片段仅供核对，聊天时不会引用。'):null,
       entry.key==='address'&&data.hasUserAddress?h('small',null,'聊天室已保存的用户称呼优先'):null,
       h('details',null,h('summary',null,'标签'+(entry.tags?.length?' · '+entry.tags.join('，'):'')),h('form',{key:entry.version,onSubmit:e=>{e.preventDefault();void write({action:'tags',id:entry.id,version:entry.version,tags:memoryTagList(e.currentTarget.elements.tags.value)});}},
-        h('input',{name:'tags','aria-label':'编辑记忆标签',defaultValue:entry.tags?.join('，')}),h('button',{disabled:busy},'保存标签'))),
+        h('input',{name:'tags',style:inputStyle,'aria-label':'编辑记忆标签',defaultValue:entry.tags?.join('，')}),h('button',{style:toggleStyle,disabled:busy},'保存标签'))),
       h('details', null, h('summary', { style: hintStyle }, '查看来源'),
         h('p', { style: hintStyle }, labels[entry.origin] ?? '未知来源'), evidenceView(entry.evidence,
           entry.origin === 'legacy' ? '来自旧版迁移，没有逐条原始依据。' : '旧记录没有保存原话依据。'),
@@ -567,7 +573,7 @@
       const scopeFields = (value) => ({ scope: value==='room'?'session':value, personaId: value === 'persona' ? data?.activePersonaId : null,
         sessionId: value === 'room'?manual.roomId:value === 'session' ? data?.sessionId : null });
       const manualEditor = h('div', null,
-        h(MemoryMetadataFields,{value:manual,change:editManual}),
+        h(MemoryMetadataFields,{value:manual,change:editManual,controlStyle:inputStyle}),
         h('textarea', { style: inputStyle, value: manual.content, maxLength: 240, disabled: busy,
           'aria-label': '新增记忆内容', placeholder: '例如：称呼我为阿晴；汇报先说结果，再补充条件。',
           onChange: (e) => editManual({ content: e.target.value }) }),
@@ -580,7 +586,7 @@
             onChange: (e) => editManual({ scope: e.target.value }) },
           h('option', { value: 'persona' }, '当前人格'), h('option', { value: 'shared', disabled: ['agreement', 'episode'].includes(manual.kind) }, '所有人格'),
           h('option', { value: 'session', disabled: !data?.sessionId||Object.hasOwn(dailyMemoryKinds,manual.kind) }, '工作会话（角色共享）'),h('option',{value:'room'},'聊天室房间')),
-          manual.scope==='room'?h('select',{value:manual.roomId??'','aria-label':'选择聊天室房间',onFocus:loadRooms,onChange:e=>editManual({roomId:e.target.value})},
+          manual.scope==='room'?h('select',{style:inputStyle,value:manual.roomId??'','aria-label':'选择聊天室房间',onFocus:loadRooms,onChange:e=>editManual({roomId:e.target.value})},
             h('option',{value:''},'选择房间'),...rooms.map(r=>h('option',{key:r.id,value:r.id},r.name))):null,
           h('button', { type: 'button', style: primaryButtonStyle, disabled: busy || scopePending || !manual.content.trim()
             || (manual.scope === 'room' && !rooms.some(r=>r.id===manual.roomId)) || (manual.scope === 'session' && !data?.sessionId) || (manual.scope === 'shared' && ['agreement', 'episode'].includes(manual.kind)),
@@ -632,8 +638,8 @@
         h('div', { className: 'dsh-persona-memory-toolbar' }, h('span', { style: labelStyle }, '记忆管理'),
           h('select', { style: inputStyle, value: filter, 'aria-label': '筛选记忆', onChange: (e) => { setFilter(e.target.value); setEditing(undefined); } },
           h('option', { value: 'current' }, '当前人格与共享'), ...Object.entries(data?.roomNames??{}).map(([id,name])=>h('option',{key:id,value:id},'房间 · '+name)),h('option', { value: 'all' }, '全部人格')),
-          h('select',{'aria-label':'筛选类型',value:kindFilter,onChange:e=>setKindFilter(e.target.value)},h('option',{value:''},'全部类型'),...Object.entries(kindLabels).map(([id,label])=>h('option',{key:id,value:id},label))),
-          h('input',{type:'search','aria-label':'搜索记忆',placeholder:'搜索内容或标签',value:query,onChange:e=>setQuery(e.target.value)}),
+          h('select',{style:inputStyle,'aria-label':'筛选类型',value:kindFilter,onChange:e=>setKindFilter(e.target.value)},h('option',{value:''},'全部类型'),...Object.entries(kindLabels).map(([id,label])=>h('option',{key:id,value:id},label))),
+          h('input',{type:'search',style:inputStyle,'aria-label':'搜索记忆',placeholder:'搜索内容或标签',value:query,onChange:e=>setQuery(e.target.value)}),
           h('button', { type: 'button', style: toggleStyle, disabled: busy, onClick: refresh }, '刷新记忆')),
         h(MemoryUsagePanel, { data, presets, settings, filter, refresh, busy, scopePending }),
         data?.capacity?h('details',null,h('summary',null,'记忆占用 '+data.capacity.used+' / '+data.capacity.limit),h(CapacityTools,{data,write,busy})):null,

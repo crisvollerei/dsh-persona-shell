@@ -148,16 +148,17 @@
       .dsh-report-reading .rr-review-marker{margin:0 0 5px}.dsh-report-reading .rr-review-marker span{border-inline-start:2px solid var(--rr-accent);padding-inline-start:7px}
       .dsh-report-reading :is(.rr-review-nav,.rr-review-marker) button{font:inherit;color:var(--rr-accent);border:0;background:transparent;padding:3px 2px;text-decoration:underline;text-underline-offset:3px}
       .dsh-report-reading .rr-readable-passage:focus-visible{outline:2px solid var(--rr-accent);outline-offset:4px}
-      .dsh-report-reading .rr-reading-mode button[aria-pressed=true]{background-color:color-mix(in srgb,var(--rr-accent) 10%,var(--rr-bg));box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--rr-accent) 24%,transparent)}
-      .dsh-report-reading :is(.rr-head-actions,.rr-reading-mode) button:enabled:active{background-color:color-mix(in srgb,var(--rr-accent) 16%,var(--rr-bg))}
+      .dsh-report-reading .rr-reading-mode{position:relative;isolation:isolate;display:grid;grid-template-columns:repeat(3,1fr)}
+      .dsh-report-reading .rr-reading-mode::before{content:'';position:absolute;z-index:-1;pointer-events:none;inset:2px auto 2px 2px;width:calc((100% - 10px) / 3);border-radius:7px;background:color-mix(in srgb,var(--rr-accent) 10%,var(--rr-bg));box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--rr-accent) 24%,transparent)}
+      .dsh-report-reading .rr-reading-mode:has(>button:nth-child(2)[aria-pressed=true])::before{transform:translateX(calc(100% + 3px))}
+      .dsh-report-reading .rr-reading-mode:has(>button:nth-child(3)[aria-pressed=true])::before{transform:translateX(calc(200% + 6px))}
+      .dsh-report-reading .rr-reading-mode button[aria-pressed=true]{background:transparent}
+      .dsh-report-reading .rr-head-actions button:enabled:active{background-color:color-mix(in srgb,var(--rr-accent) 16%,var(--rr-bg))}
+      .dsh-report-reading .rr-status p+button{margin-block-start:5px}
       @media(prefers-reduced-motion:no-preference){
-        .dsh-report-reading .rr-reading-mode{position:relative;isolation:isolate;display:grid;grid-template-columns:repeat(3,1fr)}
-        .dsh-report-reading .rr-reading-mode::before{content:'';position:absolute;z-index:-1;pointer-events:none;inset:2px auto 2px 2px;width:calc((100% - 10px) / 3);border-radius:6px;background:var(--rr-soft);transition:transform 160ms cubic-bezier(.2,.8,.2,1)}
-        .dsh-report-reading .rr-reading-mode:has(>button:nth-child(2)[aria-pressed=true])::before{transform:translateX(calc(100% + 3px))}
-        .dsh-report-reading .rr-reading-mode:has(>button:nth-child(3)[aria-pressed=true])::before{transform:translateX(calc(200% + 6px))}
-        .dsh-report-reading .rr-reading-mode button[aria-pressed=true]{background:transparent}
-        .dsh-report-reading :is(.rr-head-actions,.rr-reading-mode,.rr-guide,.rr-intro,.rr-status,.rr-footer,.rr-review-nav,.rr-readable-note) button:enabled{transition:background-color 120ms ease-out,box-shadow 120ms ease-out,transform 100ms ease-out}
-        .dsh-report-reading :is(.rr-head-actions,.rr-reading-mode,.rr-guide,.rr-intro,.rr-status,.rr-footer,.rr-review-nav,.rr-readable-note) button:enabled:active{transform:translateY(1px);transition-duration:50ms}
+        .dsh-report-reading .rr-reading-mode::before{transition:transform 160ms cubic-bezier(.2,.8,.2,1)}
+        .dsh-report-reading :is(.rr-head-actions,.rr-guide,.rr-intro,.rr-status,.rr-footer,.rr-review-nav,.rr-readable-note) button:enabled{transition:background-color 120ms ease-out,box-shadow 120ms ease-out,transform 100ms ease-out}
+        .dsh-report-reading :is(.rr-head-actions,.rr-guide,.rr-intro,.rr-status,.rr-footer,.rr-review-nav,.rr-readable-note) button:enabled:active{transform:translateY(1px);transition-duration:50ms}
         @keyframes rr-reveal{from{opacity:0;transform:translateY(-3px)}to{opacity:1;transform:none}}
         .dsh-report-reading :is(.rr-appearance[open]>.rr-appearance-options,.rr-readable-original,.rr-explanation[open]>p){animation:rr-reveal 150ms ease-out}
         .dsh-report-reading .rr-document .rr-fold-toggle::before{transition:transform 140ms ease-out}
@@ -513,7 +514,7 @@
             h('div',{className:'rr-unavailable'},loading?h('p',{role:'status'},'正在读取原始报告…'):h(React.Fragment,null,h('h3',null,'这份报告暂时无法读取'),h('p',null,reportReadingError(data?.reason)),h('button',{type:'button',onClick:()=>void load()},'重新读取')))),
           visibleInfo||retry?h('div',{className:'rr-status',role:'status','aria-live':'polite'},visibleInfo?h('p',null,visibleInfo):null,
             retry?h(React.Fragment,null,h('p',null,reportReadingError('report-thinking-unavailable')),h('button',{type:'button',disabled:anyBusy||loading||readableLoading,onClick:()=>requestReadable(retry.regenerate,retry.hash)},'本次关闭思考并重试')):null,
-            visibleIssue?h('details',{'aria-label':'本次分析未完成的原因'},h('summary',null,'查看原因'),h('p',null,reportIssueExplanation(visibleIssue))):null):null,
+            visibleIssue?h('details',{'aria-label':readable?'本次顺畅稿未生成的原因':'本次分析未完成的原因'},h('summary',null,'查看原因'),h('p',null,reportIssueExplanation(visibleIssue))):null):null,
           h('footer',{className:'rr-footer'},h('span',null,visibleModel?.model?'整理模型：'+visibleModel.model+(visibleModel.provider?' · '+visibleModel.provider:'')+((readable?readableData?.cached:data.cached)?' · 已缓存':''):'导览、展开和外观切换均在本地完成。'),
             readable?(readableBusy?h('button',{type:'button',disabled:!!readableLifetime.current.task?.stopRequested,onClick:()=>void requestStop(true)},'停止整理'):readableResult?h('button',{type:'button',disabled:loading||busy||readableLoading||!data?.available,onClick:()=>requestReadable(true)},'重新生成顺畅稿'):null):busy?h('button',{type:'button',disabled:!!lifetime.current.task?.stopRequested,onClick:()=>void requestStop(false)},'停止分析'):result?h('button',{type:'button',disabled:loading||readableBusy||!data?.available,onClick:()=>void generate(true)},'重新分析'):null,
             h('button',{type:'button',disabled:loading||anyBusy||readableLoading,onClick:()=>void load(readable)},'重新读取'))));

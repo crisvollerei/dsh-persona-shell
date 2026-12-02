@@ -124,6 +124,10 @@ async function checkQuietComparison(width,touch=false){
  if(touch){assert.ok(await toggle.evaluate(opacity)>.4,'touch has a quiet discoverable control');await toggle.tap();}
  else{
   assert.equal(await toggle.evaluate(opacity),0,'desktop has no repeated comparison labels at rest');
+  const resize=reader.getByRole('button',{name:'调整报告阅读页窗口大小'}),initialWidth=(await reader.boundingBox()).width;
+  for(let pixels=initialWidth;pixels>570;pixels-=10)await resize.press('ArrowLeft');
+  assert.ok((await reader.boundingBox()).width<=570);
+  assert.ok(await toggle.evaluate(el=>el.getBoundingClientRect().left>=el.closest('.rr-content').getBoundingClientRect().left),'narrow desktop window keeps the entire source control inside the pane');
   await first.hover();assert.equal(await toggle.evaluate(opacity),1);assert.equal(await next.evaluate(opacity),0,'only the hovered paragraph gains an affordance');
   const target=await toggle.boundingBox();await page.mouse.move(target.x+target.width/2,target.y+target.height/2,{steps:16});assert.equal(await toggle.evaluate(opacity),1,'moving continuously into the margin does not lose the control');
   await toggle.focus();await page.keyboard.press('Tab');await page.keyboard.press('Shift+Tab');assert.equal(await toggle.evaluate(opacity),1,'keyboard reveals the control');

@@ -240,6 +240,20 @@ test('settings cannot confirm a room memory after deletion; clear keeps active a
   assert.equal((await f.request('memory',{action:'add',entry:draft})).value.error,'memory-room-missing');
 });
 
+test('the room deletion count includes pending room reviews after their target was already withdrawn',async t=>{
+  const {f,room,remember}=await setup(t);
+  const entry=(await remember({scope:'room'})).value.entry;
+  const propose=async(operation,extra={})=>(await f.request('memory',{action:'propose',id:entry.id,version:entry.version,
+    operation,statement:'更新房间记忆',...extra})).value.result;
+  const pending=await propose('revise',{content:'修改后的房间记忆'});
+  const retract=await propose('retract');
+  assert.equal((await f.request('memory',{action:'confirm',id:retract.id,version:retract.version})).status,200);
+  const state=await settledRoom(f,room);
+  assert.equal(state.roomMemoryCount,1);
+  assert.equal((await f.request('chat-rooms',{action:'delete',roomId:room.roomId,revision:state.room.revision,epoch:state.epoch,retractMemories:true})).status,200);
+  assert.equal((await f.request('memory')).value.operations.find(o=>o.id===pending.id).status,'rejected');
+});
+
 test('chat selects experiences up to 600 chars independently of expression preferences',async t=>{
   const {f,say,remember}=await setup(t);
   await f.request('memory',{action:'add',entry:{kind:'preference',scope:'persona',personaId:whale,content:'请叫我阿澄'}});

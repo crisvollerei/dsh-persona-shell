@@ -350,7 +350,7 @@
       .dsh-persona-chat :is(button,select,textarea):not(:where(.dsh-persona-chat-body *)){font:inherit;color:inherit}
       .dsh-persona-chat button:not(:where(.dsh-persona-chat-body *)){cursor:pointer;border:1px solid var(--chat-border);border-radius:7px;background:var(--chat-bg);padding:5px 10px;min-height:32px}
       .dsh-persona-chat button:not(:where(.dsh-persona-chat-body *)):disabled{opacity:.5;cursor:default}
-      .dsh-persona-chat :is(button,select,textarea):not(:where(.dsh-persona-chat-body *)):focus-visible{outline:2px solid var(--chat-brand);outline-offset:2px}
+      .dsh-persona-chat :is(button,select,textarea,input,summary,a):not(:where(.dsh-persona-chat-body *)):focus-visible{outline:2px solid var(--chat-brand);outline-offset:2px}
       .dsh-persona-chat-top{flex:none;min-height:64px;height:auto;margin:0;transform:none;overflow:visible;display:flex;align-items:center;gap:10px;padding:13px 15px;border-bottom:1px solid var(--chat-border);background:var(--chat-bg)}.dsh-persona-chat-title{min-width:0;flex:1}.dsh-persona-chat-title strong{display:block;font-size:14px}.dsh-persona-chat-title small{display:block;color:var(--chat-muted);font-size:11px}.dsh-persona-chat-top button{padding:3px 8px;font-size:12px}
       .dsh-persona-chat select:not(:where(.dsh-persona-chat-body *)){max-width:100%;min-width:0;border:0;border-radius:5px;background:var(--chat-soft);padding:3px 5px;font-size:13px}
       .dsh-persona-chat{--chat-brand-ink:color-mix(in srgb,var(--chat-brand) 55%,var(--chat-text))}
@@ -378,14 +378,17 @@
       .dsh-persona-chat-info[role=dialog]{min-height:0;max-height:min(52dvh,55%);flex-shrink:1;box-sizing:border-box;overflow-y:auto;overscroll-behavior:contain}
       .dsh-persona-chat-bookmarks>section{min-width:0;padding-block:5px;border-top:1px solid var(--chat-border)}
       .dsh-persona-chat-bookmarks small{color:var(--chat-muted)}.dsh-persona-chat-bookmarks p{margin:3px 0 6px;white-space:pre-wrap}
+      .dsh-persona-chat :is(.dsh-persona-chat-info,.dsh-persona-chat-bookmarks) :is(textarea,input:not([type=checkbox],[type=radio]),select){min-width:0;max-width:100%;border:1px solid var(--chat-border);border-radius:7px;padding:5px 8px;background:var(--chat-bg);color:var(--chat-text);font:inherit;font-size:13px}
+      .dsh-persona-chat :is(.dsh-persona-chat-bookmarks,.dsh-persona-chat-info[role=dialog]) blockquote{white-space:pre-wrap;margin:4px 0;padding-inline-start:8px;border-inline-start:2px solid var(--chat-border)}
+      .dsh-persona-chat .dsh-persona-chat-bookmarks p{font-size:13px;color:var(--chat-text)}
       .dsh-persona-chat-bookmarks :is(textarea,input){width:100%;box-sizing:border-box}.dsh-persona-chat-bookmarks>button{justify-self:start}
-      .dsh-persona-chat-bookmark-actions{display:flex;align-items:center;gap:6px}.dsh-persona-chat-bookmark-actions strong{flex:1}
+      .dsh-persona-chat-bookmark-actions{display:flex;align-items:center;flex-wrap:wrap;gap:6px}.dsh-persona-chat-bookmark-actions strong{flex:1}.dsh-persona-chat .dsh-persona-chat-bookmark-actions button{margin:0}
       .dsh-persona-chat-remember-request{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:4px 8px}.dsh-persona-chat-remember-request button{margin:0}
       .dsh-persona-chat-remember-request>.dsh-persona-chat-bookmark-actions{flex-wrap:wrap;justify-content:flex-end}
-      .dsh-persona-member-memory{margin-top:8px}.dsh-persona-member-memory>section{padding:8px 0}.dsh-persona-member-memory blockquote{white-space:pre-wrap;margin:4px 0;padding-inline-start:8px;border-inline-start:2px solid var(--chat-border)}
+      .dsh-persona-member-memory{margin-top:8px}.dsh-persona-member-memory>section{padding:8px 0}
       .dsh-persona-chat-room-panel fieldset{display:grid;gap:5px;min-width:0;margin:10px 0;padding:7px 9px;border:1px solid var(--chat-border);border-radius:7px}.dsh-persona-chat-room-panel fieldset label{display:flex;align-items:center;gap:5px}
       .dsh-persona-chat-quote{display:flex;align-items:flex-start;gap:8px;border-inline-start:2px solid currentColor;padding:4px 8px;margin:2px 0 7px;min-width:0;opacity:.9;font-size:11px;line-height:1.5;white-space:normal}
-      .dsh-persona-chat-quote>div{flex:1;min-width:0}.dsh-persona-chat-quote strong{display:block;font-size:10px}.dsh-persona-chat-quote-text{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere;white-space:pre-wrap}.dsh-persona-chat-quote[data-expanded=true] .dsh-persona-chat-quote-text{display:block;max-height:min(160px,22dvh);overflow:auto;overscroll-behavior:contain}.dsh-persona-chat-quote small{display:block;margin-top:3px}.dsh-persona-chat-quote-heading{display:flex;align-items:center;justify-content:space-between;gap:8px}.dsh-persona-chat-quote>.dsh-persona-chat-quote-actions{display:flex;align-items:center;gap:3px;flex:none}
+      .dsh-persona-chat-quote>div{flex:1;min-width:0}.dsh-persona-chat-quote strong{display:block;font-size:10px}.dsh-persona-chat-quote-text{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere;white-space:pre-wrap}.dsh-persona-chat-quote[data-expanded=true] .dsh-persona-chat-quote-text{display:block;max-height:min(160px,22dvh);overflow:auto}.dsh-persona-chat-quote small{display:block;margin-top:3px}.dsh-persona-chat-quote-heading{display:flex;align-items:center;justify-content:space-between;gap:8px}.dsh-persona-chat-quote>.dsh-persona-chat-quote-actions{display:flex;align-items:center;gap:3px;flex:none}
       .dsh-persona-chat .dsh-persona-chat-quote button{flex:none;min-height:22px;min-width:22px;padding:0 4px;border:0;background:transparent;color:inherit}
       .dsh-persona-chat-quote[data-draft=true]{flex:none;margin:0;padding:6px 9px;border-color:var(--chat-brand);border-radius:3px;background:var(--chat-soft);color:var(--chat-muted)}
       .dsh-persona-chat-quoted-highlight{outline:2px solid var(--chat-brand);outline-offset:3px;border-radius:10px}
@@ -497,7 +500,7 @@
       .dsh-persona-chat-compose-tools>button:not(:disabled):hover,.dsh-persona-chat-compose-tools>button[aria-expanded=true]{background:color-mix(in srgb,var(--chat-brand) 10%,var(--chat-soft))}
       .dsh-persona-chat-compose-tools label{color:var(--chat-muted)}
       .dsh-persona-chat-compose-tools label:has(input:checked){color:var(--chat-text)}
-      .dsh-persona-chat-compose button[data-primary]{background:var(--chat-brand);font-weight:600}
+      .dsh-persona-chat-compose button[data-primary],.dsh-persona-chat-room-buttons button[data-primary]{background:var(--chat-brand);border-color:transparent;color:white;font-weight:600}
       @media(hover:hover){.dsh-persona-chat-compose button[data-primary]:not(:disabled):hover{background:color-mix(in srgb,var(--chat-brand) 92%,black);box-shadow:0 2px 5px color-mix(in srgb,var(--chat-brand) 20%,transparent)}}
       .dsh-persona-chat .dsh-persona-chat-compose button[data-primary]:not(:disabled):active{background:color-mix(in srgb,var(--chat-brand) 85%,black);box-shadow:inset 0 1px 2px #0002;transform:translateY(1px)}
       .dsh-persona-chat-compose button[data-primary]:disabled{opacity:1;background:color-mix(in srgb,var(--chat-brand) 22%,var(--chat-soft));color:color-mix(in srgb,var(--chat-text) 45%,transparent)}
