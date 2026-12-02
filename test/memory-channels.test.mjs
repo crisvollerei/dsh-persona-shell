@@ -105,6 +105,18 @@ test('model capability failure is recorded as selected but not provided, with no
   assert.doesNotMatch(JSON.stringify(record), /PRIVATE_ERROR_BODY/);
 });
 
+test('saving a daily preference during report preparation leaves the pending rewrite available', async (t) => {
+  let release;
+  const gate = new Promise(resolve => {release = resolve;});
+  const f = fixture(t, {prepare: () => gate}); await f.ready();
+  f.event('turn/start', {turn:1}); f.report(); await flush();
+  assert.equal((await f.usage())[0].outcome, 'pending');
+  await add(f, '爱喝不加薄荷的柚子茶', {kind:'user-preference',scope:'shared'});
+  release({reasoning:{efforts:[{id:'off'}]}}); await flush();
+  assert.equal((await f.request('state?session=s')).value.rows[0].status, 'ready');
+  assert.ok(!JSON.stringify(f.calls.map(o=>[o.system,o.messages])).includes('柚子茶'));
+});
+
 test('changing a preference aborts a pending quiet request and prevents late dispatch with old memory', async (t) => {
   let release; const gate = new Promise((resolve) => { release = resolve; });
   const f = fixture(t, { prepare: () => gate }); await f.ready(); const pref = await add(f, '旧的关心方式');

@@ -33,8 +33,8 @@ test('source bookmarks survive restart, edit only one saved scope and track its 
   const act = (action, change={}) => reopened.request('chat/memory',{...source,action,...change});
   const records = async () => (await act('bookmarks')).value.entries;
   assert.deepEqual((await state()).bookmarkCounts,{'message-one':2});
-  assert.deepEqual(await records(), [personal,local].map(({id,version,kind,scope,personaId,content},i)=>
-    ({id,version,kind,scope,personaId,content,complete:i===0})));
+  assert.deepEqual(await records(), [personal,local].map(({id,version,kind,scope,personaId,content,evidence},i)=>
+    ({id,version,kind,scope,personaId,content,complete:i===0,quote:evidence[0].quote})));
   const change = {id:personal.id,version:personal.version,content:'叫我岚岚',statement:'我改了称呼'};
   const [a,b] = await Promise.all([act('revise',change),act('revise',change)]);
   assert.deepEqual([a.status,b.status].sort(),[200,409]);

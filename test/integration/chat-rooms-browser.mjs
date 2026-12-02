@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { createServer } from 'node:http';
 import { apply } from '../../index.js';
 const { values } = parseArgs({ options: { deps: { type: 'string' }, 'browser-deps': { type: 'string' },
+  'daily-memory-only': {type:'boolean'},
   executable: { type: 'string' }, output: { type: 'string' }, 'ui-only': { type: 'boolean' }, 'settings-panel-only': { type: 'boolean' } } });
 const deps = createRequire(path.resolve(values.deps));
 const browserDeps = createRequire(path.resolve(values['browser-deps'] ?? values.deps));
@@ -483,7 +484,48 @@ try {
     if(values.output){mkdirSync(values.output,{recursive:true});const {writeFileSync}=await import('node:fs');writeFileSync(path.join(values.output,'checks.json'),JSON.stringify(result,null,2));}
     console.log(JSON.stringify({result:result.result,calls:0,judgements:0,pageErrors:errors,geometryChecks:geometry.length}));
   };
-  if(values['settings-panel-only'])await runSettingsPanel();
+  if(values['daily-memory-only']){
+    finishOpening();for(let i=0;i<20;i++)await new Promise(setImmediate);
+    await owner('settings',{enabled:true,memory:true});await open();
+    const text='帮我记住，我喝奶茶只喝三分糖。',content='我喝奶茶只喝三分糖。';
+    await send(text);await settled();
+    const offer=page.getByRole('group',{name:'保存这条长期记忆',exact:true});
+    await offer.waitFor();assert.equal((await owner('memory')).entries.length,0);
+    await page.route('**/persona-shell/chat/memory',route=>route.fulfill({status:503,json:{error:'memory-save-failed'}}),{times:1});
+    await offer.getByRole('button',{name:'记为日常偏好'}).click();await offer.getByRole('alert').waitFor();
+    assert.equal(await page.getByText(/^已记住 · /).count(),0);
+    await offer.getByRole('button',{name:'记为日常偏好'}).click();await page.getByRole('status').filter({hasText:/已记住 · 仅.*日常偏好/}).waitFor();
+    let entry=(await owner('memory')).entries.find(e=>e.content===content);
+    assert.equal(entry.kind,'user-preference');assert.equal(entry.scope,'persona');assert.equal(entry.evidence[0].quote,text);
+    const bubble=page.locator('[data-chat-user-part]').filter({hasText:text}),saved=bubble.getByRole('button',{name:'查看这句的记忆',exact:true});
+    await saved.waitFor();await page.getByRole('button',{name:'关闭聊天室',exact:true}).click();await open();
+    await saved.press('Enter');const marks=page.getByRole('dialog',{name:'这句的记忆',exact:true});
+    await marks.getByText('查看原话依据',{exact:true}).click();await marks.getByText(text,{exact:true}).waitFor();
+    const updated='我喝奶茶只喝无糖。';await marks.getByRole('button',{name:'更正',exact:true}).click();await marks.getByLabel('更正内容').fill(updated);
+    await marks.getByRole('button',{name:'确认更正'}).click();await marks.waitFor({state:'hidden'});await saved.press('Enter');
+    await marks.getByText(updated,{exact:true}).waitFor();await marks.getByRole('button',{name:'撤销',exact:true}).click();
+    await marks.getByRole('button',{name:'确认撤销'}).click();await marks.waitFor({state:'hidden'});await offer.waitFor();
+    assert.ok(!(await owner('memory')).entries.some(e=>e.kind==='user-preference'&&e.status==='active'));
+    const fact='我出生在厦门。';await send(fact);await settled();const original=page.locator('[data-chat-user-part]').filter({hasText:fact});
+    await original.getByRole('button',{name:'记住我的这句'}).press('Enter');const form=page.getByRole('dialog',{name:'记住这句',exact:true});
+    await form.getByLabel('类型').selectOption('user-fact');await form.getByLabel('范围').selectOption('shared');await form.getByRole('button',{name:'记住',exact:true}).click();
+    await page.getByRole('status').filter({hasText:'已记住 · 所有人格共享'}).waitFor();
+    entry=(await owner('memory')).entries.find(e=>e.content===fact);assert.equal(entry.scope,'shared');assert.equal(entry.kind,'user-fact');
+    await original.getByRole('button',{name:'查看这句的记忆'}).press('Enter');await marks.getByText('所有人格共享 · 个人事实').waitFor();await marks.getByRole('button',{name:'关闭'}).click();
+    await members();const read=page.getByLabel('回复时读取适用的长期记忆'),collect=page.getByLabel('从本房用户原话收集待确认候选');
+    assert.equal(await read.isChecked(),true);assert.equal(await collect.isChecked(),false);
+    await read.uncheck();await collect.check();await page.getByRole('button',{name:'保存聊天室',exact:true}).click();await read.waitFor({state:'hidden'});
+    await members();assert.equal(await read.isChecked(),false);assert.equal(await collect.isChecked(),true);
+    await read.check();await collect.uncheck();await page.getByLabel('成员 大肥龙',{exact:true}).check();
+    await page.getByRole('button',{name:'保存聊天室',exact:true}).click();await read.waitFor({state:'hidden'});
+    await offer.waitFor({state:'hidden'});
+    await target('大肥龙');const groupText='记着我喝茶喜欢用玻璃杯。';await send(groupText);await settled();
+    await offer.getByText('仅大肥龙',{exact:true}).waitFor();await offer.getByRole('button',{name:'记为日常偏好'}).click();
+    const groupBubble=page.locator('[data-chat-user-part]').filter({hasText:groupText});
+    await groupBubble.getByRole('button',{name:'查看这句的记忆'}).press('Enter');
+    await marks.getByText('仅大肥龙 · 日常偏好').waitFor();await marks.getByText('查看原话依据').click();await marks.getByText(groupText,{exact:true}).waitFor();
+    assert.deepEqual(errors,[]);assert.deepEqual(external,[]);console.log(JSON.stringify({result:'passed-daily-memory',pageErrors:errors}));
+  }else if(values['settings-panel-only'])await runSettingsPanel();
   else if(values['ui-only']){finishOpening();for(let i=0;i<20;i++)await new Promise(setImmediate);await runContinuity();await runMessageTimes();assert.deepEqual(errors,[]);assert.deepEqual(external,[]);console.log(JSON.stringify({result:'passed-ui',calls:calls.length,judgements:judgements.length,contextSelections:contextSelections.length,pageErrors:errors}));}else{
   assert.equal(calls.length,0);assert.deepEqual(sourceReads,[]);assert.equal(contextSelections.length,0);
   await page.getByRole('button',{name:'插件设置',exact:true}).click();await page.locator('.dsh-persona-preset[data-active=true]').waitFor();
@@ -945,7 +987,7 @@ try {
   await open();await members();
   await page.getByRole('checkbox',{name:'成员 大肥鱼（默认）',exact:true}).check();
   await page.getByRole('checkbox',{name:'成员 大肥龙',exact:true}).check();
-  for(const checkbox of await page.getByRole('region',{name:'管理聊天室',exact:true}).getByRole('checkbox',{checked:true}).all()){
+  for(const checkbox of await page.getByRole('region',{name:'管理聊天室',exact:true}).getByRole('checkbox',{name:/^成员 /}).all()){
     if(!['成员 大肥鱼（默认）','成员 大肥龙'].includes(await checkbox.getAttribute('aria-label')))await checkbox.uncheck();
   }
   await page.getByRole('button',{name:'保存聊天室',exact:true}).click();await page.getByRole('region',{name:'管理聊天室',exact:true}).waitFor({state:'hidden'});

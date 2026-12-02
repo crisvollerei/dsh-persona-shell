@@ -787,7 +787,7 @@ try {
   assert.equal(await page.evaluate(()=>window.settingsMock.settings.provider),'local');
   await capture('settings-chat-model',1100,'light');await capture('settings-chat-model-mobile',390,'light');await capture('settings-chat-model-dark',1100,'dark');
   await tab('记忆');
-  await page.getByText('从已启用的主工作会话识别明确偏好，供适用的人格表达参考。聊天室不会自动提炼长期记忆；可在这里手动管理。关闭后停止采集和使用，已有记录与房间聊天分别保留。',{exact:true}).waitFor();
+  await page.getByText(/每个房间可分别设置读取与候选收集，候选经你确认后生效/).waitFor();
   await fold('memory-add').locator(':scope > summary').click();
   const memoryDraft = page.getByRole('textbox', { name: '新增记忆内容' });
   await memoryDraft.fill('这个草稿在折叠后依然保留');

@@ -6,6 +6,7 @@ import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { createStructuredMemory } from '../../lib/structured-memory.js';
 import { createMemoryUsage } from '../../lib/memory-usage.js';
+import { exportAssets, planAssetImport } from '../../lib/asset-backup.js';
 const { values } = parseArgs({ options: {
   deps: { type: 'string' }, 'browser-deps': { type: 'string' }, executable: { type: 'string' }, output: { type: 'string' },
 } });
@@ -226,8 +227,33 @@ try {
   await page.waitForFunction(()=>document.querySelector('[aria-label="选择聊天室房间"]')?.value==='room:weekend');
   assert.equal(await page.getByLabel('新增记忆内容').inputValue(),'房间里的约定草稿');
   assert.equal(await page.getByRole('button',{name:'预览新记忆'}).isEnabled(),true);
+  await page.getByLabel('记忆类型').selectOption('user-preference');
+  await page.getByLabel('新增记忆内容').fill('我喝热茶。');
+  await page.getByRole('button',{name:'预览新记忆'}).click();
+  const review=page.getByRole('region',{name:'待确认采用'});
+  await review.getByText('日常偏好 · 房间 · 周末闲聊 · 角色共享').waitFor();
+  await review.getByRole('button',{name:'确认采用'}).click();await status('已确认');
+  const inRoom=memory.snapshot().entries.find(e=>e.content==='我喝热茶。');
+  await view('使用中');await page.getByLabel('筛选类型').selectOption('user-preference');
+  await row(inRoom.id).getByText('日常偏好 · 使用中').waitFor();
+  const backupSource=createStructuredMemory(),fact='我出生在厦门。',quote='请记住，我出生在厦门。';
+  backupSource.rememberChat({entry:{kind:'user-fact',scope:'shared',content:fact},
+    evidence:{source:'message',complete:true,eventId:'f#0',sessionId:'room:weekend',quote}});
+  const rooms=[{id:'room:weekend',name:'周末闲聊'}],context={rooms,presets:[]},before=memory.snapshot();
+  const exported=exportAssets({...context,entries:backupSource.snapshot().entries},{type:'memory'});
+  const {additions}=planAssetImport(exported,{...context,entries:before.entries,limit:8});
+  assert.equal(additions.length,1);
+  memory.restore({...before,entries:[...before.entries,...additions]});
+  await page.getByRole('button',{name:'刷新记忆',exact:true}).click();await page.getByLabel('筛选类型').selectOption('user-fact');
+  await view('待确认');const imported=row(additions[0].id);
+  await imported.getByText('个人事实 · 待核对').waitFor();await imported.getByText('所有人格共享').waitFor();
+  await imported.getByText('查看来源').click();await imported.getByText(quote,{exact:true}).waitFor();
+  await imported.getByRole('button',{name:'核对并采用'}).click();await review.getByText('个人事实 · 所有人格共享').waitFor();
+  await review.getByRole('button',{name:'确认采用'}).click();await status('已确认');await view('使用中');
+  await imported.getByText('个人事实 · 使用中').waitFor();
   assert.deepEqual(errors, []); assert.deepEqual(external, []);
   console.log(JSON.stringify({ result: 'passed', cases: ['confirmation-first', 'exact evidence', 'save retry', 'retract without inverse',
     'dismiss without changes', 'candidate provenance', 'manual add review', 'private isolation', 'history', 'keyboard', 'light/dark/mobile',
-    'usage channel filter', 'usage refresh retry', 'selected versus provided', 'omission reasons', 'stale reference privacy', 'clear usage'], posts: posts.length, pageErrors: errors }));
+    'usage channel filter', 'usage refresh retry', 'selected versus provided', 'omission reasons', 'stale reference privacy', 'clear usage',
+    'room user preference manual review', 'imported shared fact evidence, filter and adoption'], posts: posts.length, pageErrors: errors }));
 } finally { await browser.close(); }

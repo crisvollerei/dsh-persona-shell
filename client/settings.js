@@ -904,7 +904,7 @@
             settings.chatDeepReasoningProvider?h('label',{style:fieldStyle},h('span',{style:labelStyle},'模型名称'),h('select',{style:inputStyle,'aria-label':'深入推演模型名称',value:settings.chatDeepReasoningModel??'',onChange:e=>save({chatDeepReasoningModel:e.target.value})},h('option',{value:''},'提供方默认'),...supportModels.map(m=>h('option',{key:m.id,value:m.id},m.name??m.id)))):null,
             supportModelsFailed?h('p',{style:hintStyle},'模型列表暂不可用，已保存的选择仍保留。'):null):null),h(RoomReferencesPanel,{visible:activeTab==='chat'}))),
         panel('memory', h('section', { className: 'dsh-persona-section', 'aria-label': '记忆与约定' },
-          settingsHeading('', '记忆与约定', '查看原话依据，确认哪些偏好继续使用。'), h(MemoryPanel, { settings, save, presets, importRevision:memoryImportRevision }))),
+          settingsHeading('', '记忆与约定', '查看原话依据，管理人格与房间使用的长期记忆。'), h(MemoryPanel, { settings, save, presets, importRevision:memoryImportRevision }))),
         panel('appearance', h('section', { className: 'dsh-persona-section', 'aria-label': '聊天室外观' },
           settingsHeading('', '聊天室外观', '用户头像只用于展示，不会发送给模型。'),
           (activeTab==='appearance'||appearanceVisited)?h(ChatUserSettings,{visible:activeTab==='appearance'}):null)),

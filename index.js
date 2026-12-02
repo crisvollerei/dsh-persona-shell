@@ -46,8 +46,8 @@ import { createExpressionLlm } from './lib/expression-llm.js';
 import { createModelUsage } from './lib/model-usage.js';
 import { createChatTiming } from './lib/chat-timing.js';
 import { createMemoryUsage } from './lib/memory-usage.js';
-import { candidateSources, verifiedCandidates, isMemoryRoom } from './lib/chat-memory.js';
-import { createPersonaChat, primaryChatTurn } from './lib/persona-chat.js';
+import { candidateSources, verifiedCandidates, isMemoryRoom, chatAudiencePersonaId, DAILY_CHAT_KINDS } from './lib/chat-memory.js';
+import { CHAT_LIMITS, createPersonaChat, primaryChatTurn } from './lib/persona-chat.js';
 import { createModelRouteResolver } from './lib/model-route.js';
 import { createChatInputQueue } from './lib/chat-input-queue.js';
 import { createChatScheduler, CHAT_INTERVAL_MS } from './lib/chat-scheduler.js';
@@ -91,7 +91,7 @@ const MAX_SESSION_SWITCHES = 500;
  * loaded" are indistinguishable from the transcript alone; the public probe
  * publishes both ids so a restart can be verified with one request.
  */
-const HOST_BUILD = 2026120201;
+const HOST_BUILD = 2026120202;
 const DIRECTOR_REASONS = new Set(['wire-type','wire-size','control','json','duplicate-key','shape','choice','goal','contribution','actor','event','evidence',
   'stale-event','author','normal-ineligible','peer-ineligible','peer-call','non-stop','tool-call','too-long','scene','support']);
 const DIRECTOR_FINISHES = new Set(['stop','max-tokens','tool-calls','error','aborted']);
@@ -380,34 +380,88 @@ export function apply(ctx, rawConfig, runtime = {}) {
   const activeProcessRewrites = new Map();
   const activeExtractions = new Set();
   const candidateJobs = new Map();
+  const pendingChatCollection = new Map();
+  let chatMemoryEpoch = 0;
+  const chatMemoryIdleMs = Number.isSafeInteger(runtime?.chatMemoryIdleMs) && runtime.chatMemoryIdleMs >= 0 ? runtime.chatMemoryIdleMs : 3000;
+  const discoveryRequest = room => ({room:room.id,generation:room.generation??0,scopeKey:roomScopeKey(room),
+    referenceRevision:room.referenceRevision??0,memoryReadRevision:room.memoryReadRevision??0,memoryCollectRevision:room.memoryCollectRevision??0});
+  const discoveryValid = (room, request) => room?.id === request.room && (room.generation??0) === request.generation
+    && roomScopeKey(room) === request.scopeKey && (room.referenceRevision??0) === request.referenceRevision
+    && (room.memoryReadRevision??0) === request.memoryReadRevision && (room.memoryCollectRevision??0) === request.memoryCollectRevision;
   function cancelCandidateJobs(roomId, onlyStale = false) {
+    if (!roomId) chatMemoryEpoch++;
+    for (const [id, pending] of pendingChatCollection) {
+      if (roomId && roomId !== id) continue;
+      const room = chats.read(id);
+      if (onlyStale && room?.memoryCollect && discoveryValid(room,pending.request)) continue;
+      clearTimeout(pending.timer);
+      pendingChatCollection.delete(id);
+    }
     for (const [id, job] of candidateJobs) {
       if ((!roomId || roomId === id) && (!onlyStale || !job.valid(chats.read(id)))) job.controller.abort(Error('chat-memory-source'));
     }
   }
-  async function discoverChatMemory(body) {
+  function captureChatMemoryInput(room, partId) {
+    if (storeClosing || !settings.enabled || !settings.memory || !room?.memoryCollect) return;
+    const request = discoveryRequest(room), epoch = chatMemoryEpoch;
+    // Admission belongs to the policy at send time, even if queue persistence overlaps a switch.
+    return () => {
+      const current = chats.read(room.id);
+      if (storeClosing || chatMemoryEpoch !== epoch || !current?.memoryCollect || !discoveryValid(current,request)) return;
+      const active = candidateJobs.get(room.id);
+      if (active?.background) active.controller.abort(Error('chat-user-input'));
+      cancelCandidateJobs(room.id,true);
+      const pending = pendingChatCollection.get(room.id) ?? {request,partIds:new Set()};
+      pending.partIds.add(partId);
+      // The room retains forty groups of up to eight owner bubbles.
+      if (pending.partIds.size > CHAT_LIMITS.turns * 8) pending.partIds.delete(pending.partIds.values().next().value);
+      pendingChatCollection.set(room.id,pending);
+      armRoomMemory(room.id);
+    };
+  }
+  function armRoomMemory(id) {
+    const pending = pendingChatCollection.get(id);
+    if (!pending || storeClosing) return;
+    clearTimeout(pending.timer);
+    if (chatRounds.has(id) || chatInputDraining.has(id) || chatInputs.peek(id) || candidateJobs.has(id)) return;
+    pending.timer = setTimeout(() => {
+      if (pendingChatCollection.get(id) !== pending || chatStarting.has(id) || chatRounds.has(id) || chatInputDraining.has(id) || chatInputs.peek(id) || candidateJobs.has(id)) return;
+      pendingChatCollection.delete(id);
+      void trackModelTask(discoverChatMemory(pending.request,pending.partIds)).catch(() => {});
+    },chatMemoryIdleMs);
+    pending.timer.unref?.();
+  }
+  async function discoverChatMemory(body, partIds) {
     if(!settings.enabled || !settings.memory)throw Error('memory-disabled');
     if(typeof body.room!=='string' || !body.room)throw Error('chat-memory-source');
     const room=chats.read(body.room);
-    const valid = current => current?.id === body.room && (current.generation ?? 0) === body.generation
-      && roomScopeKey(current) === body.scopeKey && (current.referenceRevision ?? 0) === body.referenceRevision;
+    const background = !!partIds;
+    const request = background ? body : {...body,memoryReadRevision:room?.memoryReadRevision??0,memoryCollectRevision:room?.memoryCollectRevision??0};
+    const valid = current => !storeClosing && settings.enabled && settings.memory && discoveryValid(current,request) && (!background || current.memoryCollect);
     if(!valid(room))throw Error('chat-memory-source');
     if(candidateJobs.has(room.id))throw Error('memory-conflict');
-    const sources=candidateSources(room,body.scopeKey,memories.snapshot().entries,presets.map(p=>p.id));
+    const eligible = (current, owner, includeScanned = false) => candidateSources(current,body.scopeKey,owner.snapshot().entries,
+      presets.map(p=>p.id),{partIds,used:owner.chatSourceUsed,includeScanned});
+    let sources=eligible(room,memories);
     if(!sources.length)return {count:0};
-    const controller=new AbortController();candidateJobs.set(room.id,{controller,valid});
+    const controller=new AbortController();candidateJobs.set(room.id,{controller,valid,background});
     try {
-      const proposals=await extractMemories({channel:'chat',sources,routeSessionId:room.primarySessionId??currentSessionHint()},controller.signal);
+      if (background) {
+        sources = await chats.claimMemorySources(room.id,sources,current => !controller.signal.aborted && valid(current));
+        controller.signal.throwIfAborted();
+        if (!sources.length) return {count:0};
+      }
+      const proposals=await extractMemories({channel:'chat',background,sources,routeSessionId:room.primarySessionId??currentSessionHint()},controller.signal);
       controller.signal.throwIfAborted();
       return await chats.withRoom(room.id,current=>saveMemoryMutation({action:'propose'},{requireEnabled:true,applyChange:staged=>{
         controller.signal.throwIfAborted();
         if(!valid(current))throw Error('chat-memory-source');
-        const fresh=candidateSources(current,body.scopeKey,staged.snapshot().entries,presets.map(p=>p.id)).filter(s=>sources.some(old=>old.id===s.id && old.text===s.text && old.personaId===s.personaId));
-        const candidates=verifiedCandidates(proposals,fresh,current,body.scopeKey);
+        const fresh=eligible(current,staged,background).filter(s=>sources.some(old=>old.id===s.id && old.text===s.text && old.personaId===s.personaId));
+        const candidates=verifiedCandidates(proposals,fresh,current,body.scopeKey,{background});
         for(const candidate of candidates)staged.rememberChat(candidate,'candidate');
         return {count:candidates.length};
       },finish:()=>{controller.signal.throwIfAborted();}}));
-    } finally {candidateJobs.delete(room.id);}
+    } finally {candidateJobs.delete(room.id);armRoomMemory(room.id);}
   }
   const activeModelMetadata = new Set();
   const modelTasks = new Set();
@@ -758,15 +812,17 @@ export function apply(ctx, rawConfig, runtime = {}) {
   }
 
   function invalidateMemoryScope(...scopes) {
-    const applies = (sessionId, personaId) => scopes.some(scope => scope && (scope.scope === 'shared'
+    const applies = (sessionId, personaId, entries = scopes) => entries.some(scope => scope && (scope.scope === 'shared'
       || (scope.scope === 'persona' ? personaId === scope.personaId
         : sessionId === scope.sessionId && (!scope.personaId || personaId === scope.personaId))));
-    invalidatePersona('memory-changed', (id) => applies(id, personaFor(id).id));
+    retireStaleChatMemory('memory-changed', applies);
+    const reportScopes = scopes.filter(scope => scope && !DAILY_CHAT_KINDS.includes(scope.kind));
+    if (!reportScopes.length) return;
+    invalidatePersona('memory-changed', (id) => applies(id, personaFor(id).id, reportScopes));
     // Historical retries may use a different persona from the session's current selection.
-    for (const [key, controller] of activeRewrites) if (applies(key.slice(0, key.lastIndexOf(':')), activeRewritePersonas.get(key))) {
+    for (const [key, controller] of activeRewrites) if (applies(key.slice(0, key.lastIndexOf(':')), activeRewritePersonas.get(key), reportScopes)) {
       controller.abort(new Error('memory-changed'));
     }
-    retireStaleChatMemory('memory-changed', applies);
   }
 
   function trackModelTask(task) {
@@ -829,9 +885,9 @@ export function apply(ctx, rawConfig, runtime = {}) {
     return usageWrites;
   }
 
-  function expressionMemory(personaId, sessionId, text, channel) {
+  function expressionMemory(personaId, sessionId, text, channel, audiencePersonaId) {
     if (!settings.memory || !settingsRestored) return { entries: [] };
-    const selection = memories.selection({ personaId, sessionId, text, purpose: channel === 'chat' ? 'chat' : 'rewrite' });
+    const selection = memories.selection({ personaId, sessionId, text, purpose: channel === 'chat' ? 'chat' : 'rewrite', audiencePersonaId });
     return { entries: selection.entries, usage: memoryUsage.begin({ personaId, sessionId, channel, selection }) };
   }
 
@@ -862,6 +918,7 @@ export function apply(ctx, rawConfig, runtime = {}) {
       const staged = createStructuredMemory();
       staged.restore(baseline);
       const result = applyChange ? applyChange(staged) : handoff ? staged.handoff(action) : staged.mutate(action);
+      if (chatRecordsLoaded) staged.pruneChatSourceRooms(chats.list());
       const next = staged.snapshot();
       await opened.putMemory(next);
       if (storeClosing || (requireEnabled && !settings.memory) || memories.snapshot().revision !== baseline.revision) {
@@ -1031,7 +1088,8 @@ export function apply(ctx, rawConfig, runtime = {}) {
       const turn=inScope?room.turns.find(t=>t.attemptId===record.attemptId&&t.messageId===record.messageId
         &&t.recipientId===record.personaId&&(t.scopeKey??t.contextKey??null)===scope):undefined;
       const primary=turn?room.turns.filter(t=>t.messageId===turn.messageId&&primaryChatTurn(t)):[];
-      const allowed=inScope&&settings.memory&&presets.some(p=>p.id===record.personaId)?memories.references(record.memory,{personaId:record.personaId,sessionId:room.id,purpose:'chat'}):[];
+      const allowed=inScope&&settings.memory&&presets.some(p=>p.id===record.personaId)?memories.references(record.memory,{personaId:record.personaId,
+        sessionId:room.id,purpose:'chat',audiencePersonaId:chatAudiencePersonaId(room)}):[];
       return{...record,inScope,personaName:room.turns.find(t=>t.attemptId===record.attemptId)?.speakerName??presets.find(p=>p.id===record.personaId)?.name??'已移除的人格',
         discussion:record.discussion.map(ref=>{const item=inScope?discussion.entries.find(e=>e.id===ref.id&&e.version===ref.version&&e.available):null;
           return{...ref,available:!!item,...(item?{title:item.title,status:item.status}:{})};}),
@@ -1130,7 +1188,7 @@ export function apply(ctx, rawConfig, runtime = {}) {
     ensureChatProfile, expressionLlm, expressionMemory, instanceId, memories,
     getPresets: () => presets, resolveChatRouteAsync, roomContexts, roomScopeKey, settings,
     getStoreClosing: () => storeClosing, streamWithSignal, supportScope, trackModelTask,
-    waitWithSignal, warn, workDraftRequests, cancelCandidateJobs,
+    waitWithSignal, warn, workDraftRequests, cancelCandidateJobs, armRoomMemory,
   });
 
   const {
@@ -1520,7 +1578,7 @@ export function apply(ctx, rawConfig, runtime = {}) {
     ROUTE + '/chat-work-draft', ROUTE + '/chat/suggestions',
   ]);
   const handleChatRoutes = createHostChatRoutes({
-    memories, saveMemoryMutation, discoverChatMemory, roomMemoryCount:id=>memories.roomCount(id,true),
+    memories, saveMemoryMutation, discoverChatMemory, cancelCandidateJobs, captureChatMemoryInput, armRoomMemory, roomMemoryCount:id=>memories.roomCount(id,true),
     activeChats, activeModelMetadata, activePresetId, activeSuggestions, activeWorkDrafts,
     armChatInput, cancelledWorkDrafts, capturedRoomContext, cfg, chatContext, chatContextState,
     chatDirectorClocks, chatDirectorFailures, chatInputBindings,
