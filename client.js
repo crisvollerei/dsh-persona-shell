@@ -541,7 +541,7 @@ window.__ModuleLoader__.load({
 }
     // END GENERATED CHAT PALETTE
 
-const CLIENT_BUILD = 2026120301;
+const CLIENT_BUILD = 2026120302;
 
     // --- host data -----------------------------------------------------------
 
@@ -5710,8 +5710,8 @@ const CLIENT_BUILD = 2026120301;
       '.dsh-persona-section-heading h3{font:inherit;font-weight:650;font-size:15px;margin:0 0 3px;line-height:1.5}',
       '.dsh-persona-section-heading p,.dsh-persona-section-note{font-size:12px;color:var(--dsh-persona-muted);margin:0;line-height:1.7}',
       '.dsh-persona-section-note{margin:0 0 14px}',
-      '.dsh-persona-preset-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;overflow:auto;overscroll-behavior:contain;padding:1px}',
-      '.dsh-persona-preset-grid[data-many="true"]{max-height:320px}',
+      '.dsh-persona-preset-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;padding:1px}',
+      '.dsh-persona-preset-grid[data-many="true"]{max-height:320px;overflow:auto}',
       '.dsh-persona-preset{position:relative;display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding:13px 14px;border:1px solid var(--dsh-persona-border);border-radius:9px;min-width:0;background:var(--dsh-persona-bg)}',
       '.dsh-persona-preset-name{min-width:0;flex:1 1 130px;overflow-wrap:anywhere;font-size:13px}',
       '.dsh-persona-preset-description{display:block;font-size:11px;line-height:1.5;color:var(--dsh-persona-muted);font-weight:400;white-space:normal;margin-top:3px}',
@@ -7548,7 +7548,7 @@ const CLIENT_BUILD = 2026120301;
                 } }, '核对生成结果（未保存）'),
               h('section', { ref: generatedReview, role: generatedReviewOpen ? 'dialog' : undefined,
                 'aria-label': '核对生成的人格', 'aria-modal': false, tabIndex: -1,
-                style: { maxHeight: 'min(72vh, 760px)', overflowY: 'auto', overscrollBehavior: 'contain', padding: '8px 2px 2px', outlineOffset: '2px' },
+                style: { maxHeight: 'min(72vh, 760px)', overflowY: 'auto', padding: '8px 2px 2px', outlineOffset: '2px' },
                 onKeyDown: event => {
                   if (event.key === 'Escape' && !event.nativeEvent?.isComposing) {
                     event.preventDefault(); event.stopPropagation(); closeGeneratedReview();

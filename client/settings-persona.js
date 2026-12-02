@@ -236,7 +236,7 @@
                 } }, '核对生成结果（未保存）'),
               h('section', { ref: generatedReview, role: generatedReviewOpen ? 'dialog' : undefined,
                 'aria-label': '核对生成的人格', 'aria-modal': false, tabIndex: -1,
-                style: { maxHeight: 'min(72vh, 760px)', overflowY: 'auto', overscrollBehavior: 'contain', padding: '8px 2px 2px', outlineOffset: '2px' },
+                style: { maxHeight: 'min(72vh, 760px)', overflowY: 'auto', padding: '8px 2px 2px', outlineOffset: '2px' },
                 onKeyDown: event => {
                   if (event.key === 'Escape' && !event.nativeEvent?.isComposing) {
                     event.preventDefault(); event.stopPropagation(); closeGeneratedReview();

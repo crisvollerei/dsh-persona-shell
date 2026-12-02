@@ -212,6 +212,40 @@ try {
   await capture('settings-desktop-dark', 1100, 'dark');
   await capture('settings-mobile', 390, 'light');
   assert.equal(await page.locator('.dsh-persona-preset-grid').evaluate(el=>el.scrollHeight<=el.clientHeight+1),true,'all five stock cards fit without a nested scroll area');
+  // Desktop mounts settings inside a scrolling pane. Exercise the wheel over the controls themselves.
+  const checkWheelHandoff = async (region, nested) => {
+    const hostStyle = await page.addStyleTag({content:'#app{height:440px;overflow-y:auto}'});
+    try {
+      const point = await region.evaluate(el => {
+        const host = document.getElementById('app');
+        el.scrollIntoView({block:'start'});
+        el.scrollTop = 0;
+        const box = el.getBoundingClientRect(), pane = host.getBoundingClientRect();
+        const x = box.left + box.width / 2, y = Math.max(box.top, pane.top) + 24;
+        return {x, y, hit:el.contains(document.elementFromPoint(x,y)), top:host.scrollTop,
+          roomBelow:host.scrollHeight-host.clientHeight-host.scrollTop, innerRange:el.scrollHeight-el.clientHeight};
+      });
+      assert.ok(point.hit && point.top > 0 && point.roomBelow > 0, 'pointer is over the region with space to scroll the outer pane');
+      assert.equal(point.innerRange > 1, nested);
+      await page.mouse.move(point.x, point.y);
+      if (nested) {
+        await page.mouse.wheel(0, 80);
+        await page.waitForFunction(el=>el.scrollTop>0, await region.elementHandle(), {timeout:2000});
+        assert.equal(await page.locator('#app').evaluate(el=>el.scrollTop), point.top);
+        await region.evaluate(el=>{el.scrollTop=el.scrollHeight;});
+      }
+      await page.mouse.wheel(0, 80);
+      await page.waitForFunction(top=>document.getElementById('app').scrollTop>top, point.top, {timeout:2000});
+      await region.evaluate(el=>{el.scrollTop=0;});
+      const beforeUp = await page.locator('#app').evaluate(el=>el.scrollTop);
+      await page.mouse.wheel(0, -80);
+      await page.waitForFunction(top=>document.getElementById('app').scrollTop<top, beforeUp, {timeout:2000});
+    } finally {
+      await hostStyle.evaluate(el=>el.remove());
+    }
+  };
+  const cardGrid=page.locator('.dsh-persona-preset-grid');
+  await checkWheelHandoff(cardGrid, false);
   const characterGuide=page.locator('.dsh-persona-character-guide');
   assert.equal(await characterGuide.evaluate(e=>e.open),false,'character lore stays collapsed by default');
   await characterGuide.locator('summary').click();assert.equal(await characterGuide.locator('article').count(),5);
@@ -396,6 +430,7 @@ try {
   assert.ok(mobileReview.content > mobileReview.visible && mobileReview.visible <= mobileReview.viewport * 0.74,
     'the long review has a bounded independent scroll area on mobile');
   assert.ok(mobileReview.contentWidth <= mobileReview.width + 1, 'review controls and long text fit the mobile width');
+  await checkWheelHandoff(generatedReview, true);
   await generatedReview.getByRole('button', { name: '保存并启用', exact: true }).scrollIntoViewIfNeeded();
   assert.equal(await generatedReview.evaluate(element => element.scrollTop > 0), true, 'the review footer remains reachable by scrolling');
   if (values.output) await generatedReview.screenshot({ path: path.join(values.output, 'settings-generated-review-footer-mobile.png'), animations: 'disabled' });
@@ -442,6 +477,9 @@ try {
   assert.equal(await name.count(), 0, 'successful save closes the generated preview');
   assert.equal(await fold('create-persona').locator(':scope > summary').evaluate(element => element.ownerDocument.activeElement === element), true,
     'saving returns focus to the visible creation disclosure rather than hidden or removed controls');
+  await page.setViewportSize({width:390,height:1000});
+  await checkWheelHandoff(cardGrid, true);
+  await page.setViewportSize({width:1100,height:1000});
 
   await fold('edit-persona').locator(':scope > summary').click();
   assert.equal(await personaGender.isDisabled(), false);
