@@ -18,28 +18,32 @@ test('chat recalls specific topics and ignores incidental two-character words',(
     ['团子今天把杯子打翻了',[contents[0]]],['周末去哪玩',[contents[3]]],['这个菜里有香菜吗',[contents[2]]],
     ['我喜欢这首歌',[]],['我们一起看电影吧',[]],['这个工作好难',[]],['今天好累',[]],
     ['开发者大会',[contents[5]]], // Weak but intentional: 开发 is a meaningful topic in both texts.
-  ])assert.deepEqual(memory.selection({purpose:'chat',personaId:'a',text}).entries.map(e=>e.content),expected,text);
+  ]) {
+    const {entries} = memory.selection({purpose:'chat',personaId:'a',text});
+    assert.equal(entries.length, contents.length);
+    assert.deepEqual(entries.filter(e=>e.basis!=='background').map(e=>e.content),expected,text);
+  }
 });
 
-test('chat agreements leave room for a matching experience; pinned experiences still need a topic',()=>{
+test('pinned personal background precedes a related episode and standing chat agreements',()=>{
   const m=createStructuredMemory(), common={kind:'agreement',scope:'session',sessionId:'room:x'};
   for(const content of ['进门打招呼','结尾用短句']) m.rememberChat({entry:{...common,content},
     evidence:{eventId:content,quote:content,complete:true,source:'message',sessionId:common.sessionId}});
   const both=['咖啡拿铁','咖啡摩卡'].map(content=>m.mutate({action:'add',entry:{...common,kind:'episode',content}}));
   m.mutate({action:'pin',id:both[0].id,version:both[0].version,pinned:true});
   const select=text=>m.selection({purpose:'chat',sessionId:common.sessionId,personaId:'a',text});
-  const related=select('咖啡');assert.equal(related.entries.length,2);
-  assert.ok(related.entries.some(e=>e.id===both[0].id && e.basis==='pinned'));
-  assert.ok(related.entries.some(e=>e.kind==='agreement'));
-  const other=select('今天好累');assert.deepEqual(other.entries.map(e=>e.kind),['agreement','agreement']);
-  assert.ok(other.omitted.some(ref=>ref.id===both[0].id && ref.reason==='irrelevant'));
+  const related=select('咖啡');assert.equal(related.entries.length,4);
+  assert.deepEqual(related.entries.slice(0,2).map(e=>e.id),both.map(e=>e.id));
+  const other=select('今天好累');assert.deepEqual(other.entries.map(e=>e.kind),['episode','agreement','agreement','episode']);
+  assert.equal(other.entries[0].basis,'pinned');
 });
 test('old relevant experience beats recent records and cannot cross persona or report boundaries',()=>{
   let at=100;const memory=createStructuredMemory({now:()=>at++});
   for(const content of ['团子打翻杯子','驾照考试','周末爬山','海边烟花','野外徒步','冬季滑雪'])memory.mutate({action:'add',entry:{kind:'episode',scope:'persona',personaId:'a',content}});
   const options={personaId:'a',text:'团子今天怎么样',purpose:'chat'};
-  assert.deepEqual(memory.select(options).map(e=>e.content),['团子打翻杯子']);
-  for(const patch of [{text:'书架'}, {personaId:'b'}, {purpose:'rewrite'}])assert.deepEqual(memory.select({...options,...patch}),[]);
+  assert.equal(memory.select(options)[0].content,'团子打翻杯子');
+  assert.equal(memory.select({...options,text:'书架'}).length,6);
+  for(const patch of [{personaId:'b'}, {purpose:'rewrite'}])assert.deepEqual(memory.select({...options,...patch}),[]);
 });
 test('coarse time follows local civil dates across midnight, month and year',()=>{
   const time=createChatTimeContext({timeZone:'Asia/Hong_Kong'},Date.parse('2026-01-01T00:01:00+08:00'));
@@ -73,10 +77,11 @@ test('after a restart unrelated preferences leave space for the requested experi
   memory.restore(seed.snapshot());
   const read = (text, personaId='p', purpose='chat') => memory.select({text,personaId,purpose,sessionId:'room:new'});
   const recalled = read('出门前从哪里拿备用钥匙？');
-  assert.equal(recalled.length, 5);
+  assert.equal(recalled.length, 6);
   assert.ok(recalled.some(e => e.id === key.id));
-  assert.equal(recalled.filter(e => e.kind === 'preference').length, 4);
-  for (const entries of [read('下雨了'), read('备用钥匙', 'other'), read('备用钥匙', 'p', 'rewrite')]) {
+  assert.equal(recalled.filter(e => e.kind === 'preference').length, 5);
+  assert.ok(read('下雨了').some(e=>e.id===key.id && e.basis==='background'));
+  for (const entries of [read('备用钥匙', 'other'), read('备用钥匙', 'p', 'rewrite')]) {
     assert.equal(entries.some(e => e.id === key.id), false);
   }
   for (const entry of read('下雨了')) memory.mutate({action:'pin',id:entry.id,version:entry.version,pinned:true});
@@ -93,12 +98,12 @@ test('a matching experience fits the character budget even with long standing pr
   }
   const entries = memory.select({purpose:'chat',sessionId:'room:a',text:'读书会怎么走？'});
   assert.ok(entries.some(e => e.id === meeting.id));
-  assert.equal(entries.length, 3);
-  assert.ok(entries.reduce((sum,e) => sum + e.content.length, 0) <= 600);
+  assert.equal(entries.length, 4);
+  assert.ok(entries.filter(e=>e.kind==='preference').reduce((sum,e) => sum + e.content.length, 0) <= 600);
 });
 
 for (const pressure of ['count', 'characters']) for (const protectedBy of ['pin','question']) {
-  test(`topic reservation under ${pressure} pressure keeps a shared preference protected by ${protectedBy}`, () => {
+  test(`background never displaces a standing preference under ${pressure} pressure with ${protectedBy}`, () => {
     let at = 100;
     const m = createStructuredMemory({now:() => at++});
     const add = (kind, scope, content) => m.mutate({action:'add', entry:{kind, scope, personaId:'p', content}});
@@ -110,13 +115,12 @@ for (const pressure of ['count', 'characters']) for (const protectedBy of ['pin'
     const persona = words.map(word => add('preference','persona', pressure === 'count' ? word : word.repeat(85)));
     const content = '我家的猫叫红豆。';
     const topic = add('user-fact','persona', pressure === 'count' ? content : content.repeat(10));
-    const {entries, omitted} = m.selection({purpose:'chat', personaId:'p', audiencePersonaId:'p', text});
-    assert.deepEqual(entries.map(e => e.id), [...persona.slice(1).reverse().map(e => e.id), shared.id, topic.id]);
-    assert.ok(omitted.some(e => e.id === persona[0].id && e.reason === (pressure === 'count' ? 'limit' : 'budget')));
+    const {entries} = m.selection({purpose:'chat', personaId:'p', audiencePersonaId:'p', text});
+    assert.deepEqual(entries.map(e => e.id), [...persona.reverse().map(e => e.id), shared.id, topic.id]);
   });
 }
 
-test('a topic too long alongside protected preferences leaves the remaining budget available', () => {
+test('a long episode can coexist with a full expression budget', () => {
   const m = createStructuredMemory();
   const context = {kind:'preference', scope:'persona', personaId:'p'};
   const prefs = ['歌单','食谱','路程'].map((word,i) => {
@@ -126,8 +130,8 @@ test('a topic too long alongside protected preferences leaves the remaining budg
   });
   const topic = m.mutate({action:'add', entry:{...context, kind:'episode', content:'铜铃花窗'.repeat(45)}});
   const result = m.selection({purpose:'chat', personaId:'p', text:'铜铃花窗'});
-  assert.deepEqual(new Set(result.entries.map(e => e.id)), new Set(prefs.map(e => e.id)));
-  assert.ok(result.omitted.some(e => e.id === topic.id && e.reason === 'budget'));
+  assert.deepEqual(new Set(result.entries.map(e => e.id)), new Set([...prefs,topic].map(e => e.id)));
+  assert.deepEqual(result.omitted,[]);
 });
 
 test('short English tags require whole tokens even next to Chinese words',()=>{
@@ -144,7 +148,8 @@ test('chat recalls an untagged pet name or meal in everyday phrasing', () => {
     memory.rememberChat({entry: {kind: 'episode', scope: 'persona', personaId: 'p', content},
       evidence: {source: 'message', sessionId: 'room:home', eventId: content, quote: content, complete: true}});
   }
-  const recall = (text, personaId = 'p') => memory.select({purpose: 'chat', sessionId: 'room:new', personaId, text}).map(e => e.content);
+  const recall = (text, personaId = 'p') => memory.select({purpose:'chat', sessionId:'room:new', personaId,text})
+    .filter(e=>e.basis==='relevant').map(e=>e.content);
   assert.deepEqual(recall('我家的猫叫什么名字？'), [cat]);
   assert.deepEqual(recall('早饭喝什么来着？'), [breakfast]);
   assert.deepEqual(recall('午饭吃点什么？'), []);
@@ -159,9 +164,9 @@ test('three default chat agreements can recall the oldest without changing their
     m.rememberChat({entry: {scope: 'persona', personaId: 'p', kind: 'agreement', content},
       evidence: {source: 'message', complete: true, sessionId: 'room:home', eventId: content, quote: content}}));
   const chosen = () => m.select({purpose: 'chat', personaId: 'p', sessionId: 'room:new', text: '我家的猫叫什么名字？'}).map(e => e.id);
-  assert.deepEqual(chosen(), [entries[0].id, entries[2].id]);
+  assert.deepEqual(chosen(), [entries[0].id, entries[2].id, entries[1].id]);
   m.mutate({action: 'pin', id: entries[1].id, version: entries[1].version, pinned: true});
-  assert.deepEqual(chosen(), [entries[1].id, entries[0].id]);
+  assert.deepEqual(chosen(), [entries[1].id, entries[0].id, entries[2].id]);
 });
 
 test('a one-character pet tag matches a pet word, including nicknames, but not a different animal or code', () => {
@@ -178,5 +183,27 @@ test('room agreements outrank identical-key persona agreements and keep their pl
   const other=m.mutate({action:'add',entry:{kind:'agreement',scope:'persona',personaId:'p',content:'另一个约定',key:'rule'}});
   for(let i=0;i<6;i++)m.mutate({action:'add',entry:{kind:'preference',scope:'shared',key:'key'+i,content:'偏好'+i}});
   const {entries,omitted}=m.selection({purpose:'chat',sessionId:'room:x',personaId:'p',text:'继续'});
-  assert.equal(entries.length,5);assert.equal(entries[0].id,room.id);assert.ok(omitted.some(e=>e.id===other.id&&e.reason==='overridden'));
+  assert.equal(entries.length,6);assert.ok(entries.some(e=>e.id===room.id));assert.ok(omitted.some(e=>e.id===other.id&&e.reason==='overridden'));
+});
+
+test('chat fills independent expression and personal budgets, ordered by pin, relevance, stability and recency', () => {
+  let at = 1;
+  const memory = createStructuredMemory({now:()=>at++});
+  const add = (kind,label,size) => memory.mutate({action:'add',entry:{kind,scope:'persona',personaId:'p',content:label.padEnd(size,'。')}});
+  const instructions = Array.from({length:5},(_,i)=>add('preference','偏好'+i,120));
+  const pinned = add('episode','靠窗',60);
+  memory.mutate({action:'pin',id:pinned.id,version:pinned.version,pinned:true});
+  const match = add('episode','青梧',60);
+  const habit = add('user-preference','面包',60);
+  const fact = add('user-fact','阿团',60);
+  const others = Array.from({length:9},(_,i)=>add('episode','经历'+i,60));
+  const ctx = {purpose:'chat',personaId:'p',sessionId:'room:new',audiencePersonaId:'p',text:'青梧'};
+  const {entries,omitted} = memory.selection(ctx);
+  assert.deepEqual(entries.slice(0,5).map(e=>e.id), instructions.reverse().map(e=>e.id));
+  assert.deepEqual(entries.slice(5).map(e=>e.id), [pinned,match,fact,habit,...others.slice(-6).reverse()].map(e=>e.id));
+  assert.deepEqual(entries.slice(5,9).map(e=>e.basis), ['pinned','relevant','background','background']);
+  assert.ok(omitted.every(e=>e.reason==='limit'));
+  assert.deepEqual(memory.references(entries,ctx).map(e=>e.id),entries.map(e=>e.id));
+  assert.equal(memory.select({...ctx,purpose:'rewrite'}).length,5);
+  assert.equal(memory.references(entries,{...ctx,purpose:'rewrite'}).length,5);
 });

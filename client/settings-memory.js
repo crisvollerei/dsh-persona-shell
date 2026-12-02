@@ -256,7 +256,7 @@
         const selectionLabel = (provided ? '已提供 ' : '准备选入 ') + record.selected.length + ' 条';
         const refList = (refs, selected) => refs.length ? h('ul', null, ...refs.map((ref) => h('li', { key: ref.id },
           resolve(ref, record, selected) ?? '原版本已更改、删除或不再适用，无法展示当时内容。',
-          h('span', { className: 'dsh-persona-usage-reason' }, selected ? ({tag:'标签命中', relevant:'话题相关', expression:'表达偏好或约定', pinned:'话题相关 · 已置顶', recent:'最近'}[ref.basis] ?? '') : reasons[ref.reason] ?? '本次未选中'))))
+          h('span', { className: 'dsh-persona-usage-reason' }, selected ? ({tag:'标签命中', relevant:'话题相关', expression:'表达偏好或约定', pinned:'已置顶', recent:'最近', background:'个人背景'}[ref.basis] ?? '') : reasons[ref.reason] ?? '本次未选中'))))
           : h('p', { style: hintStyle }, selected ? '本次没有选入表达偏好。' : '没有其他同范围记忆被排除。');
         return h('details', { key: record.id, className: 'dsh-persona-usage-record', 'data-memory-usage': record.id },
           h('summary', null, h('span', null, channels[record.channel]), h('span', { style: hintStyle }, name(record.personaId)),

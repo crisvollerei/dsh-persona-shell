@@ -46,7 +46,7 @@ import { createExpressionLlm } from './lib/expression-llm.js';
 import { createModelUsage } from './lib/model-usage.js';
 import { createChatTiming } from './lib/chat-timing.js';
 import { createMemoryUsage } from './lib/memory-usage.js';
-import { candidateSources, verifiedCandidates, isMemoryRoom, chatAudiencePersonaId, DAILY_CHAT_KINDS } from './lib/chat-memory.js';
+import { candidateSources, verifiedCandidates, verifyChatRevisionSource, isMemoryRoom, chatAudiencePersonaId, DAILY_CHAT_KINDS } from './lib/chat-memory.js';
 import { CHAT_LIMITS, createPersonaChat, primaryChatTurn } from './lib/persona-chat.js';
 import { createModelRouteResolver } from './lib/model-route.js';
 import { createChatInputQueue } from './lib/chat-input-queue.js';
@@ -91,7 +91,7 @@ const MAX_SESSION_SWITCHES = 500;
  * loaded" are indistinguishable from the transcript alone; the public probe
  * publishes both ids so a restart can be verified with one request.
  */
-const HOST_BUILD = 2026120203;
+const HOST_BUILD = 2026120204;
 const DIRECTOR_REASONS = new Set(['wire-type','wire-size','control','json','duplicate-key','shape','choice','goal','contribution','actor','event','evidence',
   'stale-event','author','normal-ineligible','peer-ineligible','peer-call','non-stop','tool-call','too-long','scene','support']);
 const DIRECTOR_FINISHES = new Set(['stop','max-tokens','tool-calls','error','aborted']);
@@ -457,9 +457,10 @@ export function apply(ctx, rawConfig, runtime = {}) {
       presets.map(p=>p.id),{partIds,used:owner.chatSourceUsed});
     const sources=eligible(room,memories);
     if(!sources.length)return {count:0};
+    const targets=memories.chatRevisionTargets(room,sources);
     const controller=new AbortController();candidateJobs.set(room.id,{controller,valid,background});
     try {
-      const proposals=await extractMemories({channel:'chat',background,sources,routeSessionId:room.primarySessionId??currentSessionHint()},controller.signal);
+      const proposals=await extractMemories({channel:'chat',background,sources,targets,routeSessionId:room.primarySessionId??currentSessionHint()},controller.signal);
       controller.signal.throwIfAborted();
       return await chats.withMemorySources(room.id,(current,markScanned)=>{
         let fresh;
@@ -467,7 +468,7 @@ export function apply(ctx, rawConfig, runtime = {}) {
         return saveMemoryMutation({action:'propose'},{requireEnabled:true,applyChange:staged=>{
           if(!stillValid())throw Error('chat-memory-source');
           fresh=eligible(current,staged).filter(s=>sources.some(old=>old.id===s.id && old.text===s.text && old.personaId===s.personaId));
-          const candidates=verifiedCandidates(proposals,fresh,current,body.scopeKey,{background});
+          const candidates=verifiedCandidates(proposals,fresh,current,body.scopeKey,{background,targets});
           for(const candidate of candidates)staged.rememberChat(candidate,'candidate');
           return {count:candidates.length};
         },finish:()=>{
@@ -929,12 +930,23 @@ export function apply(ctx, rawConfig, runtime = {}) {
       if (!opened || storeClosing) throw new Error('storage-not-ready');
       if (requireEnabled && !settings.memory) throw Error('memory-disabled');
       const baseline = memories.snapshot();
-      const staged = createStructuredMemory();
+      let chatRevision;
+      function verifyChatRevision(op) {
+        ensureChatRecords();
+        const room = chats.read(op.evidence[0].sessionId);
+        verifyChatRevisionSource(op,room,roomScopeKey(room),presets.map(p=>p.id));
+        chatRevision = op;
+      }
+      const staged = createStructuredMemory({verifyChatRevision});
       staged.restore(baseline);
       const result = applyChange ? applyChange(staged) : handoff ? staged.handoff(action) : staged.mutate(action);
       if (chatRecordsLoaded) staged.pruneChatSourceRooms(chats.list());
       const next = staged.snapshot();
       await opened.putMemory(next);
+      if (chatRevision) {
+        try { verifyChatRevision(chatRevision); }
+        catch (error) { await opened.putMemory(memories.snapshot()); throw error; }
+      }
       if (storeClosing || (requireEnabled && !settings.memory) || memories.snapshot().revision !== baseline.revision) {
         // A concurrent clear/edit wins. Repair the durable copy before reporting conflict.
         await opened.putMemory(memories.snapshot());
@@ -1060,7 +1072,7 @@ export function apply(ctx, rawConfig, runtime = {}) {
     const canYield=!!round&&!room.turns.some(t=>t.messageId===round.messageId&&t.phase!=='anchor'&&t.status==='pending');
     const rooms=chats.list().map(item=>({...item,running:chatStarting.has(item.id)||chatInputDraining.has(item.id)||chatInputs.list(item.id).some(b=>b.status==='pending'||b.status==='sending')||!!(chatRounds.get(item.id)&&!chatRounds.get(item.id).abort.signal.aborted)||chatJobsFor(item.id).some(job=>!job.abort.signal.aborted)}));
     return { instanceId,chatSchema:3,discussionVersion:2,roundFirstTextMs:round?.timing.firstText,roomMemoryCount:room?memories.roomCount(room.id):0,memoryEnabled:settings.memory,localStateKey:chatLocalStateKey,roundId:round?.id,roundMessageId:round?.messageId,roundPhase:preparing?'preparing':round?.stage,
-      personalCounts:room&&settings.memory?chatReferenceUsage.personalCounts(room.id,roomScopeKey(room)):{},memoryRevision:memories.revision(),
+      personalCounts:room&&settings.memory?chatReferenceUsage.personalCounts(room.id,roomScopeKey(room),r=>visibleRoomMemoryRefs(room,r)):{},memoryRevision:memories.revision(),
       bookmarkCounts:room&&settings.memory?memories.chatBookmarks(room,roomScopeKey(room),presets.map(p=>p.id)):{},
       directorFailure:room?chatDirectorFailures.get(room.id)??null:null,queuedInputs:room?chatInputs.list(room.id):[],inputRevision:chatInputs.snapshot().revision,canQueue:chatInputReady,
       roundElapsedMs:round?Math.max(0,Date.now()-round.startedAt):undefined,roundModel:round?.model,canYield,activeAttemptIds:room?chatJobsFor(room.id).filter(job=>job.started&&!job.abort.signal.aborted).map(job=>job.attemptId):[], personaId, room, scopeKey:roomScopeKey(room), rooms, activeRoomId:chats.active(), running:!!running, contacts, epoch: chats.epoch(), userProfile: publicChatProfile(), defaultPersonaId: activePresetId(),
@@ -1084,6 +1096,15 @@ export function apply(ctx, rawConfig, runtime = {}) {
       }
     }
     return discussionChoices.filter(q=>!paused.has(quoteKey(q.ref))).slice(-120).reverse();
+  }
+
+  function visibleRoomMemoryRefs(room,record) {
+    if (!room.memberIds.includes(record.personaId)) return [];
+    const original = room.turns.find(t=>t.attemptId === record.attemptId && t.messageId === record.messageId);
+    if (room.memberIds.every(id=>original?.memberIdsAtSend?.includes(id))) return record.memory;
+    // A newly admitted audience may see current public references, including in historical counts.
+    const visible = memories.references(record.memory,{purpose:'chat',sessionId:room.id,personaId:record.personaId,audiencePersonaId:chatAudiencePersonaId(room)});
+    return record.memory.filter(ref=>visible.some(e=>e.id===ref.id && e.version===ref.version));
   }
 
   function roomReferenceState(requestedRoom){
@@ -1112,7 +1133,7 @@ export function apply(ctx, rawConfig, runtime = {}) {
           phase:turn.phase??'primary',...(primaryChatTurn(turn)?{order:primary.findIndex(t=>t.id===turn.id)+1}: {})}:{available:false},
         notes:record.notes.map(ref=>inScope?showQuote(ref):{ref,available:false}),
         quote:record.quote?(inScope?showQuote(record.quote):{ref:record.quote,available:false}):null,
-        memory:record.memory.map(ref=>{const entry=inScope?allowed.find(e=>e.id===ref.id&&e.version===ref.version):undefined;
+        memory:visibleRoomMemoryRefs(room,record).map(ref=>{const entry=inScope?allowed.find(e=>e.id===ref.id&&e.version===ref.version):undefined;
           return{...ref,available:!!entry,...(entry?{content:entry.content,scope:entry.scope,recordedAt:entry.occurredAt??entry.createdAt,evidence:entry.evidence.map(e=>e.quote)}
             :inScope&&settings.memory?{status:memories.versionStatus(ref.id)==='retracted'?'已撤销':'已更新'}:{})};}),
         work:record.work.map(ref=>{const source=inScope?context?.resolveReference(ref):null;

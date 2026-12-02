@@ -36,6 +36,21 @@ test('clear retires old handles so a late dispatch or completion cannot resurrec
   assert.deepEqual(next.snapshot().records, []);
 });
 
+test('chat can audit fifteen refs across a restart while other channels retain five slots', () => {
+  const usage = createMemoryUsage();
+  const input = {personaId:'p', sessionId:'room:x', channel:'chat', selection:{omitted:[],
+    entries:Array.from({length:15}, (_,i)=>({id:'m'+i,version:1,basis:'background'}))}};
+  assert.ok(usage.begin(input));
+  assert.equal(usage.begin({...input, channel:'report'}), undefined);
+  assert.equal(usage.begin({...input, selection:{...input.selection,entries:[...input.selection.entries,{id:'extra',version:1}]}}), undefined);
+  const raw = usage.snapshot();
+  raw.records.push({...raw.records[0],id:'bad-report',channel:'report'});
+  usage.restore(raw);
+  const {records} = usage.snapshot();
+  assert.equal(records.length,1);
+  assert.deepEqual(records[0].selected,input.selection.entries);
+});
+
 test('usage is bounded and handles evicted from the recent window cannot reappear', () => {
   const usage = createMemoryUsage(); const old = attempt(usage);
   for (let i = 0; i < MEMORY_USAGE_LIMIT; i++) attempt(usage);

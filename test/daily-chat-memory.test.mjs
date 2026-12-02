@@ -21,14 +21,14 @@ function apply(memory, entry, operation, content) {
   return memory.mutate({action:'confirm', id:op.id, version:op.version});
 }
 
-test('daily chats recall exact user preferences only for the authorized actor and topic', () => {
+test('daily chats receive exact user preferences as background only for the authorized actor', () => {
   const m = createStructuredMemory(), room = roomWith(tea, ['p','q']);
   const personal = m.rememberChat(source(room));
   const local = m.rememberChat(source(room, {scope:'room'}));
   assert.equal(m.select(direct)[0].id, personal.id);
   assert.equal(chatMemorySourceLabel(personal), '用户聊天原话');
   for (const text of ['按我的口味推荐一部电影','电影里的奖杯是什么材质','看代码 `柚子茶`']) {
-    assert.deepEqual(m.select({...direct,text}), []);
+    assert.deepEqual(m.select({...direct,text}).map(e=>[e.id,e.basis]), [[personal.id,'background']]);
   }
   for (const ctx of [group, {...direct,audiencePersonaId:undefined}, {...direct,personaId:'q',audiencePersonaId:'q'},
     {...direct,purpose:'rewrite'}, {...direct,purpose:'work'}]) {
@@ -58,8 +58,8 @@ test('whole user evidence is required; settings and bubble sharing survive resta
   const shared = m.rememberChat(source(room, {scope:'shared'}));
   const settings = m.mutate({action:'add',entry:{kind:'user-fact',scope:'shared',content:cat}});
   m.restore(m.snapshot());
-  assert.deepEqual(m.select({...group,personaId:'q'}).map(e=>e.id), [shared.id]);
-  assert.deepEqual(m.select({...group,personaId:'q',text:'我家的猫叫什么名字？'}).map(e=>e.id), [settings.id]);
+  assert.deepEqual(m.select({...group,personaId:'q'}).map(e=>e.id), [shared.id,settings.id]);
+  assert.deepEqual(m.select({...group,personaId:'q',text:'我家的猫叫什么名字？'}).map(e=>e.id), [settings.id,shared.id]);
   assert.deepEqual(m.references([shared,settings], {...group,personaId:undefined}), []);
   assert.deepEqual(m.references([shared,settings], {...group,purpose:'rewrite'}), []);
   assert.deepEqual(m.handoffChoices('work'), []);
@@ -80,8 +80,8 @@ test('an oolong order recalls the drink sense without matching a mishap', () => 
   const m = createStructuredMemory();
   const teaNote = m.mutate({action:'add',entry:{kind:'user-preference',scope:'shared',content:'我平时喝无糖乌龙'}});
   const mishap = m.mutate({action:'add',entry:{kind:'user-fact',scope:'shared',content:'演出时闹了个乌龙'}});
-  for (const text of ['帮我点杯喝的','乌龙茶要什么甜度？']) assert.deepEqual(m.select({...direct,text}).map(e=>e.id),[teaNote.id]);
-  assert.deepEqual(m.select({...direct,text:'闹了个乌龙'}).map(e=>e.id),[mishap.id]);
+  for (const text of ['帮我点杯喝的','乌龙茶要什么甜度？']) assert.deepEqual(m.select({...direct,text}).map(e=>e.id),[teaNote.id,mishap.id]);
+  assert.deepEqual(m.select({...direct,text:'闹了个乌龙'}).map(e=>e.id),[mishap.id,teaNote.id]);
 });
 
 test('correcting and forgetting invalidate old references and same-bubble candidates across scopes only', () => {
@@ -95,7 +95,7 @@ test('correcting and forgetting invalidate old references and same-bubble candid
   assert.equal(m.versionStatus(privateCandidate.id), 'rejected');
   assert.equal(m.versionStatus(unrelated.id), 'candidate');
   assert.deepEqual(m.references([shared],group), []);
-  assert.deepEqual(m.select({...group,text:'柚子茶'}), []);
+  assert.deepEqual(m.select({...group,text:'柚子茶'}).map(e=>[e.id,e.basis]), [[edited.id,'background']]);
   assert.equal(chatMemorySourceLabel(edited),'整理记录');
   assert.equal(m.select({...group,text:'咖啡'})[0].id,edited.id);
   apply(m,edited,'retract');

@@ -16,10 +16,80 @@ async function eventually(check) {
 function proposal(source) {
   return {eventId:source.id,quote:source.text,content:source.text,kind:'user-preference',scope:source.scope};
 }
+const coldTea = '我平时喝冰茶。', newHabit = '今后我喝常温茶。';
+const reviseTea = (source,target) => ({...proposal(source), operation:'revise',content:newHabit,target:{id:target.id, version:target.version}});
 async function discover(f,room) {
   const state=await roomState(f,room);
   return f.request('chat/memory',{action:'discover',room:room.roomId,generation:state.room.generation,scopeKey:state.scopeKey,referenceRevision:state.room.referenceRevision??0});
 }
+
+for (const ending of ['confirm','settings-source','dismiss','edited','excluded','wrong-target','wrong-quote']) test('room daily revision keeps its evidence and requires a current target: '+ending,async t=>{
+  let request;
+  const f=fixture(t,{runtime,script(options){
+    if (!memoryPrompt(options)) return reply();
+    request=JSON.parse(options.messages[0].content[0].text);
+    const candidate=reviseTea(request.sources[0],request.targets[0]);
+    if (ending==='wrong-target') candidate.target.version++;
+    if (ending==='wrong-quote') candidate.quote='以前喝热的';
+    return jsonReply({entries:[candidate]});
+  }});
+  await f.ready();await f.request('settings',{memory:true});
+  const oldRoom=await newRoom(f,[whale],'旧私聊','old-tea');
+  await roomSend(f,oldRoom,whale,coldTea,'old');const old=await settledRoom(f,oldRoom);
+  const entry=ending==='settings-source' ? (await f.request('memory',{action:'add',entry:{kind:'user-preference',scope:'persona',personaId:whale,content:coldTea}})).value.result
+    : (await f.request('chat/memory',{room:oldRoom.roomId,scopeKey:old.scopeKey,generation:old.room.generation,messageId:'old',part:0,kind:'user-preference',scope:'persona',personaId:whale})).value.entry;
+  const room=await newRoom(f,[whale],'新私聊','new-tea');
+  await roomSend(f,room,whale,'以后都改常温吧，冰的喝着不舒服。','change');const state=await settledRoom(f,room);
+  const result=await discover(f,room);
+  assert.deepEqual(request.targets,[{id:entry.id,version:entry.version,scope:'persona',kind:'user-preference',content:coldTea}]);
+  const pending=(await f.request('memory')).value;
+  assert.equal(pending.entries.length,1);assert.equal(pending.entries[0].status,'active');
+  if (ending.startsWith('wrong-')) {assert.equal(result.status,400);assert.equal(pending.operations.length,0);return;}
+  assert.equal(result.status,200);assert.equal(result.value.count,1);
+  const [op]=pending.operations;
+  assert.equal(op.kind,'revise');assert.equal(op.status,'pending');assert.equal(op.targetId,entry.id);
+  assert.deepEqual(op.evidence.map(r=>[r.eventId,r.quote,r.sessionId,r.complete]),[['change#0','以后都改常温吧，冰的喝着不舒服。',room.roomId,true]]);
+  assert.equal((await discover(f,room)).value.count,0);
+  await f.dispose();const reopened=fixture(t,{storage:f.storage,runtime});await reopened.ready();
+  if(ending==='edited') await reopened.request('memory',{action:'pin',id:entry.id,version:entry.version,pinned:true});
+  if(ending==='excluded') {
+    await reopened.request('chat-context',{action:'open',roomId:room.roomId,viewer:'review',sequence:1,sessionId:'work'});
+    const view=(await reopened.request('chat-references?room='+encodeURIComponent(room.roomId))).value;
+    const exclude=await reopened.request('chat-references',{roomId:room.roomId,excluded:true,epoch:view.epoch,
+      referenceRevision:view.referenceRevision,ref:{roomId:room.roomId,generation:state.room.generation,kind:'user',messageId:'change'}});
+    assert.equal(exclude.status,200,JSON.stringify(exclude.value));
+  }
+  const apply=()=>reopened.request('memory',{action:ending==='dismiss'?'dismiss':'confirm',id:op.id,version:op.version});
+  const response=await apply();
+  if(['edited','excluded'].includes(ending)){assert.equal(response.value.error,'memory-conflict');return;}
+  assert.equal(response.status,200,JSON.stringify(response.value));
+  if(ending==='dismiss') {assert.equal(response.value.entries.length,1);assert.equal(response.value.operations[0].status,'rejected');return;}
+  const replacement=response.value.entries.find(e=>e.status==='active');
+  assert.equal(replacement.content,newHabit);assert.equal(replacement.replaces,entry.id);assert.equal(replacement.origin,'chat');
+  assert.ok(replacement.evidence.some(r=>r.quote===op.evidence[0].quote));
+  assert.equal(response.value.entries.find(e=>e.id===entry.id).supersededBy,replacement.id);
+  assert.equal((await apply()).value.result.resultId,replacement.id);
+  const reloaded=(await reopened.request('memory')).value.entries.find(e=>e.id===replacement.id);
+  assert.equal(reloaded.status,'active');assert.ok(reloaded.evidence.every(e=>e.source==='message'&&e.complete));
+});
+
+test('group discovery sees only room targets for broadcast; addressed, shared and other-room habits cannot be revised',async t=>{
+  let batch;
+  const f=fixture(t,{runtime,script(options){
+    if(!memoryPrompt(options))return reply();
+    batch=JSON.parse(options.messages[0].content[0].text);
+    return jsonReply({entries:[]});
+  }});
+  await f.ready();await f.request('settings',{memory:true});
+  const room=await newRoom(f,[whale,dragon]); const other=await newRoom(f,[whale],'别处','elsewhere');
+  for(const scope of [{scope:'shared'},{scope:'persona',personaId:whale},{scope:'session',sessionId:other.roomId},{scope:'session',sessionId:room.roomId}])
+    assert.equal((await f.request('memory',{action:'add',entry:{kind:'user-preference',content:coldTea,...scope}})).status,200);
+  await settings(f,room,{targetPersonaIds:[whale]});await roomSend(f,room,whale,'我平常要热茶','one');await settledRoom(f,room);
+  assert.equal((await discover(f,room)).status,200);assert.deepEqual(batch.targets,[]);
+  await settings(f,room,{targetPersonaIds:[]});await roomSend(f,room,whale,'以后改常温吧','all');await settledRoom(f,room);
+  assert.equal((await discover(f,room)).status,200);assert.deepEqual(batch.targets.map(r=>[r.scope,r.content]),[['room',coldTea]]);
+  await settings(f,room,{memoryRead:false});assert.equal((await discover(f,room)).status,200);assert.deepEqual(batch.targets,[]);
+});
 
 for (const initiallyEnabled of [false,true]) test('collection requires uninterrupted opt-in from admission through the saved input, initially '+initiallyEnabled,async t=>{
   let waiting=false, target=false,release;

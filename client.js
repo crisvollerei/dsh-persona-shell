@@ -541,7 +541,7 @@ window.__ModuleLoader__.load({
 }
     // END GENERATED CHAT PALETTE
 
-const CLIENT_BUILD = 2026120203;
+const CLIENT_BUILD = 2026120204;
 
     // --- host data -----------------------------------------------------------
 
@@ -1675,6 +1675,7 @@ const CLIENT_BUILD = 2026120203;
       .dsh-persona-chat .dsh-persona-chat-quote-action{align-self:center;flex:none;display:grid;place-items:center;width:26px;height:28px;min-height:28px;padding:0;border:0;border-radius:7px;background:transparent;color:var(--chat-muted);opacity:0;pointer-events:none}
       .dsh-persona-chat .dsh-persona-chat-quote-action:is(:hover,:focus-visible){background:var(--chat-soft);color:var(--chat-text)}
       .dsh-persona-chat-message:has(>.dsh-persona-chat-quote-action)>.dsh-persona-chat-bubble{max-width:calc(100% - 70px)}
+      .dsh-persona-chat-message:has(>.dsh-persona-chat-quote-action~.dsh-persona-chat-quote-action)>.dsh-persona-chat-bubble{max-width:calc(100% - 108px)}
       .dsh-persona-chat-message:hover>.dsh-persona-chat-quote-action,.dsh-persona-chat-message:focus-within>.dsh-persona-chat-quote-action{opacity:1;pointer-events:auto}
       .dsh-persona-chat .dsh-persona-chat-quote-action[data-bookmarked=true]{opacity:1;pointer-events:auto;color:var(--chat-brand)}
       .dsh-persona-chat-bookmarks,.dsh-persona-chat-bookmarks form,.dsh-persona-chat-bookmarks label{display:grid;gap:6px;min-width:0;overflow-wrap:anywhere}
@@ -1684,6 +1685,8 @@ const CLIENT_BUILD = 2026120203;
       .dsh-persona-chat-bookmarks :is(textarea,input){width:100%;box-sizing:border-box}.dsh-persona-chat-bookmarks>button{justify-self:start}
       .dsh-persona-chat-bookmark-actions{display:flex;align-items:center;gap:6px}.dsh-persona-chat-bookmark-actions strong{flex:1}
       .dsh-persona-chat-remember-request{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:4px 8px}.dsh-persona-chat-remember-request button{margin:0}
+      .dsh-persona-chat-remember-request>.dsh-persona-chat-bookmark-actions{flex-wrap:wrap;justify-content:flex-end}
+      .dsh-persona-member-memory{margin-top:8px}.dsh-persona-member-memory>section{padding:8px 0}.dsh-persona-member-memory blockquote{white-space:pre-wrap;margin:4px 0;padding-inline-start:8px;border-inline-start:2px solid var(--chat-border)}
       .dsh-persona-chat-room-panel fieldset{display:grid;gap:5px;min-width:0;margin:10px 0;padding:7px 9px;border:1px solid var(--chat-border);border-radius:7px}.dsh-persona-chat-room-panel fieldset label{display:flex;align-items:center;gap:5px}
       .dsh-persona-chat-quote{display:flex;align-items:flex-start;gap:8px;border-inline-start:2px solid currentColor;padding:4px 8px;margin:2px 0 7px;min-width:0;opacity:.9;font-size:11px;line-height:1.5;white-space:normal}
       .dsh-persona-chat-quote>div{flex:1;min-width:0}.dsh-persona-chat-quote strong{display:block;font-size:10px}.dsh-persona-chat-quote-text{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere;white-space:pre-wrap}.dsh-persona-chat-quote[data-expanded=true] .dsh-persona-chat-quote-text{display:block;max-height:min(160px,22dvh);overflow:auto;overscroll-behavior:contain}.dsh-persona-chat-quote small{display:block;margin-top:3px}.dsh-persona-chat-quote-heading{display:flex;align-items:center;justify-content:space-between;gap:8px}.dsh-persona-chat-quote>.dsh-persona-chat-quote-actions{display:flex;align-items:center;gap:3px;flex:none}
@@ -2121,15 +2124,15 @@ const CLIENT_BUILD = 2026120203;
         h('div',{className:'dsh-persona-chat-quote-actions'},onJump?h('button',{type:'button',disabled:!available,'aria-label':'查看引用原消息',title:available?'定位到原消息':'原消息暂不可用',onClick:onJump},'↗'):null,
           draft?h('button',{type:'button','aria-label':'取消引用',title:'取消引用 · Esc',onClick:onCancel},'×'):null));
     }
-    function ChatMessageAction({remember=false,saved=false,label,title,onClick}) {
+    function ChatMessageAction({remember=false,saved=false,label,title,onClick,expanded}) {
       // Lucide bookmark and reply, bundled locally; see LICENSE.
-      return h('button',{type:'button',className:'dsh-persona-chat-quote-action','data-bookmarked':saved||undefined,'aria-label':label,title,onClick},
+      return h('button',{type:'button',className:'dsh-persona-chat-quote-action','data-bookmarked':saved||undefined,'aria-label':label,'aria-expanded':expanded,title,onClick},
         h('svg',{width:16,height:16,viewBox:'0 0 24 24',fill:saved?'currentColor':'none',stroke:'currentColor',strokeWidth:1.8,
           strokeLinecap:'round',strokeLinejoin:'round','aria-hidden':true,focusable:false},
           !remember && h('polyline',{points:'9 17 4 12 9 7'}),
           h('path',{d:remember?'m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z':'M20 18v-2a4 4 0 0 0-4-4H4'})));
     }
-    function ChatReplyBubbles({turn,frame,avatar,colorStyle,onPresented,latest=true,running=false,showSpeaker=false,showTyping=true,onQuote}) {
+    function ChatReplyBubbles({turn,frame,avatar,colorStyle,onPresented,latest=true,running=false,showSpeaker=false,showTyping=true,onQuote,onMemory,memoryOpen}) {
       const animate=latest&&(chatAnimatedAttempts.has(turn.attemptId)||turn.status==='pending');
       const [entrance]=React.useState(()=>animate&&!chatSurfaceMotion);
       const messages=turn.status==='ready'?turn.assistant.map(text=>({text,complete:true}))
@@ -2155,7 +2158,8 @@ const CLIENT_BUILD = 2026120203;
         'data-chat-continuation':position>0||undefined,'data-provisional':turn.status==='pending'},portrait(position>0),h('div',{className:'dsh-persona-chat-bubble','data-live':!message.complete},
           showSpeaker&&position===0?h('small',{className:'dsh-persona-chat-speaker'},turn.speakerName):null,
           h('div',{className:'dsh-persona-chat-body'},renderMarkdown(message.text,turn.status==='pending'&&!message.complete,{margin:0}))),
-          onQuote&&turn.status==='ready'?h(ChatMessageAction,{label:'引用'+turn.speakerName+'的第'+(index+1)+'条消息',title:'引用这句；回复对象仍按 @ 选择',onClick:()=>onQuote(turn,index,message.text)}):null)),
+          onQuote&&turn.status==='ready'?h(ChatMessageAction,{label:'引用'+turn.speakerName+'的第'+(index+1)+'条消息',title:'引用这句；回复对象仍按 @ 选择',onClick:()=>onQuote(turn,index,message.text)}):null,
+          onMemory&&position===0?h(ChatMessageAction,{remember:true,expanded:memoryOpen,label:'查看这次回复的记忆背景',title:'这次回复的记忆背景',onClick:onMemory}):null)),
         typing&&showTyping ? h('div', { key:visible.length, className:'dsh-persona-chat-message dsh-persona-chat-typing', 'data-user':'false',
           'data-chat-persona':turn.recipientId,style:colorStyle,
           'data-chat-continuation':displayed.length>0||undefined,role:'status','aria-label':turn.status==='pending'?'角色输入中':'还有后续消息','aria-live':'polite','aria-atomic':true }, portrait(displayed.length>0),
@@ -2220,9 +2224,11 @@ const CLIENT_BUILD = 2026120203;
         ??(error.message.startsWith('记忆已满')?error.message:'未能保存，请重试。');
     }
     function explicitMemoryContent(text) {
-      const request=/^\s*(?:请(?:你)?\s*)?(?:(?:你\s*)?帮我\s*)?记(?:住|着)/u.exec(text);
-      if(!request)return null;
-      const content=text.slice(request[0].length).replace(/^[\s，,：:、]+/u,'').trim();
+      const prefix=/^\s*(?:请(?:你)?\s*)?(?:(?:你\s*)?帮我\s*)?记(?:住|着)/u.exec(text);
+      const suffix=/(?:[\s，,。；;！!、]+(?:请你?|你)?(?:帮我)?记(?:住|着|一下)|(?:你记一下|帮我记(?:住|着|一下)))[哦呀吧啊]?[。.!！\s]*$/u.exec(text);
+      if(!prefix&&!suffix)return null;
+      const content=text.slice(prefix?.[0].length??0,suffix?.index).replace(/^[\s，,：:、]+/u,'').trim();
+      if(suffix&&/(?:别|不用|不要|不必)$/u.test(content))return null;
       return content&&content.length<=240?content:null;
     }
     function ExplicitChatMemory({room,head,part,content,scopeKey,contacts,saved,onSaved}) {
@@ -2236,8 +2242,9 @@ const CLIENT_BUILD = 2026120203;
       const solo=recipients.length===1?recipients[0]:!recipients.length&&roster.length===1?roster[0]:null;
       if(solo&&(!room.memberIds.includes(solo)||!contacts.some(p=>p.id===solo&&!p.archived)))return null;
       if(!solo&&recipients.length&&!roster.every(id=>recipients.includes(id)))return null;
-      const target=solo?{scope:'persona',personaId:solo}:{scope:'room'};
-      const save=async kind=>{
+      const targets=solo?[{scope:'persona',personaId:solo}]:[];
+      if(!solo||roster.length>1)targets.push({scope:'room'});
+      const save=async(kind,target)=>{
         if(writing.current)return;
         writing.current=true;setStatus('saving');setError('');
         try{
@@ -2246,7 +2253,10 @@ const CLIENT_BUILD = 2026120203;
         }catch(error){if(mounted.current){writing.current=false;setStatus('idle');setError(chatMemorySaveError(error));}}
       };
       return h('div',{className:'dsh-persona-chat-turn-state dsh-persona-chat-remember-request',role:'group','aria-label':'保存这条长期记忆'},
-        h('span',null,chatMemoryScope(target,contacts)),...Object.entries(dailyMemoryKinds).map(([kind,name])=>h('button',{key:kind,type:'button',disabled:status==='saving',onClick:()=>void save(kind)},'记为'+name)),
+        ...targets.map(target=>h('div',{key:target.scope,className:'dsh-persona-chat-bookmark-actions'},h('span',null,chatMemoryScope(target,contacts)),
+          targets.length>1&&target.scope==='persona'?h('small',null,'仅独处时读取'):null,
+          ...Object.entries(dailyMemoryKinds).map(([kind,name])=>h('button',{key:kind,type:'button',disabled:status==='saving',onClick:()=>void save(kind,target),
+            'aria-label':targets.length>1&&target.scope==='room'?'记为本房'+name:undefined},'记为'+name)))),
         status==='saving'?h('span',{role:'status'},'正在保存…'):null,error?h('span',{role:'alert'},error):null);
     }
     function RememberChatPart({room, contacts, head, part, scopeKey, onClose, dismissButton}) {
@@ -2342,33 +2352,44 @@ const CLIENT_BUILD = 2026120203;
           (stale||!entries)?h('button',{type:'button',disabled:busy,onClick:()=>{setEntries(null);setEdit(null);setReload(n=>n+1);}},'重新读取'):null):null,
         entries!==null&&!error&&!edit?h('button',{type:'button',disabled:busy,onClick:onAdd},'另存一条'):null);
     }
-    function ReplyMemory({roomId,turn,count,revision}) {
-      const [open,setOpen]=React.useState(false),[record,setRecord]=React.useState(null),[error,setError]=React.useState('');
+    async function chatMemorySpace(room,personaId,change,signal) {
+      const res=await fetch(ROUTE+'/chat/memory',{method:'POST',signal,headers:{'content-type':'application/json'},body:JSON.stringify({
+        action:change?'space-change':'space',room:room.id,personaId,generation:room.generation??0,configRevision:room.configRevision,...change})});
+      const value=await res.json();if(!res.ok)throw Error(value.error);
+      if(change)notifyChatMemoryChanged();return value;
+    }
+    function ReplyMemory({room,turn,revision,onClose}) {
+      const [record,setRecord]=React.useState(null),[error,setError]=React.useState('');
       const [edit,setEdit]=React.useState(null),[busy,setBusy]=React.useState(false);
-      const summary=React.useRef(null);
+      const summary=React.useRef(null),restoreFocus=React.useRef(false);
+      useLayoutEffect(()=>{
+        if(busy||!restoreFocus.current)return;
+        restoreFocus.current=false;
+        if(document.activeElement===document.body)summary.current?.focus({preventScroll:true});
+      },[busy]);
       React.useEffect(()=>{
-        if (!open) return;
         const abort=new AbortController();setRecord(null);setEdit(null);setError('');
-        (async()=>{const res=await fetch(ROUTE+'/chat-references?room='+encodeURIComponent(roomId),{signal:abort.signal});
+        (async()=>{const res=await fetch(ROUTE+'/chat-references?room='+encodeURIComponent(room.id),{signal:abort.signal});
           if (!res.ok) throw Error();const data=await res.json();if(abort.signal.aborted)return;
           setRecord(data.records.find(r=>r.inScope && r.attemptId===turn.attemptId && r.messageId===turn.messageId)??{memory:[]});
         })().catch(()=>{if(!abort.signal.aborted)setError('暂时读不到参考记录。');});return ()=>abort.abort();
-      },[roomId,turn.attemptId,revision,open]);
+      },[room.id,turn.attemptId,revision]);
       const submit=async e=>{e.preventDefault();if(busy)return;const form=e.currentTarget,fields=form.elements;setBusy(true);setError('');
-        const write=async body=>{const res=await fetch(ROUTE+'/memory',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});if(!res.ok)throw Error();return (await res.json()).result;};
-        try {const op=await write({action:'propose',operation:edit.op,id:edit.ref.id,version:edit.ref.version,
+        try {await chatMemorySpace(room,turn.recipientId,{operation:edit.op,id:edit.ref.id,version:edit.ref.version,attemptId:turn.attemptId,messageId:turn.messageId,
           statement:fields.statement?.value??'用户在回复中撤销了这条记忆',content:fields.content?.value});
-          await write({action:'confirm',id:op.id,version:op.version});
-          if(form.isConnected&&(form.contains(document.activeElement)||document.activeElement===document.body))summary.current?.focus({preventScroll:true});
-          setEdit(null);notifyChatMemoryChanged();
+          restoreFocus.current=form.contains(document.activeElement)||document.activeElement===document.body;
+          setEdit(null);
         }catch{setError('未能保存，请重新核对当前版本。');}finally{setBusy(false);}};
-      return h('details',{onToggle:e=>{if(e.target===e.currentTarget)setOpen(e.currentTarget.open);},style:{maxWidth:'100%',overflowWrap:'anywhere'}},
-        h('summary',{ref:summary},'参考了 '+count+' 条记忆'),open?h('div',null,...(record?.memory??[]).filter(r=>r.personal).map(ref=>h('div',{key:ref.id},ref.available?h(React.Fragment,null,
+      return h('section',{className:'dsh-persona-chat-info dsh-persona-chat-bookmarks',role:'region','aria-label':'这次回复的记忆背景',
+        onKeyDown:e=>{if(e.key==='Escape'&&!e.nativeEvent?.isComposing){e.stopPropagation();if(!busy)onClose();}}},
+        h('div',{className:'dsh-persona-chat-bookmark-actions'},h('strong',null,'这次回复的记忆背景'),h('button',{type:'button',ref:summary,disabled:busy,autoFocus:true,onClick:onClose},'收起背景')),
+        !record&&!error?h('small',{role:'status'},'正在读取…'):null,
+        h('div',null,...(record?.memory??[]).filter(r=>r.personal).map(ref=>h('div',{key:ref.id},ref.available?h(React.Fragment,null,
           h('p',null,ref.content+' · '+(ref.scope==='persona'?'只限 '+record.personaName:ref.scope==='shared'?'所有人格共享':'本房间')+(ref.recordedAt?' · '+new Date(ref.recordedAt).toLocaleDateString():'')),
           ...ref.evidence.map((q,i)=>h('blockquote',{key:i},q)),h('button',{type:'button',disabled:busy,onClick:e=>setEdit({op:'revise',ref,button:e.currentTarget})},'这条不对'),h('button',{type:'button',disabled:busy,onClick:e=>setEdit({op:'retract',ref,button:e.currentTarget})},'不再用于聊天')):ref.status??'原版本已不可用')),
           edit?h('form',{key:edit.ref.id+edit.op,onSubmit:submit},edit.op==='revise'?h(React.Fragment,null,h('label',null,'更正内容',h('textarea',{autoFocus:true,required:true,name:'content',maxLength:240,defaultValue:edit.ref.content})),h('label',null,'更正说明',h('input',{name:'statement',required:true,maxLength:1000}))):h('p',null,'撤销后，这条记忆在原适用范围内停用。'),
             h('button',{autoFocus:edit.op==='retract',disabled:busy},edit.op==='revise'?'确认更正':'确认撤销'),h('button',{type:'button',disabled:busy,onClick:()=>{setEdit(null);edit.button.focus({preventScroll:true});}},'取消')):null,
-          error?h('span',{role:'status'},error):null):null);
+          error?h('span',{role:'status'},error):null));
     }
     function ChatImages({images,roomId,generation=0}){
       const [failed,setFailed]=React.useState({});
@@ -2457,11 +2478,17 @@ const CLIENT_BUILD = 2026120203;
         strokeLinecap:'round',strokeLinejoin:'round','aria-hidden':true,focusable:false },
         h('path', { d:expanded ? 'M20 4l-6 6M14 4v6h6M4 20l6-6M4 14h6v6' : 'M14 4h6v6M20 4l-6 6M10 20H4v-6M4 20l6-6' }));
     }
-    function ChatTurnReply({turn,instance,roomId,running,started,onFinish,onSilent,held,...props}) {
+    function ChatTurnReply({turn,instance,roomId,running,started,onFinish,onSilent,held,memoryRoom,memoryRevision,...props}) {
       const live=useChatLive(turn.recipientId,turn,instance,onFinish,roomId);
       const silent=live.frame?.attemptId===turn.attemptId&&live.frame.status==='silent';
+      const [openScope,setOpenScope]=React.useState(null),opener=React.useRef(null);
+      const scope=memoryRoom&&JSON.stringify([instance,memoryRoom.generation,memoryRoom.referenceRevision,memoryRoom.configRevision,memoryRoom.memberIds]);
+      const open=!!scope&&scope===openScope;
+      const close=()=>{setOpenScope(null);opener.current?.focus({preventScroll:true});};
       useLayoutEffect(()=>{if(silent)onSilent?.(turn);},[silent,turn.attemptId]);
-      return held||silent?null:h(ChatReplyBubbles,{...props,turn,showTyping:!roomId,running:running&&(live.frame?live.frame.status==='streaming':started),frame:live.frame});
+      return held||silent?null:h(React.Fragment,null,h(ChatReplyBubbles,{...props,turn,showTyping:!roomId,running:running&&(live.frame?live.frame.status==='streaming':started),frame:live.frame,
+        memoryOpen:open,onMemory:scope?e=>{opener.current=e.currentTarget;setOpenScope(open?null:scope);}:undefined}),
+        open?h(ReplyMemory,{room:memoryRoom,turn,revision:memoryRevision,onClose:close}):null);
     }
     function chatMemberStatus(data,id){
       const state=data?.running&&data.memberActivity?.find(item=>item.id===id)?.state;
@@ -2715,11 +2742,59 @@ const CLIENT_BUILD = 2026120203;
           h('button',{type:'button',disabled:busy||placing||!saved.draft.trim()||!saved.basis||!binding||!emptyInput(binding.state),onClick:()=>void place()},placing?'正在核对…':'填入当前工作输入框')),
         h('p',{'data-work-draft-target':'manual'},'填入目标：'+targetTitle+'。'+(!binding?'宿主尚未提供可用的输入框接口，可以复制草稿。':!emptyInput(binding.state)?'输入框已有文字、附件或正在发送时不会填入。':'只填入空输入框，由你在工作区确认发送。')));
     }
+    function MemberMemoryList({room,personaId,contacts,revision}) {
+      const [view,setView]=React.useState(null),[edit,setEdit]=React.useState(null),[notice,setNotice]=React.useState(''),[error,setError]=React.useState('');
+      const [busy,setBusy]=React.useState(false),[refresh,setRefresh]=React.useState(0);
+      const alive=React.useRef(false),writing=React.useRef(false),reader=React.useRef(null),heading=React.useRef(null),focusAfter=React.useRef(null);
+      React.useEffect(()=>{alive.current=true;return()=>{alive.current=false;};},[]);
+      React.useEffect(()=>{
+        if(writing.current)return;
+        const abort=new AbortController();reader.current=abort;
+        chatMemorySpace(room,personaId,null,abort.signal).then(result=>{
+          if(!abort.signal.aborted){setView(result);setError('');}
+        }).catch(()=>{if(!abort.signal.aborted)setError('暂时读不到当前成员的记忆。');});
+        return()=>abort.abort();
+      },[refresh,revision]);
+      useLayoutEffect(()=>{const ref=focusAfter.current;if(!ref||edit)return;focusAfter.current=null;
+        (ref.isConnected?ref:heading.current)?.focus({preventScroll:true});},[edit,view]);
+      const write=async(operation,item,fields={},button)=>{
+        if(writing.current)return;
+        reader.current?.abort();writing.current=true;setBusy(true);setError('');setNotice('');
+        try{const next=await chatMemorySpace(room,personaId,{operation,id:item.id,version:item.version,...fields});
+          if(alive.current){focusAfter.current=button??edit?.button;setView(next);setEdit(null);setNotice(({adopt:'已采用。',ignore:'已忽略。',revise:'已更正。',retract:'已忘掉。'})[operation]);}}
+        catch{if(alive.current)setError('未能保存，请重新读取当前版本。');}
+        finally{writing.current=false;if(alive.current)setBusy(false);}
+      };
+      const actions=(item,options)=>h('div',{className:'dsh-persona-chat-bookmark-actions'},...options.map(([op,label])=>h('button',{type:'button',key:op,disabled:busy||!!error,onClick:e=>{
+        setNotice('');if(op==='adopt'||op==='ignore')void write(op,item,{},e.currentTarget);
+        else setEdit({item,op,button:e.currentTarget});}},label)));
+      const card=(item,pending)=>h('section',{key:item.id,'aria-label':pending?'待核对记忆':'已记住的条目'},
+        h('small',null,chatMemoryScope({...item,personaId:item.personaId??personaId},contacts)+' · '+(chatMemoryKinds[item.kind]??item.kind)),
+        item.previous?h('p',null,h('small',null,'原来　'),item.previous):null,h('p',null,item.previous?h('small',null,'改为　'):null,item.content),
+        item.quote?h('details',null,h('summary',null,'原话依据'),h('blockquote',null,item.quote)):null,
+        edit?.item.id===item.id?h('form',{onSubmit:e=>{e.preventDefault();const content=e.currentTarget.elements.content?.value.trim();
+          if(edit.op==='revise'&&(!content||content===edit.item.content)){setNotice('请输入更正后的内容。');return;}
+          void write(edit.op,edit.item,{content,statement:content??'用户在成员面板中选择忘掉这条记忆'});}},
+          edit.op==='revise'?h('label',null,'更正内容',h('textarea',{autoFocus:true,name:'content',maxLength:240,required:true,defaultValue:edit.item.content})):h('p',null,'忘掉后，这条记忆会在原适用范围内停用。'),
+          h('div',{className:'dsh-persona-chat-bookmark-actions'},h('button',{type:'submit',autoFocus:edit.op==='retract',disabled:busy||!!error},edit.op==='revise'?'确认更正':'确认忘掉'),
+            h('button',{type:'button',disabled:busy,onClick:()=>{focusAfter.current=edit.button;setEdit(null);}},'取消')))
+        :actions(item,pending?[['adopt','采用'],['ignore','忽略']]:[['revise','更正'],['retract','忘掉']]));
+      return h('div',{className:'dsh-persona-chat-bookmarks dsh-persona-member-memory'},
+        h('p',{ref:heading,tabIndex:-1},room.memberIds.length===1?'独处时可见的记忆':'本房间与所有人格共享的记忆'),
+        notice?h('p',{role:'status'},notice):null,error?h('p',{role:'alert'},error,' ',h('button',{type:'button',disabled:busy,onClick:()=>{setEdit(null);setRefresh(n=>n+1);}},'重新读取')):null,
+        !view&&!error?h('p',{role:'status'},'正在读取…'):null,
+        view?h(React.Fragment,null,view.pending.length?h(React.Fragment,null,h('strong',null,'待核对（'+view.pending.length+'）'),...view.pending.map(item=>card(item,true))):null,
+          h('strong',null,'已记住（'+view.entries.length+'）'),...view.entries.map(item=>card(item,false)),!view.entries.length?h('p',null,'还没有可用的记忆。'):null):null);
+    }
     function RoomChatWorkspace({sessionId,conversation,onClose}) {
       const [data,setData]=React.useState(null),[roomId,setRoomId]=React.useState(null),[panel,setPanel]=React.useState(null);
       const [notice,setNotice]=React.useState(''),[busy,setBusy]=React.useState(false),[name,setName]=React.useState(''),[members,setMembers]=React.useState([]),[deleting,setDeleting]=React.useState(false);
       const [retractMemories,setRetractMemories]=React.useState(true);
       const [memoryRead,setMemoryRead]=React.useState(true),[memoryCollect,setMemoryCollect]=React.useState(false);
+      const [memoryMember,setMemoryMember]=React.useState(null);
+      const memoryBack=React.useRef(null),memoryEntry=React.useRef(null),focusMemoryEntry=React.useRef(false);
+      useLayoutEffect(()=>{if(panel==='memory')memoryBack.current?.focus({preventScroll:true});
+        if(panel==='edit'&&focusMemoryEntry.current){focusMemoryEntry.current=false;memoryEntry.current?.focus({preventScroll:true});}},[panel]);
       const [search,setSearch]=React.useState('');
       const openingSurface=React.useRef(null);
       const openingFloating=useFloatingWindow({id:'chat',ref:openingSurface,active:!(roomId&&data?.room&&data.chatSchema===3&&data.discussionVersion===2),wide:chatRoomLayout.wide,onWideChange:value=>{chatRoomLayout.wide=value;},minHeight:360});
@@ -2759,7 +2834,7 @@ const CLIENT_BUILD = 2026120203;
         try{
           const response=await fetch(ROUTE+'/chat/memory',{method:'POST',headers:{'content-type':'application/json'},signal:abort.signal,
             body:JSON.stringify({action:'discover',room:roomId,generation:room.generation??0,referenceRevision:room.referenceRevision??0,scopeKey:data.scopeKey})});
-          const result=await response.json();if(current())setNotice(response.ok?'已整理 '+result.count+' 条候选，可在设置页「待确认」核对。':'整理未完成，请核对房间与记忆开关后重试。');
+          const result=await response.json();if(current())setNotice(response.ok?'已整理 '+result.count+' 条候选，可在「她记得的事」核对。':'整理未完成，请核对房间与记忆开关后重试。');
         }catch{if(current())setNotice('整理未完成，请重试。');}
         finally{if(own.discovery===abort){own.discovery=null;own.busy=false;if(own.live)setBusy(false);}}
       };
@@ -2794,10 +2869,16 @@ const CLIENT_BUILD = 2026120203;
       const contacts=data?.contacts??[],room=data?.room;
       const matchingRooms=(data?.rooms??[]).filter(item=>!search.trim()||(item.name+' '+item.memberIds.map(id=>contacts.find(person=>person.id===id)?.name??'').join(' ')).toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()))
         .sort((a,b)=>(chatUi.get(b.id)?.visitedAt??b.at??0)-(chatUi.get(a.id)?.visitedAt??a.at??0));
-      const panelView=panel?h('div',{className:'dsh-persona-chat-room-panel',role:'region','aria-label':panel==='rooms'?'聊天室列表':panel==='create'?'创建聊天室':'管理聊天室'},
-        h('header',null,h('strong',null,panel==='rooms'?'聊天室':panel==='create'?'新建聊天室':'房间资料与成员'),h('button',{type:'button',onClick:dismissPanel},'收起面板')),
+      const availableMembers=room?.memberIds.filter(id=>contacts.some(p=>p.id===id&&!p.archived))??[];
+      const viewingMember=availableMembers.includes(memoryMember)?memoryMember:availableMembers[0];
+      const panelView=panel?h('div',{className:'dsh-persona-chat-room-panel',role:'region','aria-label':panel==='memory'?'她记得的事':panel==='rooms'?'聊天室列表':panel==='create'?'创建聊天室':'管理聊天室'},
+        h('header',null,h('strong',null,panel==='memory'?'她记得的事':panel==='rooms'?'聊天室':panel==='create'?'新建聊天室':'房间资料与成员'),h('button',{type:'button',onClick:dismissPanel},'收起面板')),
         notice?h('p',{role:'status'},notice):null,
-        panel==='edit' && data.memoryEnabled?h('button',{type:'button',disabled:busy,onClick:discover},'整理本房近期记忆候选'):null,
+        panel==='edit' && data.memoryEnabled?h('div',{className:'dsh-persona-chat-room-buttons'},h('button',{type:'button',ref:memoryEntry,disabled:busy||!availableMembers.length,onClick:()=>{setNotice('');setMemoryMember(room.targetPersonaIds.find(id=>availableMembers.includes(id)));setPanel('memory');}},'她记得的事'),h('button',{type:'button',disabled:busy,onClick:discover},'整理本房近期记忆候选')):null,
+        panel==='memory'?h(React.Fragment,null,h('button',{type:'button',ref:memoryBack,onClick:()=>{focusMemoryEntry.current=true;setPanel('edit');}},'返回成员'),
+          data.memoryEnabled&&viewingMember?h(React.Fragment,null,availableMembers.length>1?h('label',null,'查看成员 ',h('select',{value:viewingMember,onChange:e=>setMemoryMember(e.target.value)},
+            ...availableMembers.map(id=>h('option',{key:id,value:id},contacts.find(p=>p.id===id).name)))):null,
+            h(MemberMemoryList,{key:JSON.stringify([data.instanceId,room.id,room.generation,room.configRevision,room.memberIds,viewingMember]),room,personaId:viewingMember,contacts,revision:data.memoryRevision})):h('p',null,'当前没有可读取的记忆。')):
         panel==='rooms'?h(React.Fragment,null,h('input',{type:'search','aria-label':'搜索聊天室',value:search,placeholder:'搜索房间或成员',onChange:event=>setSearch(event.target.value),style:{width:'100%',minWidth:0,marginBottom:10,padding:'7px 9px',border:'1px solid var(--chat-border)',borderRadius:7,background:'var(--chat-soft)',color:'inherit'}}),
           h('div',{className:'dsh-persona-chat-room-list'},...matchingRooms.map(item=>h('button',{
           key:item.id,type:'button','aria-label':'打开聊天室 '+item.name,'aria-pressed':item.id===roomId,disabled:busy,onClick:()=>void change({action:'select',roomId:item.id})},
@@ -3517,9 +3598,9 @@ const CLIENT_BUILD = 2026120203;
               onFinish:()=>{if(live.current&&!busyRef.current&&document.visibilityState!=='hidden')void load(undefined,true);},
               showSpeaker:!!explicitRoomId&&(data.room.memberIds.length>1||turn.recipientId!==persona),
               onQuote:explicitRoomId&&(turn.scopeKey??turn.contextKey??null)===quoteScope?chooseQuote:undefined,
+              memoryRoom:explicitRoomId&&turn.status==='ready'&&data.personalCounts?.[turn.attemptId]&&(turn.scopeKey??turn.contextKey??null)===quoteScope?data.room:null,memoryRevision:data.memoryRevision,
               avatar:()=>avatar(turn.recipientId??persona,turn.speakerName),
               colorStyle:chatPalette.style(bubbleColors.get(turn.recipientId??persona))}),
-            turn.status==='ready' && data.personalCounts?.[turn.attemptId]?h(ReplyMemory,{key:turn.attemptId,roomId:explicitRoomId,turn,count:data.personalCounts[turn.attemptId],revision:data.memoryRevision}):null,
             !responseHeld(turn)&&turn.status !== 'ready' && !(turn.status === 'pending' && data.running)
               && !(turn.status==='interrupted'&&turn.messageId!==latestMessage&&['reaction','followup'].includes(turn.phase)) ? h('div', { className: 'dsh-persona-chat-turn-state', role: 'status', 'aria-live': 'polite' },
               explicitRoomId&&(data.room.memberIds.length>1||turn.recipients.length>1||turn.phase==='reaction')?h('strong',null,turn.speakerName+' · '):null,
@@ -6143,7 +6224,7 @@ const CLIENT_BUILD = 2026120203;
         const selectionLabel = (provided ? '已提供 ' : '准备选入 ') + record.selected.length + ' 条';
         const refList = (refs, selected) => refs.length ? h('ul', null, ...refs.map((ref) => h('li', { key: ref.id },
           resolve(ref, record, selected) ?? '原版本已更改、删除或不再适用，无法展示当时内容。',
-          h('span', { className: 'dsh-persona-usage-reason' }, selected ? ({tag:'标签命中', relevant:'话题相关', expression:'表达偏好或约定', pinned:'话题相关 · 已置顶', recent:'最近'}[ref.basis] ?? '') : reasons[ref.reason] ?? '本次未选中'))))
+          h('span', { className: 'dsh-persona-usage-reason' }, selected ? ({tag:'标签命中', relevant:'话题相关', expression:'表达偏好或约定', pinned:'已置顶', recent:'最近', background:'个人背景'}[ref.basis] ?? '') : reasons[ref.reason] ?? '本次未选中'))))
           : h('p', { style: hintStyle }, selected ? '本次没有选入表达偏好。' : '没有其他同范围记忆被排除。');
         return h('details', { key: record.id, className: 'dsh-persona-usage-record', 'data-memory-usage': record.id },
           h('summary', null, h('span', null, channels[record.channel]), h('span', { style: hintStyle }, name(record.personaId)),

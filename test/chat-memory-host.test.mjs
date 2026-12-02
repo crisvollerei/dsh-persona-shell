@@ -222,7 +222,7 @@ test('room deletion retracts room records with audit and preserves actor records
   const personal=(await remember()).value.entry;
   for(const c of ['甲','乙','丙'])await remember({scope:'room',kind:'episode',content:c.repeat(101)});
   const last=await say('回顾称呼，叫我什么');const items=readChatInput(f.calls.at(-1)).personalContext;
-  assert.equal(items.length,2);assert.ok(items.some(x=>x.content===personal.content));assert.ok(items.reduce((n,x)=>n+x.content.length,0)<=300);
+  assert.equal(items.length,4);assert.ok(items.some(x=>x.content===personal.content));assert.ok(items.reduce((n,x)=>n+x.content.length,0)<=600);
   assert.equal((await f.request('chat-rooms',{action:'delete',roomId:room.roomId,revision:last.room.revision,epoch:last.epoch,retractMemories:true})).status,200);
   const m=(await f.request('memory')).value;assert.equal(m.entries.filter(e=>e.status==='retracted').length,3);
   assert.equal(m.entries.find(e=>e.id===personal.id).status,'active');assert.equal(m.operations.filter(o=>o.kind==='retract'&&o.status==='applied').length,3);
@@ -240,12 +240,12 @@ test('settings cannot confirm a room memory after deletion; clear keeps active a
   assert.equal((await f.request('memory',{action:'add',entry:draft})).value.error,'memory-room-missing');
 });
 
-test('chat selects at most two experiences within 300 chars after expression preferences',async t=>{
+test('chat selects experiences up to 600 chars independently of expression preferences',async t=>{
   const {f,say,remember}=await setup(t);
   await f.request('memory',{action:'add',entry:{kind:'preference',scope:'persona',personaId:whale,content:'请叫我阿澄'}});
-  for(const c of ['甲','乙','丙'])await remember({scope:'room',kind:'episode',content:c.repeat(141)});
-  await say('叫我什么');const input=readChatInput(f.calls.at(-1));assert.equal(input.personalContext.length,2);
-  assert.equal(input.personalContext.reduce((count,x)=>count+x.content.length,0),282);assert.match(f.calls.at(-1).system,/请叫我阿澄/);
+  for(const c of ['甲','乙','丙','丁','戊'])await remember({scope:'room',kind:'episode',content:c.repeat(150)});
+  await say('叫我什么');const input=readChatInput(f.calls.at(-1));assert.equal(input.personalContext.length,4);
+  assert.equal(input.personalContext.reduce((count,x)=>count+x.content.length,0),600);assert.match(f.calls.at(-1).system,/请叫我阿澄/);
 });
 
 test('settings edits preserve the chat audience and original whole or partial evidence across reload', async t => {

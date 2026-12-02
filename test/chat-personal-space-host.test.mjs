@@ -86,3 +86,40 @@ for (const change of ['expand', 'expire']) test(`a private reply cannot commit i
   assert.ok(turns.some(turn=>turn.status==='cancelled'));
   assert.ok(turns.every(turn=>!turn.assistant.includes('你家的猫叫红豆。')));
 });
+
+test('all ten private background references survive restart and revoking the sixth cancels an in-flight reply', async t => {
+  const first = fixture(t, {config:{memory:true}});
+  await first.ready();
+  for (let i=0; i<10; i++) {
+    await ok(first.request('memory',{action:'add',entry:{kind:'user-fact',scope:'persona',personaId:whale,content:`条目${i}`}}));
+  }
+  const previous = await ask(first,[whale],'saved','早安');
+  assert.equal(previous.records.length,10);
+  const roomId = previous.state.room.id;
+  await first.dispose();
+
+  const started = Promise.withResolvers(), finish = Promise.withResolvers();
+  const f = fixture(t, {storage:first.storage, script:options=>(async function*(){
+    started.resolve(readChatInput(options).personalContext);
+    await finish.promise;
+    yield* reply(['过时的回复']);
+  })()});
+  await f.ready();
+  await roomState(f,{roomId});
+  const refs = async () => (await ok(f.request('chat-references?room='+encodeURIComponent(roomId)))).records[0].memory;
+  const saved = await refs();
+  assert.deepEqual(saved.map(e=>e.content),previous.records.map(e=>e.content));
+  const used = (await ok(f.request('memory'))).usage.records.find(r=>r.sessionId===roomId);
+  assert.deepEqual(used.selected.map(e=>e.id),saved.map(e=>e.id));
+  const sixth = saved[5];
+  const binding = await newRoom(f,[whale],'另一间私聊');
+  await ok(roomSend(f,binding,whale,'还有呢？'));
+  try {
+    assert.ok((await started.promise).some(e=>e.content===sixth.content));
+    const {result:op} = await ok(f.request('memory',{action:'propose',id:sixth.id,version:sixth.version,operation:'retract',statement:'请忘记这条'}));
+    await ok(f.request('memory',{action:'confirm',id:op.id,version:op.version}));
+  } finally { finish.resolve(); }
+  const end = await settledRoom(f,binding);
+  assert.ok(end.room.turns.some(t=>t.phase!=='anchor' && t.status==='cancelled'));
+  assert.equal((await refs()).find(e=>e.id===sixth.id).status,'已撤销');
+});
