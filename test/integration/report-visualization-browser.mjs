@@ -82,6 +82,7 @@ window.fetch=async(url,options)=>{const parsed=new URL(url,'https://local.invali
    const outcome=host.saving?'saving':'cancelled';if(outcome==='cancelled')(host.cancelledIds??=[]).push(body.requestId);return reply({ok:true,outcome})}
   host.generations++;if(host.hold)await new Promise(resolve=>window.releaseGeneration=resolve);
   if(host.cancelledIds?.includes(body.requestId))return reply({error:'report-cancelled'},409);
+  if(host.thinkingUnavailable&&body.presentation==='readable'&&body.thinking!==false)return reply({error:'report-thinking-unavailable'},503);
   if(host.failSave){host.failSave=false;return reply({error:'report-save-failed'},503)}
   if(host.fail){const issue=host.fail==='all-original'?{code:'readable-all-fallback',path:'$.blocks'}:{code:'unknown-evidence',path:'$.annotations[0]',raw:'RAW_MODEL_SECRET'};host.fail=false;return reply({error:'report-invalid-output',issue},422)}
   if(body.presentation==='readable')host.readableCache=true;else host.cache=true;return reply({...snapshot(body.presentation),cached:false});
@@ -367,6 +368,30 @@ try{
  assert.equal(await readableBusyRace.evaluate(()=>window.visualMock.generations),1,'finishing emphasis does not silently generate smooth prose');
  await readableBusyDialog.getByRole('button',{name:'生成顺畅稿',exact:true}).click();await readableBusyDialog.getByLabel('顺畅阅读稿',{exact:true}).waitFor();
  assert.deepEqual(await readableBusyRace.evaluate(()=>window.visualMock.posts.filter(post=>post.action==='generate').map(post=>post.presentation)),['emphasis','readable'],'the readable action becomes usable after the earlier analysis ends');await readableBusyRace.evaluate(()=>window.readingRuntime.close());
+ const retryPage=await prepare({showReadableNotice:true});
+ const retryReader=retryPage.getByRole('dialog',{name:'报告阅读页',exact:true});
+ const retryNotice=retryPage.getByRole('dialog',{name:'生成前请留意',exact:true});
+ const readerButton=name=>retryReader.getByRole('button',{name,exact:true});
+ const retryOnce=readerButton('本次关闭思考并重试');
+ const attempts=()=>retryPage.evaluate(()=>window.visualMock.posts.filter(p=>p.action==='generate').map(p=>({thinking:p.thinking,regenerate:p.regenerate})));
+ await retryPage.evaluate(()=>{window.visualMock.thinkingUnavailable=true;window.readingRuntime.open('work',10);});
+ await readerButton('顺畅阅读').click();await readerButton('生成顺畅稿').click();
+ await retryNotice.getByRole('button',{name:'确认生成'}).click();await retryOnce.waitFor();
+ await retryOnce.click();await retryNotice.getByRole('button',{name:'取消'}).click();
+ assert.deepEqual(await attempts(),[{thinking:undefined,regenerate:undefined}],'an unavailable model and a cancelled retry never dispatch a second request');
+ await retryOnce.click();await retryNotice.getByLabel('今日不再提醒').check();await retryNotice.getByRole('button',{name:'确认生成'}).click();
+ await retryReader.getByLabel('顺畅阅读稿',{exact:true}).waitFor();assert.equal(await retryOnce.count(),0);
+ await readerButton('重新生成顺畅稿').click();await retryOnce.waitFor();
+ assert.equal(await retryReader.getByLabel('顺畅阅读稿',{exact:true}).isVisible(),true,'the previous draft stays readable after a failed regeneration');
+ await retryOnce.click();await retryOnce.waitFor({state:'detached'});await readerButton('重新生成顺畅稿').waitFor();
+ assert.deepEqual(await attempts(),[{thinking:undefined,regenerate:undefined},{thinking:false,regenerate:undefined},
+   {thinking:undefined,regenerate:true},{thinking:false,regenerate:true}]);
+ assert.deepEqual(await retryPage.evaluate(()=>window.visualMock.settingsPosts),[]);
+ await readerButton('重新生成顺畅稿').click();await retryOnce.waitFor();await readerButton('关闭报告阅读页').click();
+ await retryPage.getByRole('button',{name:'阅读报告',exact:true}).click();await readerButton('顺畅阅读').click();
+ await retryReader.getByLabel('顺畅阅读稿',{exact:true}).waitFor();assert.equal(await retryOnce.count(),0);
+ assert.equal((await attempts()).length,5,'reopening a cached draft clears the error and never resends the retry');
+ await retryPage.close();
  const noticePage=await prepare({showReadableNotice:true});await noticePage.clock.setFixedTime(new Date('2026-11-10T04:00:00Z'));
  const noticeDialog=()=>noticePage.getByRole('dialog',{name:'生成前请留意',exact:true}),noticeReader=()=>noticePage.getByRole('dialog',{name:'报告阅读页',exact:true}),noticeKey='dsh-persona-shell:readable-notice:v1';
  await noticePage.getByRole('button',{name:'阅读报告',exact:true}).click();await noticeReader().getByRole('button',{name:'顺畅阅读',exact:true}).click();await noticeReader().getByRole('button',{name:'生成顺畅稿',exact:true}).waitFor();

@@ -1060,6 +1060,41 @@ try {
   await rememberForm.getByRole('button',{name:'以所选片段为依据'}).click();
   await rememberForm.getByRole('button',{name:'记住',exact:true}).click();
   await previousUser.locator('xpath=following-sibling::*[1][@role="status"]').filter({hasText:'片段已留档 · 本房间'}).waitFor();
+  // The original bubble gets a durable bookmark, independent of the temporary save receipt.
+  const bookmark=previousUser.getByRole('button',{name:'查看这句的记忆',exact:true});
+  const bookmarks=page.getByRole('dialog',{name:'这句的记忆',exact:true});
+  await page.getByRole('button',{name:'关闭聊天室',exact:true}).click();await open();
+  await bookmark.waitFor();await input().focus();await page.mouse.move(0,0);
+  assert.equal(await bookmark.evaluate(e=>getComputedStyle(e).opacity),'1');
+  let interceptRead;const interceptedRead=new Promise(resolve=>{interceptRead=resolve;});
+  await page.route('**/persona-shell/chat/memory',interceptRead,{times:1});
+  await bookmark.press('Enter');const delayedRead=await interceptedRead;
+  await rememberButton.press('Enter');await rememberForm.waitFor();
+  await delayedRead.fulfill({json:{entries:[]}}).catch(()=>{});
+  assert.equal(await rememberForm.getByLabel('原话').inputValue(),longOriginal);assert.equal(await bookmarks.count(),0);
+  await page.keyboard.press('Escape');
+  await bookmark.press('Enter');await bookmarks.getByText('本房间 · 约定 · 片段仅留档核对',{exact:true}).waitFor();
+  assert.ok((await bookmarks.boundingBox()).width<=390);
+  await bookmarks.getByRole('button',{name:'另存一条'}).click();
+  await rememberForm.getByLabel('类型').selectOption('episode');
+  await rememberForm.getByLabel('内容').fill('柚子茶三分糖，常温不要薄荷。');
+  await rememberForm.getByRole('button',{name:'记住',exact:true}).click();
+  await rememberForm.waitFor({state:'hidden'});await bookmark.press('Enter');
+  const drink=bookmarks.locator('section').filter({hasText:'柚子茶三分糖，常温不要薄荷。'});
+  await drink.getByRole('button',{name:'更正',exact:true}).click();
+  await drink.getByLabel('更正内容').fill('柚子茶半糖，常温不要薄荷。');
+  await page.route('**/persona-shell/chat/memory',route=>route.fulfill({status:409,json:{error:'memory-conflict'}}),{times:1});
+  await drink.getByRole('button',{name:'确认更正'}).click();await bookmarks.getByText(/记忆已在别处更新/).waitFor();
+  assert.equal(await drink.getByLabel('更正内容').inputValue(),'柚子茶半糖，常温不要薄荷。');
+  assert.equal(await drink.getByRole('button',{name:'确认更正'}).isDisabled(),true);
+  await bookmarks.getByRole('button',{name:'重新读取'}).click();await drink.getByRole('button',{name:'更正',exact:true}).click();
+  await drink.getByLabel('更正内容').fill('柚子茶半糖，常温不要薄荷。');await drink.getByRole('button',{name:'确认更正'}).click();
+  await bookmarks.waitFor({state:'hidden'});await bookmark.press('Enter');
+  const revisedDrink=bookmarks.locator('section').filter({hasText:'柚子茶半糖，常温不要薄荷。'});
+  await revisedDrink.getByRole('button',{name:'撤销',exact:true}).click();await revisedDrink.getByRole('button',{name:'确认撤销'}).click();
+  await bookmarks.waitFor({state:'hidden'});await bookmark.press('Enter');
+  await bookmarks.getByText('本房间 · 约定 · 片段仅留档核对',{exact:true}).waitFor();assert.equal(await bookmarks.locator('section').count(),1);
+  await page.keyboard.press('Escape');assert.equal(await bookmark.evaluate(e=>e===document.activeElement),true);
   await input().fill('');await page.setViewportSize({width:1100,height:850});
   // Draft preparation is explicit, room-scoped, editable and never sends a task itself.
   // This section deliberately exercises the opt-in dialog after the default-on chat checks above.

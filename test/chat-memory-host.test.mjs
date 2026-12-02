@@ -22,6 +22,105 @@ async function setup(t) {
   return {f,room,s,say,remember,text};
 }
 
+test('source bookmarks survive restart, edit only one saved scope and track its replacement', async t => {
+  const {f,room,s,remember} = await setup(t);
+  const source = {room:room.roomId,messageId:'message-one',part:0,generation:s.room.generation,scopeKey:s.scopeKey};
+  const {entry:personal} = (await remember()).value;
+  const {entry:local} = (await remember({scope:'room',kind:'episode',content:'只在此房间的片段',start:0,end:3})).value;
+  await f.dispose();
+  const reopened = fixture(t,{storage:f.storage});await reopened.ready();
+  const state = async () => (await reopened.request('chat?room='+room.roomId)).value;
+  const act = (action, change={}) => reopened.request('chat/memory',{...source,action,...change});
+  const records = async () => (await act('bookmarks')).value.entries;
+  assert.deepEqual((await state()).bookmarkCounts,{'message-one':2});
+  assert.deepEqual(await records(), [personal,local].map(({id,version,kind,scope,personaId,content},i)=>
+    ({id,version,kind,scope,personaId,content,complete:i===0})));
+  const change = {id:personal.id,version:personal.version,content:'叫我岚岚',statement:'我改了称呼'};
+  const [a,b] = await Promise.all([act('revise',change),act('revise',change)]);
+  assert.deepEqual([a.status,b.status].sort(),[200,409]);
+  const refs = await records(), corrected = refs.find(e=>e.scope==='persona');
+  assert.equal(corrected.content,change.content);assert.notEqual(corrected.id,personal.id);
+  assert.equal(refs.find(e=>e.id===local.id).complete,false);
+  const removed = await act('retract',{id:corrected.id,version:corrected.version,statement:'不再使用这项称呼'});
+  assert.equal(removed.status,200);assert.deepEqual(removed.value.entries.map(e=>e.id),[local.id]);
+  assert.equal((await state()).bookmarkCounts['message-one'],1);
+  const all = (await reopened.request('memory')).value;
+  assert.equal(all.entries.find(e=>e.id===personal.id).status,'superseded');
+  assert.equal(all.entries.find(e=>e.id===corrected.id).status,'retracted');
+  assert.deepEqual(all.entries.find(e=>e.id===corrected.id).evidence,personal.evidence);
+});
+
+test('source bookmarks filter by real room, current scope, generation, visibility and current membership', async t => {
+  const {f,room,s,remember} = await setup(t);
+  const {entry} = (await remember()).value;
+  const source = {room:room.roomId,messageId:'message-one',part:0,generation:s.room.generation,scopeKey:s.scopeKey};
+  const act = change => f.request('chat/memory',{action:'bookmarks',...source,...change});
+  const roomState = async () => (await f.request('chat?room='+room.roomId)).value;
+  for (const change of [{part:1},{generation:s.room.generation+1},{scopeKey:null},{messageId:s.room.turns.at(-1).id}])
+    assert.equal((await act(change)).value.error,'chat-memory-source');
+  const other = await newRoom(f,[whale],'另一间房','other');
+  await roomSend(f,other,whale,'以后叫我阿澄就好，别叫主人','message-one');
+  const outside = await settledRoom(f,other);
+  const otherSource = {room:other.roomId,scopeKey:outside.scopeKey,generation:outside.room.generation};
+  assert.deepEqual((await act(otherSource)).value.entries,[]);
+  assert.equal((await act({...otherSource,action:'retract',id:entry.id,version:entry.version,statement:'撤销'})).status,409);
+  const exclude = await f.request('chat-references',{roomId:room.roomId,referenceRevision:s.room.referenceRevision??0,epoch:(await roomState()).epoch,
+    ref:{kind:'user',roomId:room.roomId,generation:s.room.generation,messageId:'message-one'},excluded:true});
+  assert.equal(exclude.status,200); assert.deepEqual((await roomState()).bookmarkCounts,{});
+  assert.equal((await act({})).value.error,'chat-memory-source');
+  assert.equal((await f.request('chat-references',{roomId:room.roomId,referenceRevision:exclude.value.referenceRevision,epoch:exclude.value.epoch,
+    ref:exclude.value.excluded[0].ref,excluded:false})).status,200);
+  const current = await roomState();
+  assert.equal((await f.request('chat-rooms',{action:'update',roomId:room.roomId,epoch:current.epoch,configRevision:current.room.configRevision,
+    memberIds:[dragon],targetPersonaIds:[dragon]})).status,200);
+  assert.deepEqual((await act({})).value.entries,[]);
+  await f.request('settings',{memory:false});
+  assert.equal((await act({})).value.error,'memory-disabled');assert.deepEqual((await roomState()).bookmarkCounts,{});
+});
+
+test('a reused message id in a cleared room cannot claim an earlier bookmark even for the same text', async t => {
+  const {f,room,s,say,remember,text} = await setup(t);
+  const {entry}=(await remember()).value;
+  assert.equal((await f.request('chat',{...room,action:'clear',personaId:whale,revision:s.room.revision,epoch:s.epoch})).status,200);
+  const next=await say(text,whale,'message-one'); assert.notEqual(next.room.generation,s.room.generation);
+  assert.deepEqual(next.bookmarkCounts,{});
+  const source={room:room.roomId,messageId:'message-one',part:0,generation:next.room.generation,scopeKey:next.scopeKey};
+  assert.deepEqual((await f.request('chat/memory',{...source,action:'bookmarks'})).value.entries,[]);
+  assert.equal((await f.request('chat/memory',{...source,action:'retract',id:entry.id,version:entry.version,statement:'撤销'})).status,409);
+  assert.equal((await f.request('memory')).value.entries.find(e=>e.id===entry.id).status,'active');
+});
+
+test('a fifth distinct source for the same saved memory leaves the four existing bookmarks intact', async t => {
+  const {f,room,say,remember,text} = await setup(t);
+  for (let i=0;i<5;i++) {
+    const messageId = 'duplicate-'+i;
+    await say(text,whale,messageId);
+    const saved = await remember({messageId});
+    if (i<4) assert.equal(saved.status,200);
+    else assert.equal(saved.value.error,'chat-memory-evidence-limit');
+  }
+  const state = (await f.request('chat?room='+room.roomId)).value;
+  assert.deepEqual(Object.keys(state.bookmarkCounts),['duplicate-0','duplicate-1','duplicate-2','duplicate-3']);
+  const retry = await remember({messageId:'duplicate-0'});
+  assert.equal(retry.status,200);assert.equal(retry.value.entry.evidence.length,4);
+});
+
+test('legacy evidence is matched to the original split bubble and dated source when available', () => {
+  const owner=createStructuredMemory(), scopeKey='room:test:sources:0';
+  const part={id:'second',text:'柚子茶三分糖',at:100};
+  const room={id:'room:test',generation:2,memberIds:[whale],turns:[{messageId:'batch',scopeKey,
+    userParts:[{id:'first',text:'周末一起喝茶。',at:99},part]}]};
+  owner.rememberChat({entry:{scope:'persona',personaId:whale,kind:'agreement',content:part.text},
+    evidence:{source:'message',sessionId:room.id,complete:true,eventId:'batch#1',quote:part.text,at:part.at}});
+  const saved=owner.snapshot();owner.restore(saved);
+  assert.equal(owner.chatBookmarks(room,scopeKey,[whale]).second,1);
+  assert.equal(owner.chatBookmarks(room,scopeKey,[whale]).first,undefined);
+  part.at++;assert.equal(owner.chatBookmarks(room,scopeKey,[whale]).second,undefined);
+  delete saved.entries[0].evidence[0].at;owner.restore(saved);
+  assert.equal(owner.chatBookmarks(room,scopeKey,[whale]).second,undefined);
+  room.generation=0;assert.equal(owner.chatBookmarks(room,scopeKey,[whale]).second,1);
+});
+
 test('chat memory uses canonical complete evidence and only its authorized actor or room',async t=>{
   const {f,room,say,remember,text}=await setup(t);
   const {value:{entry}}=await remember({quote:'客户端伪造'});

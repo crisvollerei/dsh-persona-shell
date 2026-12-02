@@ -366,6 +366,12 @@
       .dsh-persona-chat .dsh-persona-chat-quote-action:is(:hover,:focus-visible){background:var(--chat-soft);color:var(--chat-text)}
       .dsh-persona-chat-message:has(>.dsh-persona-chat-quote-action)>.dsh-persona-chat-bubble{max-width:calc(100% - 70px)}
       .dsh-persona-chat-message:hover>.dsh-persona-chat-quote-action,.dsh-persona-chat-message:focus-within>.dsh-persona-chat-quote-action{opacity:1;pointer-events:auto}
+      .dsh-persona-chat .dsh-persona-chat-quote-action[data-bookmarked=true]{opacity:1;pointer-events:auto;color:var(--chat-brand)}
+      .dsh-persona-chat-bookmarks,.dsh-persona-chat-bookmarks form,.dsh-persona-chat-bookmarks label{display:grid;gap:6px;min-width:0;overflow-wrap:anywhere}
+      .dsh-persona-chat-bookmarks>section{min-width:0;padding-block:5px;border-top:1px solid var(--chat-border)}
+      .dsh-persona-chat-bookmarks small{color:var(--chat-muted)}.dsh-persona-chat-bookmarks p{margin:3px 0 6px;white-space:pre-wrap}
+      .dsh-persona-chat-bookmarks :is(textarea,input){width:100%;box-sizing:border-box}.dsh-persona-chat-bookmarks>button{justify-self:start}
+      .dsh-persona-chat-bookmark-actions{display:flex;align-items:center;gap:6px}.dsh-persona-chat-bookmark-actions strong{flex:1}
       .dsh-persona-chat-quote{display:flex;align-items:flex-start;gap:8px;border-inline-start:2px solid currentColor;padding:4px 8px;margin:2px 0 7px;min-width:0;opacity:.9;font-size:11px;line-height:1.5;white-space:normal}
       .dsh-persona-chat-quote>div{flex:1;min-width:0}.dsh-persona-chat-quote strong{display:block;font-size:10px}.dsh-persona-chat-quote-text{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere;white-space:pre-wrap}.dsh-persona-chat-quote[data-expanded=true] .dsh-persona-chat-quote-text{display:block;max-height:min(160px,22dvh);overflow:auto;overscroll-behavior:contain}.dsh-persona-chat-quote small{display:block;margin-top:3px}.dsh-persona-chat-quote-heading{display:flex;align-items:center;justify-content:space-between;gap:8px}.dsh-persona-chat-quote>.dsh-persona-chat-quote-actions{display:flex;align-items:center;gap:3px;flex:none}
       .dsh-persona-chat .dsh-persona-chat-quote button{flex:none;min-height:22px;min-width:22px;padding:0 4px;border:0;background:transparent;color:inherit}

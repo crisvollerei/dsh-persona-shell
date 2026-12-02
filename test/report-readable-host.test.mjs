@@ -142,6 +142,30 @@ test('readable thinking with no declared default uses a real enabled effort and 
  await f.request('settings',{readableThinking:false});assert.equal((await generate(f,source,'explicit-off',{regenerate:true})).status,200);
 });
 
+test('readable retry opts out for one request while retaining cache and ordinary thinking preferences', async t => {
+  let supportsThinking = false;
+  const f = await setup(t, { modelInfo: async () => supportsThinking ? thinkingInfo() : { reasoning: { efforts: [{ id: 'off' }] } } });
+  report(f);
+  const source = (await read(f)).value.source;
+  assert.equal((await generate(f, source, 'default')).value.error, 'report-thinking-unavailable');
+  assert.equal(f.calls.length, 0);
+  assert.equal((await generate(f, source, 'retry', { thinking: false })).status, 200);
+  assert.equal((await generate(f, source, 'retry', { thinking: false })).status, 200);
+  assert.equal((await generate(f, source, 'retry')).value.error, 'report-request-conflict');
+  assert.equal((await generate(f, source, 'cached')).value.cached, true);
+  assert.equal((await generate(f, source, 'cached', { thinking: false })).value.error, 'report-request-conflict');
+  assert.equal((await generate(f, source, 'regen-default', { regenerate: true })).value.error, 'report-thinking-unavailable');
+  assert.equal((await generate(f, source, 'regen-retry', { regenerate: true, thinking: false })).status, 200);
+  assert.equal((await f.request('settings')).value.settings.readableThinking, true);
+  supportsThinking = true;
+  assert.equal((await generate(f, source, 'ordinary-again', { regenerate: true })).status, 200);
+  for (const extra of [{ presentation: 'emphasis', thinking: false }, { presentation: 'summary', thinking: false },
+    { thinking: true }, { thinking: 'false' }, { action: 'cancel', thinking: false }]) {
+    assert.equal((await generate(f, source, 'invalid-override', extra)).status, 400);
+  }
+  assert.deepEqual(f.calls.map(call => call.reasoningEffort), ['off', 'off', 'deep']);
+});
+
 test('readable thinking defaults on independently of legacy visualization and report controls', () => {
   assert.equal(DEFAULTS.readableThinking, true);
   assert.equal(DEFAULTS.visualizationThinking, false);

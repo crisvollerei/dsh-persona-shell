@@ -541,7 +541,7 @@ window.__ModuleLoader__.load({
 }
     // END GENERATED CHAT PALETTE
 
-const CLIENT_BUILD = 2026120103;
+const CLIENT_BUILD = 2026120201;
 
     // --- host data -----------------------------------------------------------
 
@@ -1675,6 +1675,12 @@ const CLIENT_BUILD = 2026120103;
       .dsh-persona-chat .dsh-persona-chat-quote-action:is(:hover,:focus-visible){background:var(--chat-soft);color:var(--chat-text)}
       .dsh-persona-chat-message:has(>.dsh-persona-chat-quote-action)>.dsh-persona-chat-bubble{max-width:calc(100% - 70px)}
       .dsh-persona-chat-message:hover>.dsh-persona-chat-quote-action,.dsh-persona-chat-message:focus-within>.dsh-persona-chat-quote-action{opacity:1;pointer-events:auto}
+      .dsh-persona-chat .dsh-persona-chat-quote-action[data-bookmarked=true]{opacity:1;pointer-events:auto;color:var(--chat-brand)}
+      .dsh-persona-chat-bookmarks,.dsh-persona-chat-bookmarks form,.dsh-persona-chat-bookmarks label{display:grid;gap:6px;min-width:0;overflow-wrap:anywhere}
+      .dsh-persona-chat-bookmarks>section{min-width:0;padding-block:5px;border-top:1px solid var(--chat-border)}
+      .dsh-persona-chat-bookmarks small{color:var(--chat-muted)}.dsh-persona-chat-bookmarks p{margin:3px 0 6px;white-space:pre-wrap}
+      .dsh-persona-chat-bookmarks :is(textarea,input){width:100%;box-sizing:border-box}.dsh-persona-chat-bookmarks>button{justify-self:start}
+      .dsh-persona-chat-bookmark-actions{display:flex;align-items:center;gap:6px}.dsh-persona-chat-bookmark-actions strong{flex:1}
       .dsh-persona-chat-quote{display:flex;align-items:flex-start;gap:8px;border-inline-start:2px solid currentColor;padding:4px 8px;margin:2px 0 7px;min-width:0;opacity:.9;font-size:11px;line-height:1.5;white-space:normal}
       .dsh-persona-chat-quote>div{flex:1;min-width:0}.dsh-persona-chat-quote strong{display:block;font-size:10px}.dsh-persona-chat-quote-text{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere;white-space:pre-wrap}.dsh-persona-chat-quote[data-expanded=true] .dsh-persona-chat-quote-text{display:block;max-height:min(160px,22dvh);overflow:auto;overscroll-behavior:contain}.dsh-persona-chat-quote small{display:block;margin-top:3px}.dsh-persona-chat-quote-heading{display:flex;align-items:center;justify-content:space-between;gap:8px}.dsh-persona-chat-quote>.dsh-persona-chat-quote-actions{display:flex;align-items:center;gap:3px;flex:none}
       .dsh-persona-chat .dsh-persona-chat-quote button{flex:none;min-height:22px;min-width:22px;padding:0 4px;border:0;background:transparent;color:inherit}
@@ -2111,10 +2117,10 @@ const CLIENT_BUILD = 2026120103;
         h('div',{className:'dsh-persona-chat-quote-actions'},onJump?h('button',{type:'button',disabled:!available,'aria-label':'查看引用原消息',title:available?'定位到原消息':'原消息暂不可用',onClick:onJump},'↗'):null,
           draft?h('button',{type:'button','aria-label':'取消引用',title:'取消引用 · Esc',onClick:onCancel},'×'):null));
     }
-    function ChatMessageAction({remember=false,label,title,onClick}) {
+    function ChatMessageAction({remember=false,saved=false,label,title,onClick}) {
       // Lucide bookmark and reply, bundled locally; see LICENSE.
-      return h('button',{type:'button',className:'dsh-persona-chat-quote-action','aria-label':label,title,onClick},
-        h('svg',{width:16,height:16,viewBox:'0 0 24 24',fill:'none',stroke:'currentColor',strokeWidth:1.8,
+      return h('button',{type:'button',className:'dsh-persona-chat-quote-action','data-bookmarked':saved||undefined,'aria-label':label,title,onClick},
+        h('svg',{width:16,height:16,viewBox:'0 0 24 24',fill:saved?'currentColor':'none',stroke:'currentColor',strokeWidth:1.8,
           strokeLinecap:'round',strokeLinejoin:'round','aria-hidden':true,focusable:false},
           !remember && h('polyline',{points:'9 17 4 12 9 7'}),
           h('path',{d:remember?'m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z':'M20 18v-2a4 4 0 0 0-4-4H4'})));
@@ -2187,6 +2193,12 @@ const CLIENT_BUILD = 2026120103;
       return {tags:memoryTagList(value.tags??''),expiresAt:value.ttl==='long'?null:value.ttl?Date.now()+Number(value.ttl)*86400000:undefined,
         occurredAt:value.date?new Date(value.date+'T00:00:00').getTime():undefined};
     }
+    function chatMemoryPosition(room,head,part,scopeKey) {
+      return {room:room.id,generation:room.generation??0,scopeKey,messageId:head.messageId,part:head.userParts?.findIndex(p=>p.id===part.id)??0};
+    }
+    function chatMemoryScope(entry,contacts) {
+      return entry.scope==='persona'?'仅'+(contacts.find(p=>p.id===entry.personaId)?.name??entry.personaId):'本房间';
+    }
     function RememberChatPart({room, contacts, head, part, scopeKey, onClose}) {
       const [content,setContent]=React.useState(part.text.slice(0,240)), [kind,setKind]=React.useState('agreement');
       const [target,setTarget]=React.useState(head.recipients.find(p=>room.memberIds.includes(p.id))?.id??room.memberIds[0]);
@@ -2204,16 +2216,14 @@ const CLIENT_BUILD = 2026120103;
         setBusy(true); setError('');
         try {
           const response=await fetch(ROUTE+'/chat/memory',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({
-            room:room.id,generation:room.generation,scopeKey,messageId:head.messageId,part:head.userParts?.findIndex(p=>p.id===part.id)??0,
+            ...chatMemoryPosition(room,head,part,scopeKey),
             kind,scope:target?'persona':'room',personaId:target||undefined,content,includeReply,...memoryMetadata(meta),...excerpt})});
           const value=await response.json(); if (!response.ok) throw Error(value.capacity?'记忆已满（200 条）。请到设置 → 记忆管理整理。可清理 '+value.capacity.cleanable+' 条，相近 '+value.capacity.groups+' 组。':value.error);
           if (form.isConnected) {
-            const entry = value.entry;
-            const scope = entry.scope === 'persona' ? '仅' + (contacts.find(p=>p.id===entry.personaId)?.name ?? entry.personaId) : '本房间';
-            onClose((excerpt ? '片段已留档' : '已记住') + ' · ' + scope);
+            onClose((excerpt ? '片段已留档' : '已记住') + ' · ' + chatMemoryScope(value.entry,contacts));
           }
         } catch (e) {setBusy(false);setError(({'chat-memory-source':'原话或参考范围已变化，请重新选择。','chat-memory-member':'这位人格已离开房间。',
-          'memory-disabled':'请先在设置中开启记忆。','invalid-memory-tags':'最多 6 个标签，每个最多 32 字。'})[e.message]??(e.message.startsWith('记忆已满')?e.message:'未能保存，请重试。'));}
+          'memory-disabled':'请先在设置中开启记忆。','invalid-memory-tags':'最多 6 个标签，每个最多 32 字。','chat-memory-evidence-limit':'这条记忆已有 4 处原话依据。可以调整内容另存。'})[e.message]??(e.message.startsWith('记忆已满')?e.message:'未能保存，请重试。'));}
       };
       const returnToForm=()=>{setCapacityData(null);setError('');};
       if(capacityData)return h('section',{role:'dialog','aria-label':'整理记忆',className:'dsh-persona-chat-info',onKeyDown:e=>{
@@ -2232,6 +2242,48 @@ const CLIENT_BUILD = 2026120103;
         room.turns.some(t=>t.messageId===head.messageId && t.phase!=='anchor' && t.status==='ready' && t.assistant?.length)?h('label',null,h('input',{type:'checkbox',checked:includeReply,onChange:e=>setIncludeReply(e.target.checked)}),'附上紧邻回复供设置页核对'):null,
         error?h('span',{role:'alert'},error):null,error.startsWith('记忆已满')?h('button',{type:'button',disabled:busy,onClick:()=>organize()},'去整理'):null,
         h('div',null,h('button',{type:'button',disabled:busy,onClick:()=>onClose(false)},'取消'),h('button',{type:'submit',disabled:busy||!content.trim()},'记住')));
+    }
+    function ChatPartBookmarks({room,head,part,scopeKey,contacts,onClose,onAdd}) {
+      const [entries,setEntries]=React.useState(null),[edit,setEdit]=React.useState(null);
+      const [error,setError]=React.useState(null),[busy,setBusy]=React.useState(false),[reload,setReload]=React.useState(0);
+      const request=React.useRef(null);
+      const readOrWrite=async(action,fields={})=>{
+        if(request.current)return;
+        const abort=new AbortController();request.current=abort;setBusy(true);setError(null);
+        try{
+          const response=await fetch(ROUTE+'/chat/memory',{method:'POST',signal:abort.signal,headers:{'content-type':'application/json'},
+            body:JSON.stringify({...chatMemoryPosition(room,head,part,scopeKey),action,...fields})});
+          const value=await response.json();if(abort.signal.aborted)return;
+          if(!response.ok||!Array.isArray(value.entries))throw Error(value.error);
+          if(action==='bookmarks')setEntries(value.entries);
+          else onClose((action==='revise'?'已更正':'已撤销')+' · '+chatMemoryScope(edit.entry,contacts));
+        }catch(e){if(!abort.signal.aborted)setError(e.message||'request-failed');}
+        finally{if(!abort.signal.aborted){request.current=null;setBusy(false);}}
+      };
+      React.useEffect(()=>{
+        void readOrWrite('bookmarks');return()=>{request.current?.abort();request.current=null;};
+      },[reload]);
+      const submit=e=>{
+        e.preventDefault();const fields=e.currentTarget.elements,content=fields.content?.value.trim();
+        if(edit.action==='revise'&&(!content||content===edit.entry.content)){setError('invalid-memory-replacement');return;}
+        void readOrWrite(edit.action,{id:edit.entry.id,version:edit.entry.version,
+          content,statement:content??'用户在原消息上撤销了这条记忆'});
+      };
+      const stale=error==='memory-conflict'||error==='chat-memory-source';
+      return h('section',{role:'dialog','aria-label':'这句的记忆',className:'dsh-persona-chat-info dsh-persona-chat-bookmarks',
+        onKeyDown:e=>{if(e.key==='Escape'&&!e.nativeEvent?.isComposing){e.preventDefault();e.stopPropagation();onClose();}}},
+        h('div',{className:'dsh-persona-chat-bookmark-actions'},h('strong',null,'这句的记忆'),h('button',{type:'button',autoFocus:true,onClick:()=>onClose()},'关闭')),
+        entries===null&&!error?h('span',{role:'status'},'正在读取…'):null,
+        entries?.length===0?h('p',null,'这句原话目前没有在用的记忆。'):null,
+        ...(entries??[]).map(entry=>h('section',{key:entry.id},h('small',null,chatMemoryScope(entry,contacts)+' · '+(entry.kind==='episode'?'经历':'约定')+(entry.complete?'':' · 片段仅留档核对')),
+          h('p',null,entry.content),edit?.entry.id===entry.id?h('form',{key:edit.action,onSubmit:submit},edit.action==='revise'?
+            h('label',null,'更正内容',h('textarea',{name:'content',autoFocus:true,required:true,maxLength:240,defaultValue:entry.content})):h('p',null,'撤销后，这条记忆在原适用范围内停用。'),
+            h('div',{className:'dsh-persona-chat-bookmark-actions'},h('button',{type:'submit',disabled:busy||stale},edit.action==='revise'?'确认更正':'确认撤销'),
+              h('button',{type:'button',disabled:busy,onClick:()=>{setEdit(null);if(!stale)setError(null);}},'取消'))):
+            h('div',{className:'dsh-persona-chat-bookmark-actions'},...['revise','retract'].map(action=>h('button',{key:action,type:'button',disabled:busy||!!error,onClick:()=>setEdit({action,entry})},action==='revise'?'更正':'撤销'))))),
+        error?h('div',{role:'alert'},({'memory-conflict':'这条记忆已在别处更新，请重新读取后核对。','chat-memory-source':'这句原话已离开当前参考范围。','invalid-memory-replacement':'请输入更正后的内容。'})[error]??'暂时无法读取或保存这条记忆，请重试。',' ',
+          (stale||!entries)?h('button',{type:'button',disabled:busy,onClick:()=>{setEntries(null);setEdit(null);setReload(n=>n+1);}},'重新读取'):null):null,
+        entries!==null&&!error&&!edit?h('button',{type:'button',disabled:busy,onClick:onAdd},'另存一条'):null);
     }
     function ReplyMemory({roomId,turn,count,revision}) {
       const [open,setOpen]=React.useState(false),[record,setRecord]=React.useState(null),[error,setError]=React.useState('');
@@ -2912,6 +2964,7 @@ const CLIENT_BUILD = 2026120103;
       const summaryScope = data?.scopeKey ?? null;
       const summaryAvailable = !!summaryScope && data?.supportCapabilities?.workReferences === true;
       const quoteScope=context?.scopeKey??data?.scopeKey??null;
+      React.useEffect(()=>{setRemember(null);setMemoryReceipt(null);},[explicitRoomId,quoteScope,data?.room?.generation,data?.room?.referenceRevision,data?.memoryEnabled,data?.instanceId]);
       useLayoutEffect(()=>{
         if(!ready||minimized||readingRestored.current||!thread.current)return;
         const saved=readingRestore.current,element=thread.current;
@@ -3343,7 +3396,8 @@ const CLIENT_BUILD = 2026120103;
         workOpen&&explicitRoomId?h(WorkDraftPanel,{key:explicitRoomId,roomId:explicitRoomId,scopeKey:quoteScope,generation:data?.room?.generation,
           referenceRevision:data?.room?.referenceRevision??0,discussionRevision:data?.room?.discussion?.revision??0,onClose:closeWorkDraft,onMinimize:minimize}):null,
         roomPanel,
-        remember&&remember.roomId===explicitRoomId&&remember.scopeKey===quoteScope&&remember.generation===data?.room?.generation?h(RememberChatPart,{...remember,key:JSON.stringify([remember.head.messageId,remember.part.id]),room:data.room,contacts:data.contacts,
+        remember&&data?.memoryEnabled&&remember.roomId===explicitRoomId&&remember.scopeKey===quoteScope&&remember.generation===data?.room?.generation&&remember.referenceRevision===(data.room.referenceRevision??0)&&groups.some(g=>g.id===remember.head.messageId)?h(remember.saved?ChatPartBookmarks:RememberChatPart,{...remember,key:JSON.stringify([remember.head.messageId,remember.part.id]),room:data.room,contacts:data.contacts,
+          onAdd:()=>setRemember({...remember,saved:false}),
           onClose:message=>{
             setRemember(null);remember.button?.focus();
             if(message){
@@ -3373,8 +3427,9 @@ const CLIENT_BUILD = 2026120103;
                 h(ChatImages,{images:part.images,roomId:data.room?.id,generation:data.room?.generation??0})),
               explicitRoomId&&(group.head.scopeKey??group.head.contextKey??null)===quoteScope?h(React.Fragment,null,
                 h(ChatMessageAction,{label:'引用我的消息',title:'引用这句',onClick:()=>chooseQuote(group.head,null,part.text,part.id)}),
-                part.text&&data.memoryEnabled?h(ChatMessageAction,{remember:true,label:'记住我的这句',title:'记住这句',
-                  onClick:e=>{setMemoryReceipt(null);setRemember({part,head:group.head,roomId:explicitRoomId,scopeKey:quoteScope,generation:data.room.generation,button:e.currentTarget});}}):null):null),
+                part.text&&data.memoryEnabled?h(ChatMessageAction,{remember:true,saved:data.bookmarkCounts?.[part.id]>0,
+                  label:data.bookmarkCounts?.[part.id]>0?'查看这句的记忆':'记住我的这句',title:data.bookmarkCounts?.[part.id]>0?'查看这句保存的 '+data.bookmarkCounts[part.id]+' 条记忆':'记住这句',
+                  onClick:e=>{setMemoryReceipt(null);setRemember({part,head:group.head,saved:data.bookmarkCounts?.[part.id]>0,roomId:explicitRoomId,scopeKey:quoteScope,generation:data.room.generation,referenceRevision:data.room.referenceRevision??0,button:e.currentTarget});}}):null):null),
               memoryReceipt?.partId===part.id && memoryReceipt.roomId===explicitRoomId && memoryReceipt.generation===data.room.generation && memoryReceipt.scopeKey===quoteScope
                 ? h('div',{className:'dsh-persona-chat-turn-state',role:'status'},memoryReceipt.message) : null))),
             ...group.responses.map(turn=>h('div',{key:turn.id,'data-chat-turn':turn.id},
@@ -3660,7 +3715,7 @@ const CLIENT_BUILD = 2026120103;
       'report-request-conflict':'本次整理请求已变化，请重新读取后再试。',
       'report-capacity':'同时整理的报告较多，请等已有任务完成后再试。',
       'report-model-unavailable':'暂时没有可用模型，请在设置中选择转述或报告阅读模型。',
-      'report-thinking-unavailable':'当前报告阅读模型无法启用思考，原文和已有顺畅稿均保留；请更换模型，或在插件设置中关闭顺畅阅读思考后重试。',
+      'report-thinking-unavailable':'当前报告阅读模型无法启用思考。原文和已有顺畅稿均保留。',
       'report-save-failed':'这次阅读页没有保存成功，原报告和已有阅读页均保留，可以重新整理。',
       'report-timeout':'这次整理等待超时，原报告和已有阅读页均保留，可以手动重试。',
       'report-cancelled':'这次整理已停止，原报告和已有阅读页均保留。',
@@ -3833,6 +3888,7 @@ const CLIENT_BUILD = 2026120103;
       const [focused,setFocused]=React.useState(false),[readingStatus,setReadingStatus]=React.useState({targets:[],foldable:0,folded:0}),[jump,setJump]=React.useState(null),[guidePosition,setGuidePosition]=React.useState(null);
       const [readable,setReadable]=React.useState(false),[readableData,setReadableData]=React.useState(null),[readableLoading,setReadableLoading]=React.useState(false),[readableBusy,setReadableBusy]=React.useState(false),[readableInfo,setReadableInfo]=React.useState(''),[readableIssue,setReadableIssue]=React.useState(null);
       const [readableNotice,setReadableNotice]=React.useState(null),readableNoticeRef=React.useRef(null);
+      const [readableRetry,setReadableRetry]=React.useState(null);
       const readableLifetime=React.useRef({live:true,revision:0,abort:null,task:null,loadedHash:null});
       const guideCursors=React.useRef(new Map()),jumpSequence=React.useRef(0);
       const lifetime=React.useRef({live:true,revision:0,abort:null,task:null}),heading=React.useRef(null),surface=React.useRef(null),dock=React.useRef(null),dockSurface=React.useRef(null),readingPosition=React.useRef(0);
@@ -3843,7 +3899,7 @@ const CLIENT_BUILD = 2026120103;
       const clearReadableNotice=()=>{readableNoticeRef.current=null;setReadableNotice(null);};
       const stop=()=>{const own=lifetime.current,task=own.task;own.revision++;own.abort?.abort();own.abort=null;own.task=null;
         if(task)void actionRequest('report-visualization',{action:'cancel',sessionId,seq,presentation:'emphasis',requestId:task.requestId,sourceHash:task.hash}).catch(()=>{});};
-      const stopReadable=()=>{clearReadableNotice();const own=readableLifetime.current,task=own.task;own.revision++;own.abort?.abort();own.abort=null;own.task=null;
+      const stopReadable=()=>{clearReadableNotice();setReadableRetry(null);const own=readableLifetime.current,task=own.task;own.revision++;own.abort?.abort();own.abort=null;own.task=null;
         if(task)void actionRequest('report-visualization',{action:'cancel',sessionId,seq,presentation:'readable',requestId:task.requestId,sourceHash:task.hash}).catch(()=>{});};
       const acceptReadable=(value,source)=>{
         if(!value?.source||value.source.sessionId!==sessionId||value.source.seq!==seq||value.source.hash!==source.hash)throw Error('report-source-changed');
@@ -3860,28 +3916,32 @@ const CLIENT_BUILD = 2026120103;
         }catch(error){if(own.live&&token===own.revision&&!abort.signal.aborted){setReadableInfo(reportReadingError(error.message));setReadableIssue(error.issue??null);}}
         finally{if(own.live&&token===own.revision){own.abort=null;setReadableLoading(false);}}
       };
-      const generateReadable=async(regenerate=false,expectedHash)=>{const own=readableLifetime.current,source=latest.current?.source;
+      const generateReadable=async({regenerate,hash,withoutThinking})=>{const own=readableLifetime.current,source=latest.current?.source;
         // Local jobs own the live busy state. A cache read's running flag is only a snapshot;
         // the Host still rejects a conflicting job without permanently disabling this action.
-        if(!source||(expectedHash&&source.hash!==expectedHash)||!own.live||own.abort||own.task||reportReadingRuntime.minimized||readableBusy||readableLoading||busy||loading||!latest.current?.available)return;
+        if(!source||source.hash!==hash||!own.live||own.abort||own.task||reportReadingRuntime.minimized||readableBusy||readableLoading||busy||loading||!latest.current?.available)return;
         stopReadable();const token=own.revision,abort=new AbortController(),requestId=chatNonce();own.abort=abort;own.task={requestId,hash:source.hash};setReadableBusy(true);setReadableInfo('正在整理句子，原文和已有顺畅稿保留。');setReadableIssue(null);
         try{const response=await fetch(ROUTE+'/report-visualization',{method:'POST',headers:{'content-type':'application/json'},signal:abort.signal,
-          body:JSON.stringify({action:'generate',sessionId,seq,presentation:'readable',sourceHash:source.hash,requestId,...(regenerate?{regenerate:true}:{})})});const value=await response.json();
+          body:JSON.stringify({action:'generate',sessionId,seq,presentation:'readable',sourceHash:hash,requestId,...(regenerate?{regenerate:true}:{}),...(withoutThinking?{thinking:false}:{})})});const value=await response.json();
           if(!own.live||token!==own.revision)return;if(!response.ok)throw Object.assign(Error(value.error??value.reason),{issue:value.issue});
           if(latest.current?.source?.hash!==source.hash)throw Error('report-source-changed');if(!readableReportMatches(value.result,source))throw Error('report-invalid-output');acceptReadable(value,source);own.loadedHash=source.hash;setReadableInfo(own.task?.stopRequested?'已保存本次顺畅稿。':'');
-        }catch(error){if(own.live&&token===own.revision&&!abort.signal.aborted){setReadableInfo(error.message==='report-cancelled'?'已停止整理，原文和已有顺畅稿保留。':error.issue?.code==='readable-all-fallback'?'这次没有可用的润色段落，已保留上次的顺畅稿。':reportReadingError(error.message));setReadableIssue(error.issue??null);}}
+        }catch(error){if(own.live&&token===own.revision&&!abort.signal.aborted){
+          if(!withoutThinking&&error.message==='report-thinking-unavailable'){setReadableInfo('');setReadableRetry({hash,regenerate});}
+          else setReadableInfo(error.message==='report-cancelled'?'已停止整理，原文和已有顺畅稿保留。':error.issue?.code==='readable-all-fallback'?'这次没有可用的润色段落，已保留上次的顺畅稿。':reportReadingError(error.message));setReadableIssue(error.issue??null);}}
         finally{if(own.live&&token===own.revision){own.abort=null;own.task=null;setReadableBusy(false);}}
       };
-      const requestReadable=(regenerate=false)=>{const own=readableLifetime.current,source=latest.current?.source;
+      const requestReadable=(regenerate=false,retryHash)=>{const own=readableLifetime.current,source=latest.current?.source;
         if(!source||!own.live||own.abort||own.task||readableNoticeRef.current||readableBusy||readableLoading||busy||loading||!latest.current?.available)return;
-        if(readableNoticeDismissedToday()){void generateReadable(regenerate,source.hash);return;}
-        const pending={hash:source.hash,regenerate};readableNoticeRef.current=pending;setReadableNotice(pending);
+        if(retryHash!==undefined&&retryHash!==source.hash)return;
+        const pending={hash:source.hash,regenerate,withoutThinking:retryHash!==undefined};
+        if(readableNoticeDismissedToday()){void generateReadable(pending);return;}
+        readableNoticeRef.current=pending;setReadableNotice(pending);
       };
       const confirmReadable=today=>{const pending=readableNoticeRef.current;clearReadableNotice();
         if(!pending||!readableLifetime.current.live||reportReadingRuntime.minimized||latest.current?.source?.hash!==pending.hash
           ||reportReadingRuntime.target?.sessionId!==sessionId||reportReadingRuntime.target?.seq!==seq)return;
         if(today)try{localStorage.setItem(READABLE_NOTICE_KEY,readableLocalDate());}catch{/* This confirmation still applies; a later request may remind again. */}
-        void generateReadable(pending.regenerate,pending.hash);
+        void generateReadable(pending);
       };
       const accept=value=>{
         if(value?.source&&(value.source.sessionId!==sessionId||value.source.seq!==seq||typeof value.source.hash!=='string'||typeof value.source.text!=='string'||!Array.isArray(value.source.blocks)))throw Error('report-source-changed');
@@ -3942,6 +4002,7 @@ const CLIENT_BUILD = 2026120103;
       const close=()=>{stop();stopReadable();onClose();};
       const selectReadable=value=>{if(!value)clearReadableNotice();if(value!==readable){modePositions.current[readable?'readable':'original']=surface.current?.querySelector('.rr-content')?.scrollTop??0;setReadable(value);}if(value)void loadReadable();};
       const visibleInfo=readable?readableInfo:info,visibleIssue=readable?readableIssue:issue,visibleModel=readable?readableData?.model:data?.model,anyBusy=busy||readableBusy;
+      const retry=readable&&readableRetry?.hash===source?.hash?readableRetry:null;
       const readingChanged=value=>setReadingStatus(previous=>previous.foldable===value.foldable&&previous.folded===value.folded&&previous.targets.join('|')===value.targets.join('|')?previous:value);
       return h(React.Fragment,null,h('style',null,REPORT_READING_CSS,FLOATING_WINDOW_CSS),readableNotice&&!minimized?h(ReadableGenerationNotice,{onClose:clearReadableNotice,onConfirm:confirmReadable}):null,minimized?h('div',{ref:dockSurface,className:'dsh-report-reading-dock','data-dock-order':1,'data-busy':anyBusy,style:themeStyle,role:'region','aria-label':'已最小化的报告阅读页'},
         h('button',{ref:dock,type:'button','aria-label':'恢复报告阅读页',title:anyBusy?'正在整理报告':'原始报告与阅读导览',onClick:()=>reportReadingRuntime.restore()},h('span',{className:'rr-dock-icon','aria-hidden':true},'▤'),h('span',null,anyBusy?'整理中':'阅读页')),
@@ -3969,7 +4030,9 @@ const CLIENT_BUILD = 2026120103;
               readableResult?h(ReportReadableDocument,{source,result:readableResult,warnings:readableData.warnings,media}):h('div',{className:'rr-intro'},h('p',null,readableLoading?'正在读取已有顺畅稿…':'首次生成会调用一次模型，原始报告保持不变。'),h('button',{type:'button','data-primary':'',disabled:anyBusy||loading||readableLoading,onClick:()=>requestReadable()},readableBusy?'正在整理…':'生成顺畅稿'))):null,
             h('div',{hidden:readable,'aria-hidden':readable||undefined},h(ReportOriginalDocument,{source,readingPlan,focused,jump,onReadingStatus:readingChanged,active:!minimized&&!readable,media}))):
             h('div',{className:'rr-unavailable'},loading?h('p',{role:'status'},'正在读取原始报告…'):h(React.Fragment,null,h('h3',null,'这份报告暂时无法读取'),h('p',null,reportReadingError(data?.reason)),h('button',{type:'button',onClick:()=>void load()},'重新读取')))),
-          visibleInfo?h('div',{className:'rr-status',role:'status','aria-live':'polite'},h('p',null,visibleInfo),visibleIssue?h('details',{'aria-label':'本次分析未完成的原因'},h('summary',null,'查看原因'),h('p',null,reportIssueExplanation(visibleIssue))):null):null,
+          visibleInfo||retry?h('div',{className:'rr-status',role:'status','aria-live':'polite'},visibleInfo?h('p',null,visibleInfo):null,
+            retry?h(React.Fragment,null,h('p',null,reportReadingError('report-thinking-unavailable')),h('button',{type:'button',disabled:anyBusy||loading||readableLoading,onClick:()=>requestReadable(retry.regenerate,retry.hash)},'本次关闭思考并重试')):null,
+            visibleIssue?h('details',{'aria-label':'本次分析未完成的原因'},h('summary',null,'查看原因'),h('p',null,reportIssueExplanation(visibleIssue))):null):null,
           h('footer',{className:'rr-footer'},h('span',null,visibleModel?.model?'整理模型：'+visibleModel.model+(visibleModel.provider?' · '+visibleModel.provider:'')+((readable?readableData?.cached:data.cached)?' · 已缓存':''):'导览、展开和外观切换均在本地完成。'),
             readable?(readableBusy?h('button',{type:'button',disabled:!!readableLifetime.current.task?.stopRequested,onClick:()=>void requestStop(true)},'停止整理'):readableResult?h('button',{type:'button',disabled:loading||busy||readableLoading||!data?.available,onClick:()=>requestReadable(true)},'重新生成顺畅稿'):null):busy?h('button',{type:'button',disabled:!!lifetime.current.task?.stopRequested,onClick:()=>void requestStop(false)},'停止分析'):result?h('button',{type:'button',disabled:loading||readableBusy||!data?.available,onClick:()=>void generate(true)},'重新分析'):null,
             h('button',{type:'button',disabled:loading||anyBusy||readableLoading,onClick:()=>void load(readable)},'重新读取'))));

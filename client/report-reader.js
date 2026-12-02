@@ -183,7 +183,7 @@
       'report-request-conflict':'本次整理请求已变化，请重新读取后再试。',
       'report-capacity':'同时整理的报告较多，请等已有任务完成后再试。',
       'report-model-unavailable':'暂时没有可用模型，请在设置中选择转述或报告阅读模型。',
-      'report-thinking-unavailable':'当前报告阅读模型无法启用思考，原文和已有顺畅稿均保留；请更换模型，或在插件设置中关闭顺畅阅读思考后重试。',
+      'report-thinking-unavailable':'当前报告阅读模型无法启用思考。原文和已有顺畅稿均保留。',
       'report-save-failed':'这次阅读页没有保存成功，原报告和已有阅读页均保留，可以重新整理。',
       'report-timeout':'这次整理等待超时，原报告和已有阅读页均保留，可以手动重试。',
       'report-cancelled':'这次整理已停止，原报告和已有阅读页均保留。',
@@ -356,6 +356,7 @@
       const [focused,setFocused]=React.useState(false),[readingStatus,setReadingStatus]=React.useState({targets:[],foldable:0,folded:0}),[jump,setJump]=React.useState(null),[guidePosition,setGuidePosition]=React.useState(null);
       const [readable,setReadable]=React.useState(false),[readableData,setReadableData]=React.useState(null),[readableLoading,setReadableLoading]=React.useState(false),[readableBusy,setReadableBusy]=React.useState(false),[readableInfo,setReadableInfo]=React.useState(''),[readableIssue,setReadableIssue]=React.useState(null);
       const [readableNotice,setReadableNotice]=React.useState(null),readableNoticeRef=React.useRef(null);
+      const [readableRetry,setReadableRetry]=React.useState(null);
       const readableLifetime=React.useRef({live:true,revision:0,abort:null,task:null,loadedHash:null});
       const guideCursors=React.useRef(new Map()),jumpSequence=React.useRef(0);
       const lifetime=React.useRef({live:true,revision:0,abort:null,task:null}),heading=React.useRef(null),surface=React.useRef(null),dock=React.useRef(null),dockSurface=React.useRef(null),readingPosition=React.useRef(0);
@@ -366,7 +367,7 @@
       const clearReadableNotice=()=>{readableNoticeRef.current=null;setReadableNotice(null);};
       const stop=()=>{const own=lifetime.current,task=own.task;own.revision++;own.abort?.abort();own.abort=null;own.task=null;
         if(task)void actionRequest('report-visualization',{action:'cancel',sessionId,seq,presentation:'emphasis',requestId:task.requestId,sourceHash:task.hash}).catch(()=>{});};
-      const stopReadable=()=>{clearReadableNotice();const own=readableLifetime.current,task=own.task;own.revision++;own.abort?.abort();own.abort=null;own.task=null;
+      const stopReadable=()=>{clearReadableNotice();setReadableRetry(null);const own=readableLifetime.current,task=own.task;own.revision++;own.abort?.abort();own.abort=null;own.task=null;
         if(task)void actionRequest('report-visualization',{action:'cancel',sessionId,seq,presentation:'readable',requestId:task.requestId,sourceHash:task.hash}).catch(()=>{});};
       const acceptReadable=(value,source)=>{
         if(!value?.source||value.source.sessionId!==sessionId||value.source.seq!==seq||value.source.hash!==source.hash)throw Error('report-source-changed');
@@ -383,28 +384,32 @@
         }catch(error){if(own.live&&token===own.revision&&!abort.signal.aborted){setReadableInfo(reportReadingError(error.message));setReadableIssue(error.issue??null);}}
         finally{if(own.live&&token===own.revision){own.abort=null;setReadableLoading(false);}}
       };
-      const generateReadable=async(regenerate=false,expectedHash)=>{const own=readableLifetime.current,source=latest.current?.source;
+      const generateReadable=async({regenerate,hash,withoutThinking})=>{const own=readableLifetime.current,source=latest.current?.source;
         // Local jobs own the live busy state. A cache read's running flag is only a snapshot;
         // the Host still rejects a conflicting job without permanently disabling this action.
-        if(!source||(expectedHash&&source.hash!==expectedHash)||!own.live||own.abort||own.task||reportReadingRuntime.minimized||readableBusy||readableLoading||busy||loading||!latest.current?.available)return;
+        if(!source||source.hash!==hash||!own.live||own.abort||own.task||reportReadingRuntime.minimized||readableBusy||readableLoading||busy||loading||!latest.current?.available)return;
         stopReadable();const token=own.revision,abort=new AbortController(),requestId=chatNonce();own.abort=abort;own.task={requestId,hash:source.hash};setReadableBusy(true);setReadableInfo('正在整理句子，原文和已有顺畅稿保留。');setReadableIssue(null);
         try{const response=await fetch(ROUTE+'/report-visualization',{method:'POST',headers:{'content-type':'application/json'},signal:abort.signal,
-          body:JSON.stringify({action:'generate',sessionId,seq,presentation:'readable',sourceHash:source.hash,requestId,...(regenerate?{regenerate:true}:{})})});const value=await response.json();
+          body:JSON.stringify({action:'generate',sessionId,seq,presentation:'readable',sourceHash:hash,requestId,...(regenerate?{regenerate:true}:{}),...(withoutThinking?{thinking:false}:{})})});const value=await response.json();
           if(!own.live||token!==own.revision)return;if(!response.ok)throw Object.assign(Error(value.error??value.reason),{issue:value.issue});
           if(latest.current?.source?.hash!==source.hash)throw Error('report-source-changed');if(!readableReportMatches(value.result,source))throw Error('report-invalid-output');acceptReadable(value,source);own.loadedHash=source.hash;setReadableInfo(own.task?.stopRequested?'已保存本次顺畅稿。':'');
-        }catch(error){if(own.live&&token===own.revision&&!abort.signal.aborted){setReadableInfo(error.message==='report-cancelled'?'已停止整理，原文和已有顺畅稿保留。':error.issue?.code==='readable-all-fallback'?'这次没有可用的润色段落，已保留上次的顺畅稿。':reportReadingError(error.message));setReadableIssue(error.issue??null);}}
+        }catch(error){if(own.live&&token===own.revision&&!abort.signal.aborted){
+          if(!withoutThinking&&error.message==='report-thinking-unavailable'){setReadableInfo('');setReadableRetry({hash,regenerate});}
+          else setReadableInfo(error.message==='report-cancelled'?'已停止整理，原文和已有顺畅稿保留。':error.issue?.code==='readable-all-fallback'?'这次没有可用的润色段落，已保留上次的顺畅稿。':reportReadingError(error.message));setReadableIssue(error.issue??null);}}
         finally{if(own.live&&token===own.revision){own.abort=null;own.task=null;setReadableBusy(false);}}
       };
-      const requestReadable=(regenerate=false)=>{const own=readableLifetime.current,source=latest.current?.source;
+      const requestReadable=(regenerate=false,retryHash)=>{const own=readableLifetime.current,source=latest.current?.source;
         if(!source||!own.live||own.abort||own.task||readableNoticeRef.current||readableBusy||readableLoading||busy||loading||!latest.current?.available)return;
-        if(readableNoticeDismissedToday()){void generateReadable(regenerate,source.hash);return;}
-        const pending={hash:source.hash,regenerate};readableNoticeRef.current=pending;setReadableNotice(pending);
+        if(retryHash!==undefined&&retryHash!==source.hash)return;
+        const pending={hash:source.hash,regenerate,withoutThinking:retryHash!==undefined};
+        if(readableNoticeDismissedToday()){void generateReadable(pending);return;}
+        readableNoticeRef.current=pending;setReadableNotice(pending);
       };
       const confirmReadable=today=>{const pending=readableNoticeRef.current;clearReadableNotice();
         if(!pending||!readableLifetime.current.live||reportReadingRuntime.minimized||latest.current?.source?.hash!==pending.hash
           ||reportReadingRuntime.target?.sessionId!==sessionId||reportReadingRuntime.target?.seq!==seq)return;
         if(today)try{localStorage.setItem(READABLE_NOTICE_KEY,readableLocalDate());}catch{/* This confirmation still applies; a later request may remind again. */}
-        void generateReadable(pending.regenerate,pending.hash);
+        void generateReadable(pending);
       };
       const accept=value=>{
         if(value?.source&&(value.source.sessionId!==sessionId||value.source.seq!==seq||typeof value.source.hash!=='string'||typeof value.source.text!=='string'||!Array.isArray(value.source.blocks)))throw Error('report-source-changed');
@@ -465,6 +470,7 @@
       const close=()=>{stop();stopReadable();onClose();};
       const selectReadable=value=>{if(!value)clearReadableNotice();if(value!==readable){modePositions.current[readable?'readable':'original']=surface.current?.querySelector('.rr-content')?.scrollTop??0;setReadable(value);}if(value)void loadReadable();};
       const visibleInfo=readable?readableInfo:info,visibleIssue=readable?readableIssue:issue,visibleModel=readable?readableData?.model:data?.model,anyBusy=busy||readableBusy;
+      const retry=readable&&readableRetry?.hash===source?.hash?readableRetry:null;
       const readingChanged=value=>setReadingStatus(previous=>previous.foldable===value.foldable&&previous.folded===value.folded&&previous.targets.join('|')===value.targets.join('|')?previous:value);
       return h(React.Fragment,null,h('style',null,REPORT_READING_CSS,FLOATING_WINDOW_CSS),readableNotice&&!minimized?h(ReadableGenerationNotice,{onClose:clearReadableNotice,onConfirm:confirmReadable}):null,minimized?h('div',{ref:dockSurface,className:'dsh-report-reading-dock','data-dock-order':1,'data-busy':anyBusy,style:themeStyle,role:'region','aria-label':'已最小化的报告阅读页'},
         h('button',{ref:dock,type:'button','aria-label':'恢复报告阅读页',title:anyBusy?'正在整理报告':'原始报告与阅读导览',onClick:()=>reportReadingRuntime.restore()},h('span',{className:'rr-dock-icon','aria-hidden':true},'▤'),h('span',null,anyBusy?'整理中':'阅读页')),
@@ -492,7 +498,9 @@
               readableResult?h(ReportReadableDocument,{source,result:readableResult,warnings:readableData.warnings,media}):h('div',{className:'rr-intro'},h('p',null,readableLoading?'正在读取已有顺畅稿…':'首次生成会调用一次模型，原始报告保持不变。'),h('button',{type:'button','data-primary':'',disabled:anyBusy||loading||readableLoading,onClick:()=>requestReadable()},readableBusy?'正在整理…':'生成顺畅稿'))):null,
             h('div',{hidden:readable,'aria-hidden':readable||undefined},h(ReportOriginalDocument,{source,readingPlan,focused,jump,onReadingStatus:readingChanged,active:!minimized&&!readable,media}))):
             h('div',{className:'rr-unavailable'},loading?h('p',{role:'status'},'正在读取原始报告…'):h(React.Fragment,null,h('h3',null,'这份报告暂时无法读取'),h('p',null,reportReadingError(data?.reason)),h('button',{type:'button',onClick:()=>void load()},'重新读取')))),
-          visibleInfo?h('div',{className:'rr-status',role:'status','aria-live':'polite'},h('p',null,visibleInfo),visibleIssue?h('details',{'aria-label':'本次分析未完成的原因'},h('summary',null,'查看原因'),h('p',null,reportIssueExplanation(visibleIssue))):null):null,
+          visibleInfo||retry?h('div',{className:'rr-status',role:'status','aria-live':'polite'},visibleInfo?h('p',null,visibleInfo):null,
+            retry?h(React.Fragment,null,h('p',null,reportReadingError('report-thinking-unavailable')),h('button',{type:'button',disabled:anyBusy||loading||readableLoading,onClick:()=>requestReadable(retry.regenerate,retry.hash)},'本次关闭思考并重试')):null,
+            visibleIssue?h('details',{'aria-label':'本次分析未完成的原因'},h('summary',null,'查看原因'),h('p',null,reportIssueExplanation(visibleIssue))):null):null,
           h('footer',{className:'rr-footer'},h('span',null,visibleModel?.model?'整理模型：'+visibleModel.model+(visibleModel.provider?' · '+visibleModel.provider:'')+((readable?readableData?.cached:data.cached)?' · 已缓存':''):'导览、展开和外观切换均在本地完成。'),
             readable?(readableBusy?h('button',{type:'button',disabled:!!readableLifetime.current.task?.stopRequested,onClick:()=>void requestStop(true)},'停止整理'):readableResult?h('button',{type:'button',disabled:loading||busy||readableLoading||!data?.available,onClick:()=>requestReadable(true)},'重新生成顺畅稿'):null):busy?h('button',{type:'button',disabled:!!lifetime.current.task?.stopRequested,onClick:()=>void requestStop(false)},'停止分析'):result?h('button',{type:'button',disabled:loading||readableBusy||!data?.available,onClick:()=>void generate(true)},'重新分析'):null,
             h('button',{type:'button',disabled:loading||anyBusy||readableLoading,onClick:()=>void load(readable)},'重新读取'))));

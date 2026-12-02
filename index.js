@@ -91,7 +91,7 @@ const MAX_SESSION_SWITCHES = 500;
  * loaded" are indistinguishable from the transcript alone; the public probe
  * publishes both ids so a restart can be verified with one request.
  */
-const HOST_BUILD = 2026120103;
+const HOST_BUILD = 2026120201;
 const DIRECTOR_REASONS = new Set(['wire-type','wire-size','control','json','duplicate-key','shape','choice','goal','contribution','actor','event','evidence',
   'stale-event','author','normal-ineligible','peer-ineligible','peer-call','non-stop','tool-call','too-long','scene','support']);
 const DIRECTOR_FINISHES = new Set(['stop','max-tokens','tool-calls','error','aborted']);
@@ -990,6 +990,7 @@ export function apply(ctx, rawConfig, runtime = {}) {
     const rooms=chats.list().map(item=>({...item,running:chatStarting.has(item.id)||chatInputDraining.has(item.id)||chatInputs.list(item.id).some(b=>b.status==='pending'||b.status==='sending')||!!(chatRounds.get(item.id)&&!chatRounds.get(item.id).abort.signal.aborted)||chatJobsFor(item.id).some(job=>!job.abort.signal.aborted)}));
     return { instanceId,chatSchema:3,discussionVersion:2,roundFirstTextMs:round?.timing.firstText,roomMemoryCount:room?memories.roomCount(room.id):0,memoryEnabled:settings.memory,localStateKey:chatLocalStateKey,roundId:round?.id,roundMessageId:round?.messageId,roundPhase:preparing?'preparing':round?.stage,
       personalCounts:room&&settings.memory?chatReferenceUsage.personalCounts(room.id,roomScopeKey(room)):{},memoryRevision:memories.revision(),
+      bookmarkCounts:room&&settings.memory?memories.chatBookmarks(room,roomScopeKey(room),presets.map(p=>p.id)):{},
       directorFailure:room?chatDirectorFailures.get(room.id)??null:null,queuedInputs:room?chatInputs.list(room.id):[],inputRevision:chatInputs.snapshot().revision,canQueue:chatInputReady,
       roundElapsedMs:round?Math.max(0,Date.now()-round.startedAt):undefined,roundModel:round?.model,canYield,activeAttemptIds:room?chatJobsFor(room.id).filter(job=>job.started&&!job.abort.signal.aborted).map(job=>job.attemptId):[], personaId, room, scopeKey:roomScopeKey(room), rooms, activeRoomId:chats.active(), running:!!running, contacts, epoch: chats.epoch(), userProfile: publicChatProfile(), defaultPersonaId: activePresetId(),
       supportTasks:room?chatSupport.view(supportScope(room)):[],supportCapabilities:{research:settings.chatResearchEnabled===true,reason:settings.chatDeepReasoningEnabled===true,
@@ -1519,7 +1520,7 @@ export function apply(ctx, rawConfig, runtime = {}) {
     ROUTE + '/chat-work-draft', ROUTE + '/chat/suggestions',
   ]);
   const handleChatRoutes = createHostChatRoutes({
-    saveMemoryMutation, discoverChatMemory, roomMemoryCount:id=>memories.roomCount(id,true),
+    memories, saveMemoryMutation, discoverChatMemory, roomMemoryCount:id=>memories.roomCount(id,true),
     activeChats, activeModelMetadata, activePresetId, activeSuggestions, activeWorkDrafts,
     armChatInput, cancelledWorkDrafts, capturedRoomContext, cfg, chatContext, chatContextState,
     chatDirectorClocks, chatDirectorFailures, chatInputBindings,
