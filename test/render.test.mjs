@@ -374,7 +374,7 @@ test('the preset refresh updates the selection, not just the list', async () => 
   const body = source.slice(start, end);
 
   assert.match(body, /setActivePresetName\(/, 'the active name is updated');
-  assert.match(body, /setActivePresetId\(/, 'the active id is updated');
+  assert.match(body, /setActivePreset\([\s\S]+?return \{ id, trialKey:/, 'the active selection includes the refreshed id');
   // The old early-return shape skipped both updates.
   assert.ok(
     !/if \(Array\.isArray\(list\)\) \{ setPresets\(list\); return; \}/.test(body),

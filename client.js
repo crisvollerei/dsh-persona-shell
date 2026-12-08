@@ -541,7 +541,7 @@ window.__ModuleLoader__.load({
 }
     // END GENERATED CHAT PALETTE
 
-const CLIENT_BUILD = 2026120902;
+const CLIENT_BUILD = 2026120903;
 
     // --- host data -----------------------------------------------------------
 
@@ -6946,7 +6946,7 @@ const CLIENT_BUILD = 2026120902;
         pending.current = null;
         setBusy(false); setResult(null); setError('');
       }
-      React.useEffect(clearTrial, [draftRevision]);
+      React.useEffect(clearTrial, [draftRevision, personaId]);
       async function run() {
         if (pending.current || invalid) return;
         const abort = new AbortController();
@@ -6973,7 +6973,7 @@ const CLIENT_BUILD = 2026120902;
           onChange:e=>{clearTrial();setCustom(e.target.checked);}}), '使用自定义原文') : null,
         useCustom ? h('label', {style:fieldStyle}, '试说原文', h('textarea', {style:inputStyle, rows:5, value:original,
           'aria-label':'试说原文', 'aria-invalid':invalid, onChange:e=>{clearTrial();setSourceDraft(e.target.value);}}),
-        h('small', {style:hintStyle}, length > maxChars ? `原文超过 ${maxChars} 字，请缩短后试说。` : `${length} / ${maxChars} 字`)) : null,
+        h('small', {style:hintStyle}, !original.trim() ? '请输入试说原文，不能只有空白。' : length > maxChars ? `原文超过 ${maxChars} 字，请缩短后试说。` : `${length} / ${maxChars} 字`)) : null,
         h('button',{type:'button',style:toggleStyle,disabled:busy || invalid,onMouseDown:e=>e.preventDefault(),onClick:run},busy?'正在试说…':'试说一句'),
         result?h('div',{'aria-live':'polite'},h('blockquote',{style:proseStyle},result.original),h('p',{style:proseStyle},result.text),
           result.fallback?h('p',null,reportFallbackReason({status:'skipped',reason:result.fallback})):null,
@@ -7278,7 +7278,7 @@ const CLIENT_BUILD = 2026120902;
 
       /** Named persona presets, plus the free-form prompt used to generate one. */
       const [presets, setPresets] = React.useState([]);
-      const [activePresetId, setActivePresetId] = React.useState('');
+      const [{ id: activePresetId, trialKey }, setActivePreset] = React.useState({ id: '', trialKey: 0 });
       const [activePresetName, setActivePresetName] = React.useState('');
       const [personaPrompt, setPersonaPrompt] = React.useState('');
       const [generating, setGenerating] = React.useState(false);
@@ -7353,7 +7353,7 @@ const CLIENT_BUILD = 2026120902;
        * 「启用」 looked like it did nothing until a reload.
        * @param {{ presets?: unknown, active?: unknown }} [payload]
        */
-      const refreshPresets = async (payload) => {
+      const refreshPresets = async (payload, editedBuiltinId) => {
         let value = payload;
         if (value === undefined) {
           const revision = presetLoadRevision.current;
@@ -7371,7 +7371,13 @@ const CLIENT_BUILD = 2026120902;
         const activeName = typeof value?.active === 'string' ? value.active : '';
         setActivePresetName(activeName);
         const match = list.find((preset) => preset.name === activeName);
-        setActivePresetId(match !== undefined ? match.id : '');
+        const id = match?.id ?? '';
+        setActivePreset(previous => {
+          if (id === previous.id) return previous;
+          // An inline edit can give the current card a new id while the same trial is being composed.
+          const keepTrial = previous.id === editedBuiltinId && match?.builtin === false;
+          return { id, trialKey: keepTrial ? previous.trialKey : previous.trialKey + 1 };
+        });
       };
 
       React.useEffect(() => { void refreshPresets(); }, []);
@@ -7485,7 +7491,8 @@ const CLIENT_BUILD = 2026120902;
           // Editing the card writes back into a preset — or forks one from the
           // builtin — so the list and the selection both move with it.
           if (Array.isArray(result.presets)) {
-            await refreshPresets({ presets: result.presets, active: result.settings.presetName });
+            const editedBuiltinId = patch.pack && presets.find(p => p.id === activePresetId && p.builtin)?.id;
+            await refreshPresets({ presets: result.presets, active: result.settings.presetName }, editedBuiltinId);
           }
           showStatus(result.settingsPersistence === 'pending' ? '当前已生效，存储尚未就绪。'
             : result.settingsPersistence === 'memory-only' ? '仅本次生效，当前没有可用存储。' : '已保存',
@@ -8142,7 +8149,7 @@ const CLIENT_BUILD = 2026120902;
               ? '有尚未保存的输入' : '身份、语气、示例与称呼',
               h('div', null, h('p', { className: 'dsh-persona-section-note' },
                 '编辑后自动保存；调整内置人格会另存一份，原版始终保留。'), editorControls,
-              h(PersonaTrial,{key:activePresetId,personaId:activePresetId,draftRevision:draftsRef.current.revision,
+              h(PersonaTrial,{key:trialKey,personaId:activePresetId,draftRevision:draftsRef.current.revision,
                 readDraft:()=>persistPackChanges(draftChanges(),true)})))))),
         panel('rewrite', h('section', { className: 'dsh-persona-section', 'aria-label': '日常转述' },
           settingsHeading('', '日常转述', '决定哪些汇报换一种口吻。'),

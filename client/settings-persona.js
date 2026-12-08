@@ -27,7 +27,7 @@
         pending.current = null;
         setBusy(false); setResult(null); setError('');
       }
-      React.useEffect(clearTrial, [draftRevision]);
+      React.useEffect(clearTrial, [draftRevision, personaId]);
       async function run() {
         if (pending.current || invalid) return;
         const abort = new AbortController();
@@ -54,7 +54,7 @@
           onChange:e=>{clearTrial();setCustom(e.target.checked);}}), '使用自定义原文') : null,
         useCustom ? h('label', {style:fieldStyle}, '试说原文', h('textarea', {style:inputStyle, rows:5, value:original,
           'aria-label':'试说原文', 'aria-invalid':invalid, onChange:e=>{clearTrial();setSourceDraft(e.target.value);}}),
-        h('small', {style:hintStyle}, length > maxChars ? `原文超过 ${maxChars} 字，请缩短后试说。` : `${length} / ${maxChars} 字`)) : null,
+        h('small', {style:hintStyle}, !original.trim() ? '请输入试说原文，不能只有空白。' : length > maxChars ? `原文超过 ${maxChars} 字，请缩短后试说。` : `${length} / ${maxChars} 字`)) : null,
         h('button',{type:'button',style:toggleStyle,disabled:busy || invalid,onMouseDown:e=>e.preventDefault(),onClick:run},busy?'正在试说…':'试说一句'),
         result?h('div',{'aria-live':'polite'},h('blockquote',{style:proseStyle},result.original),h('p',{style:proseStyle},result.text),
           result.fallback?h('p',null,reportFallbackReason({status:'skipped',reason:result.fallback})):null,

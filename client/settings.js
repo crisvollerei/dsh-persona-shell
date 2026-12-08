@@ -367,7 +367,7 @@
 
       /** Named persona presets, plus the free-form prompt used to generate one. */
       const [presets, setPresets] = React.useState([]);
-      const [activePresetId, setActivePresetId] = React.useState('');
+      const [{ id: activePresetId, trialKey }, setActivePreset] = React.useState({ id: '', trialKey: 0 });
       const [activePresetName, setActivePresetName] = React.useState('');
       const [personaPrompt, setPersonaPrompt] = React.useState('');
       const [generating, setGenerating] = React.useState(false);
@@ -442,7 +442,7 @@
        * 「启用」 looked like it did nothing until a reload.
        * @param {{ presets?: unknown, active?: unknown }} [payload]
        */
-      const refreshPresets = async (payload) => {
+      const refreshPresets = async (payload, editedBuiltinId) => {
         let value = payload;
         if (value === undefined) {
           const revision = presetLoadRevision.current;
@@ -460,7 +460,13 @@
         const activeName = typeof value?.active === 'string' ? value.active : '';
         setActivePresetName(activeName);
         const match = list.find((preset) => preset.name === activeName);
-        setActivePresetId(match !== undefined ? match.id : '');
+        const id = match?.id ?? '';
+        setActivePreset(previous => {
+          if (id === previous.id) return previous;
+          // An inline edit can give the current card a new id while the same trial is being composed.
+          const keepTrial = previous.id === editedBuiltinId && match?.builtin === false;
+          return { id, trialKey: keepTrial ? previous.trialKey : previous.trialKey + 1 };
+        });
       };
 
       React.useEffect(() => { void refreshPresets(); }, []);
@@ -574,7 +580,8 @@
           // Editing the card writes back into a preset — or forks one from the
           // builtin — so the list and the selection both move with it.
           if (Array.isArray(result.presets)) {
-            await refreshPresets({ presets: result.presets, active: result.settings.presetName });
+            const editedBuiltinId = patch.pack && presets.find(p => p.id === activePresetId && p.builtin)?.id;
+            await refreshPresets({ presets: result.presets, active: result.settings.presetName }, editedBuiltinId);
           }
           showStatus(result.settingsPersistence === 'pending' ? '当前已生效，存储尚未就绪。'
             : result.settingsPersistence === 'memory-only' ? '仅本次生效，当前没有可用存储。' : '已保存',
@@ -878,7 +885,7 @@
               ? '有尚未保存的输入' : '身份、语气、示例与称呼',
               h('div', null, h('p', { className: 'dsh-persona-section-note' },
                 '编辑后自动保存；调整内置人格会另存一份，原版始终保留。'), editorControls,
-              h(PersonaTrial,{key:activePresetId,personaId:activePresetId,draftRevision:draftsRef.current.revision,
+              h(PersonaTrial,{key:trialKey,personaId:activePresetId,draftRevision:draftsRef.current.revision,
                 readDraft:()=>persistPackChanges(draftChanges(),true)})))))),
         panel('rewrite', h('section', { className: 'dsh-persona-section', 'aria-label': '日常转述' },
           settingsHeading('', '日常转述', '决定哪些汇报换一种口吻。'),

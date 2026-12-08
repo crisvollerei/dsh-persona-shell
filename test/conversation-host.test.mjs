@@ -120,6 +120,23 @@ test('invalid custom trial inputs are rejected before dispatch, with Unicode cou
   assert.equal(accepted.status,200); assert.equal(accepted.value.original,limit); assert.equal(f.calls.length,1);
 });
 
+test('literal-only custom report and strict trials keep the original without consulting a model', async t => {
+  let modelLookups = 0;
+  const f = fixture(t, {modelInfo: async () => { modelLookups++; return {}; }});
+  await f.ready();
+  const before = modelLookups;
+  for (const [mode, original] of [
+    ['report', '\r\n```sh\r\n  npm test -- --verbose\r\n```\r\n'],
+    ['strict', '  `npm test`\n  ./lib/prompt.js\n  https://example.com/help  '],
+  ]) {
+    const result = await f.request('presets', {action:'preview', mode, pack:{identity:'临时草稿'}, original});
+    assert.equal(result.status, 200);
+    assert.deepEqual(result.value, {original, text:original, fallback:'no-prose', reasons:[]});
+  }
+  assert.equal(modelLookups, before);
+  assert.equal(f.calls.length, 0);
+});
+
 test('manual adjustment defaults to thinking independently of automatic rewrite and accepts an explicit one-off opt-out',async t=>{
  const f=fixture(t);await f.ready();f.report();await flush();assert.equal(f.calls.at(-1).reasoningEffort,'off');
  assert.equal((await feedback(f)).status,200);assert.equal(f.calls.at(-1).reasoningEffort,'low');

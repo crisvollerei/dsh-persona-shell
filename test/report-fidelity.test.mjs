@@ -332,3 +332,57 @@ test('cross-language result counts remain bound to explicit pass and fail predic
   assert.deepEqual(check('一项通过，两项失败。').reasons, ['quantity-attribution']);
   assert.equal(check('两项通过。').ok, false);
 });
+
+test('zero, both and explicit counts survive translation even when no numeral is written in the target', () => {
+  const cases = [
+    ['Linux reported zero errors.', 'Linux 没有报错。', 'Linux 报了错误。'],
+    ['Zero errors occurred.', '未出现错误。', '出现了错误。'],
+    ['The build had zero errors.', '构建无报错。', '构建有报错。'],
+    ['Both targets are ready.', '目标均已就绪。', '目标就绪了。'],
+    ['Two checks failed on Windows. Ten tests failed on Linux.', 'Windows 的两项检查失败了，Linux 的十项测试失败了。', 'Windows 的检查失败了，Linux 的测试失败了。'],
+  ];
+  for (const [original, faithful, changed] of cases) {
+    assert.equal(checkReportFidelity({ original, candidate: faithful, allowEquivalentQuantities: true }).ok, true, faithful);
+    assert.deepEqual(checkReportFidelity({ original, candidate: changed, allowEquivalentQuantities: true }).reasons, ['quantity-change'], changed);
+  }
+});
+
+test('referential 一 immediately before a counted object is not an additional unit', () => {
+  for (const [original, candidate] of [
+    ['Two steps completed. Next step awaits approval.', '两个步骤已完成，下一步骤等待批准。'],
+    ['Two errors came from the same error.', '两个错误来自同一错误。'],
+    ['Two checks failed. Checked them one by one.', '两项检查失败，已逐一核查。'],
+    ['Two files updated. Keep the other file unchanged.', '两个文件已更新，另一文件保持不变。'],
+  ]) {
+    assert.equal(checkReportFidelity({ original, candidate, allowEquivalentQuantities: true }).ok, true, candidate);
+    assert.deepEqual(checkReportFidelity({ original, candidate: candidate.replace('两', '三'), allowEquivalentQuantities: true }).reasons, ['quantity-change'], candidate);
+  }
+});
+
+test('English spelled counts and Arabic counts allow the same unrelated indefinite classifiers', () => {
+  const check = (original, candidate) => checkReportFidelity({ original, candidate, allowEquivalentQuantities: true });
+  for (const number of ['Two', '2']) {
+    for (const [rest, translated] of [
+      ['Run the test suite again.', '请再跑一次测试。'],
+      ['The output contains the report.', '里面包含一份报告。'],
+    ]) {
+      const original = `${number} checks failed. ${rest}`;
+      for (const count of ['两', '2']) {
+        const candidate = `${count}项检查失败，${translated}`;
+        assert.equal(check(original, candidate).ok, true, `${original} → ${candidate}`);
+        assert.deepEqual(check(original, candidate + '新增一项检查。').reasons, ['quantity-change'], candidate);
+      }
+    }
+  }
+  const original = 'One check failed. Run the test suite again.';
+  assert.equal(check(original, '一项检查失败，请再跑一次测试。').ok, true);
+  assert.equal(check(original, '检查失败，请再跑一次测试。').ok, false);
+  for (const [source, candidate] of [
+    ['One check from last week failed.', '一项来自上周的检查失败了。'],
+    ['One check was skipped.', '检查中有一项被跳过了。'],
+    ['Two checks failed. One test was skipped.', '两项检查失败，一个回归测试被跳过了。'],
+    ['A report recorded two checks.', '一份报告记下了两项检查。'],
+    ['A check passed; two checks failed.', '一项检查通过，两项检查失败。'],
+  ]) assert.equal(check(source, candidate).ok, true, candidate);
+  assert.deepEqual(check('A report recorded two checks.', '一份报告记下了两项检查，另有一项检查。').reasons, ['quantity-change']);
+});

@@ -1006,6 +1006,32 @@ try {
   await tryOriginal.click(); await trial.getByText(/没有完整保留受保护的技术内容/).waitFor();
   await useOriginal.uncheck(); await tryOriginal.click(); await trial.locator('blockquote').waitFor();
   assert.equal(Object.hasOwn((await previewPosts()).at(-1),'original'),false);
+  await selectPreset('Gemini');
+  await chooseSample.selectOption('strict');
+  await useOriginal.check();
+  await originalField.fill(pasted);
+  await tryOriginal.click(); await trial.locator('blockquote').waitFor();
+  await draftIdentity.fill('内置卡片调整后的试说身份');
+  await draftIdentity.press('Tab');
+  await page.locator('.dsh-persona-preset[data-active="true"]').filter({hasText:'Gemini · 我的版本'}).waitFor();
+  assert.equal(await chooseSample.inputValue(),'strict','automatic fork keeps the trial mode');
+  assert.equal(await useOriginal.isChecked(),true);
+  assert.equal(await originalField.inputValue(),pasted,'automatic fork keeps the pasted source');
+  assert.equal(await trial.locator('blockquote').count(),0,'the old result is invalid after the edit');
+  await page.evaluate(() => { window.settingsMock.holdPreview = true; window.settingsMock.resumePreview = null; });
+  await tryOriginal.click(); await page.waitForFunction(() => typeof window.settingsMock.resumePreview === 'function');
+  assert.equal((await previewPosts()).at(-1).personaId,'edited','the next trial uses the forked card');
+  await selectPreset('大肥龙');
+  await page.evaluate(() => { window.settingsMock.holdPreview = false; window.settingsMock.resumePreview(); });
+  assert.equal(await chooseSample.inputValue(),'report','a different persona starts a fresh trial');
+  assert.equal(await useOriginal.isChecked(),false);
+  await useOriginal.check();
+  assert.match(await originalField.inputValue(),/Windows 通过 7 项/);
+  assert.equal(await trial.locator('blockquote').count(),0,'a late preview cannot surface under the new persona');
+  await originalField.fill(' \n ');
+  await trial.getByText('请输入试说原文，不能只有空白。',{exact:true}).waitFor();
+  assert.equal(await tryOriginal.isDisabled(),true);
+  assert.equal(await originalField.getAttribute('aria-invalid'),'true');
   await page.getByRole('tab',{name:'高级',exact:true}).click();
   const backup=page.locator('[data-settings-fold="asset-backup"]');await backup.locator(':scope > summary').click();
   const downloaded=page.waitForEvent('download');await backup.getByRole('button',{name:'导出 JSON'}).click();const artifact=await downloaded;
@@ -1027,7 +1053,7 @@ try {
   assert.deepEqual(errors, []); assert.deepEqual(external, []);
   console.log(JSON.stringify({ result: 'passed', initialHeight, defaultVisibleEditors: 0,
     cases: ['delayed persistence acknowledgement', 'applied settings failure and empty-patch retry', 'pending and memory-only feedback', 'final-only process dependencies preserve choices', 'initial settings 503/auth/network failures and explicit read retry', 'provider discovery waits for authenticated settings', '200 metadata error and manual catalogue/list retry', 'progressive disclosure', 'colloquial report default, autosave and retry', 'failed save retains hidden draft', 'generated preset retry',
-      'generation previews without activation', 'chat and report preview sections', 'custom report and strict trials with stale response cancellation', 'fictional daily/work and report details at 390px', 'complete generated chat and source save/retry',
+      'generation previews without activation', 'chat and report preview sections', 'custom report and strict trials with stale response cancellation', 'builtin fork keeps trial input, manual switch clears it', 'blank custom source explains disabled trial', 'fictional daily/work and report details at 390px', 'complete generated chat and source save/retry',
       'top voice preserves chat profile', 'chat voice edits preserve report and examples', 'failed chat save retains hidden draft and retries', 'restore clears only chat profile',
       'failed regeneration keeps prior preview and blocks mid-flight save', 'successful regeneration replaces preview only on receipt', 'complete strict two/one generated examples are readable',
       'chat voice limits block writes and retain drafts', 'reset retires older failed drafts across card switches', 'reset acknowledgement retains later draft edits',
