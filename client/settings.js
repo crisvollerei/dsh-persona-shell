@@ -353,6 +353,7 @@
       const [providers, setProviders] = React.useState([]);
       const [providersFailed,setProvidersFailed]=React.useState(false),[catalogueRetry,setCatalogueRetry]=React.useState(0);
       const { models, failed: modelsFailed } = useModelCatalogue(settings?.provider, activeTab === 'advanced', catalogueRetry);
+      const { models: precisionModels, failed: precisionModelsFailed } = useModelCatalogue(settings?.precisionProvider, activeTab === 'advanced', catalogueRetry);
       const {models:supportModels,failed:supportModelsFailed}=useModelCatalogue(settings?.chatDeepReasoningProvider,activeTab==='chat'&&settings?.chatDeepReasoningEnabled===true&&!!settings?.chatDeepReasoningProvider,catalogueRetry);
       const { models: chatModels, failed: chatModelsFailed } = useModelCatalogue(settings?.chatProvider, activeTab === 'chat', catalogueRetry);
       const { models: visualizationModels, failed: visualizationModelsFailed } = useModelCatalogue(settings?.visualizationProvider, activeTab === 'advanced', catalogueRetry);
@@ -818,18 +819,23 @@
           )
           : null,modelsFailed&&!providersFailed?catalogueFailure('模型列表暂时无法读取，已保存选择仍保留。'):null);
       const settingsTabs = [['persona', '人格'], ['rewrite', '转述'], ['chat','聊天室'], ['memory', '记忆'], ['appearance', '外观'], ['usage', '用量'], ['advanced', '高级']];
+      function reportModelPicker(label, providerKey, modelKey, choices, failed) {
+        const provider = settings[providerKey] ?? '', model = settings[modelKey] ?? '';
+        return h(React.Fragment, null,
+          h('label', {style:fieldStyle}, h('span', {style:labelStyle}, label),
+            h('select', {style:inputStyle, 'aria-label':label, value:provider, onChange:event=>save({[providerKey]:event.target.value, [modelKey]:''})},
+              h('option',{value:''},'跟随转述模型（默认）'),
+              provider && !providers.some(p=>p.provider===provider) ? h('option',{value:provider},provider+'（暂不可用）') : null,
+              ...providers.map(p=>h('option',{key:p.provider,value:p.provider},p.name??p.provider)))),
+          provider ? h('label', {style:fieldStyle}, h('span', {style:labelStyle}, '模型名称'),
+            h('select', {style:inputStyle, 'aria-label':label+'名称', value:model, onChange:event=>save({[modelKey]:event.target.value})},
+              h('option',{value:''},'该提供方的默认模型'),
+              model && !choices.some(m=>m.id===model) ? h('option',{value:model},model) : null,
+              ...choices.map(m=>h('option',{key:m.id,value:m.id},m.name??m.id)))) : null,
+          failed && provider && !providersFailed ? catalogueFailure('模型列表暂时无法读取，已保存的选择仍保留。') : null);
+      }
       const visualizationControls=h('div',null,
-        h('label',{style:fieldStyle},h('span',{style:labelStyle},'报告阅读模型'),
-          h('select',{style:inputStyle,'aria-label':'报告阅读模型',value:settings.visualizationProvider??'',onChange:event=>save({visualizationProvider:event.target.value,visualizationModel:''})},
-            h('option',{value:''},'跟随转述模型（默认）'),
-            settings.visualizationProvider&&!providers.some(provider=>provider.provider===settings.visualizationProvider)?h('option',{value:settings.visualizationProvider},settings.visualizationProvider+'（暂不可用）'):null,
-            ...providers.map(provider=>h('option',{key:provider.provider,value:provider.provider},provider.name??provider.provider)))),
-        settings.visualizationProvider?h('label',{style:fieldStyle},h('span',{style:labelStyle},'模型名称'),
-          h('select',{style:inputStyle,'aria-label':'报告阅读模型名称',value:settings.visualizationModel??'',onChange:event=>save({visualizationModel:event.target.value})},
-            h('option',{value:''},'该提供方的默认模型'),
-            settings.visualizationModel&&!visualizationModels.some(model=>model.id===settings.visualizationModel)?h('option',{value:settings.visualizationModel},settings.visualizationModel):null,
-            ...visualizationModels.map(model=>h('option',{key:model.id,value:model.id},model.name??model.id)))):null,
-        visualizationModelsFailed&&settings.visualizationProvider&&!providersFailed?catalogueFailure('模型列表暂时无法读取，已保存的选择仍保留。'):null,
+        reportModelPicker('报告阅读模型', 'visualizationProvider', 'visualizationModel', visualizationModels, visualizationModelsFailed),
         h('label',{style:toggleRowStyle},h('input',{type:'checkbox',checked:settings.visualizationThinking===true,onChange:event=>save({visualizationThinking:event.target.checked})}),h('span',null,'重点分析开启思考')),
         h('p',{style:hintStyle},'重点分析默认关闭思考。导览、展开和阅读主题在本地完成，不再次调用模型。'),
         h('label',{style:toggleRowStyle},h('input',{type:'checkbox',checked:settings.readableThinking!==false,onChange:event=>save({readableThinking:event.target.checked})}),h('span',null,'顺畅阅读开启思考')),
@@ -872,7 +878,8 @@
               ? '有尚未保存的输入' : '身份、语气、示例与称呼',
               h('div', null, h('p', { className: 'dsh-persona-section-note' },
                 '编辑后自动保存；调整内置人格会另存一份，原版始终保留。'), editorControls,
-              h(PersonaTrial,{key:activePresetId,personaId:activePresetId,readDraft:()=>persistPackChanges(draftChanges(),true)})))))),
+              h(PersonaTrial,{key:activePresetId,personaId:activePresetId,draftRevision:draftsRef.current.revision,
+                readDraft:()=>persistPackChanges(draftChanges(),true)})))))),
         panel('rewrite', h('section', { className: 'dsh-persona-section', 'aria-label': '日常转述' },
           settingsHeading('', '日常转述', '决定哪些汇报换一种口吻。'),
           h('label', { style: fieldStyle }, h('span', { style: labelStyle }, '默认转述范围'),
@@ -929,6 +936,8 @@
             h('div', null, h('h3', { className: 'dsh-persona-subheading' }, '转述模型'), modelControls),
             h('div', null, subagentControls),
             h('div', { className: 'dsh-persona-wide' }, thresholdControls)),
+          settingsFold('precision-model','高精度转述','转写与语义审查使用同一款支持思考的模型',
+            reportModelPicker('高精度转述模型', 'precisionProvider', 'precisionModel', precisionModels, precisionModelsFailed)),
           settingsFold('report-visualization-model','报告阅读','按需生成 · 默认跟随转述模型',visualizationControls))),
         h('p', { className: 'dsh-persona-footer-note' }, '转述失败时显示原文。聊天室保留独立记录。'));
     }

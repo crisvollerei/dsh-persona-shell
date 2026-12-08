@@ -541,7 +541,7 @@ window.__ModuleLoader__.load({
 }
     // END GENERATED CHAT PALETTE
 
-const CLIENT_BUILD = 2026120901;
+const CLIENT_BUILD = 2026120902;
 
     // --- host data -----------------------------------------------------------
 
@@ -3810,7 +3810,8 @@ const CLIENT_BUILD = 2026120901;
       'report-no-prose': '这份汇报没有可调整的文字，代码等原样保留。',
       'feedback-rewrite-failed': '这次调整没有完成，已保留原来的汇报和你的输入。',
       'feedback-thinking-unavailable':'当前模型无法启用思考，原汇报与输入已保留；可更换模型，或关闭本次思考后重试。',
-      'precision-thinking-unavailable': '当前转述模型无法启用思考，无法执行高精度转述；可更换支持思考的模型，原汇报已保留。',
+      'precision-thinking-unavailable': '本次高精度转述使用的模型无法启用思考。请在「设置 → 高级 → 高精度转述」中选择支持思考的模型。',
+      'precision-model-unavailable': '未能找到本次高精度转述使用的模型。请检查「设置 → 高级 → 高精度转述」中的选择。',
       'precision-cancelled': '已停止高精度转述，原汇报保持不变。',
       'precision-review-failed': '独立语义审查未完成或格式异常，未采用改写，原汇报已保留。',
       'precision-markers-failed': '高精度转述未能完整保留技术字面量，未采用改写，原汇报已保留。',
@@ -6919,23 +6920,62 @@ const CLIENT_BUILD = 2026120901;
         settingsFold('memory-clear', '清理记忆', '清空所有人格的记忆与待确认内容', clearControl));
     }
 
-    function PersonaTrial({personaId,readDraft}) {
-      const [mode,setMode]=React.useState('report'),[result,setResult]=React.useState(null),[busy,setBusy]=React.useState(false),[error,setError]=React.useState('');
-      const pending=React.useRef(null);
-      React.useEffect(()=>()=>pending.current?.abort(),[]);
-      const run=async()=>{
-        if(pending.current)return;const abort=new AbortController();pending.current=abort;setBusy(true);setResult(null);setError('');
-        try{const draft=await readDraft();if(!draft.pack)throw Error();
-          const res=await fetch(ROUTE+'/presets',{method:'POST',signal:abort.signal,headers:{'content-type':'application/json'},
-            body:JSON.stringify({action:'preview',personaId,mode,pack:draft.pack})});if(!res.ok)throw Error();
-          const value=await res.json();if(!abort.signal.aborted)setResult(value);
-        }catch{if(!abort.signal.aborted)setError('试说未完成，请核对草稿和模型后重试。');}
-        finally{pending.current=null;if(!abort.signal.aborted)setBusy(false);}
-      };
-      return h('fieldset',{disabled:busy},h('legend',null,'试说一句'),h('label',{style:fieldStyle},'样板',h('select',{style:inputStyle,value:mode,onChange:e=>{setMode(e.target.value);setResult(null);setError('');}},
+    // BEGIN GENERATED PERSONA TRIAL
+    function personaTrialDefaults() {
+  return {
+    maxChars: 6000,
+    samples: {
+      report: 'Windows 通过 7 项，Linux 通过 2 项。已更新 `config.yml`，还没有部署。',
+      strict: '用户说“我只要 Linux 的结果”。我运行了 `npm test`，有 2 项失败，原因尚未确认。',
+      chat: '今天终于忙完了，陪我聊两句吧。',
+    },
+  };
+}
+    // END GENERATED PERSONA TRIAL
+    function PersonaTrial({ personaId, draftRevision, readDraft }) {
+      const [mode, setMode] = React.useState('report'), [custom, setCustom] = React.useState(false);
+      const [sourceDraft, setSourceDraft] = React.useState(null), [result, setResult] = React.useState(null);
+      const [busy, setBusy] = React.useState(false), [error, setError] = React.useState('');
+      const pending = React.useRef(null), { samples, maxChars } = personaTrialDefaults();
+      const useCustom = mode !== 'chat' && custom;
+      const original = sourceDraft ?? samples[mode], length = [...original].length;
+      const invalid = useCustom && (!original.trim() || length > maxChars);
+      React.useEffect(() => () => pending.current?.abort(), []);
+      function clearTrial() {
+        pending.current?.abort();
+        pending.current = null;
+        setBusy(false); setResult(null); setError('');
+      }
+      React.useEffect(clearTrial, [draftRevision]);
+      async function run() {
+        if (pending.current || invalid) return;
+        const abort = new AbortController();
+        pending.current = abort; setBusy(true); setResult(null); setError('');
+        try {
+          const draft = await readDraft();
+          if (abort.signal.aborted) return;
+          if (!draft.pack) throw Error();
+          const res = await fetch(ROUTE + '/presets', { method: 'POST', signal: abort.signal, headers: {'content-type': 'application/json'},
+            body: JSON.stringify({ action: 'preview', personaId, mode, pack: draft.pack, ...(useCustom ? {original} : {}) }) });
+          if (!res.ok) throw Error();
+          const value = await res.json();
+          if (!abort.signal.aborted) setResult(value);
+        } catch {
+          if (!abort.signal.aborted) setError('试说未完成，请核对草稿和模型后重试。');
+        } finally {
+          if (pending.current === abort && !abort.signal.aborted) { pending.current = null; setBusy(false); }
+        }
+      }
+      const proseStyle = { whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' };
+      return h('fieldset',null,h('legend',null,'试说一句'),h('label',{style:fieldStyle},'样板',h('select',{style:inputStyle,value:mode,onChange:e=>{clearTrial();setMode(e.target.value);}},
         h('option',{value:'report'},'工作汇报'),h('option',{value:'strict'},'严格转述'),h('option',{value:'chat'},'日常闲聊'))),
-        h('button',{type:'button',style:toggleStyle,onMouseDown:e=>e.preventDefault(),onClick:run},busy?'正在试说…':'试说一句'),
-        result?h('div',{'aria-live':'polite'},h('blockquote',null,result.original),h('p',null,result.text),
+        mode !== 'chat' ? h('label', {style:toggleRowStyle, onMouseDown:e=>e.preventDefault()}, h('input', {type:'checkbox', checked:custom,
+          onChange:e=>{clearTrial();setCustom(e.target.checked);}}), '使用自定义原文') : null,
+        useCustom ? h('label', {style:fieldStyle}, '试说原文', h('textarea', {style:inputStyle, rows:5, value:original,
+          'aria-label':'试说原文', 'aria-invalid':invalid, onChange:e=>{clearTrial();setSourceDraft(e.target.value);}}),
+        h('small', {style:hintStyle}, length > maxChars ? `原文超过 ${maxChars} 字，请缩短后试说。` : `${length} / ${maxChars} 字`)) : null,
+        h('button',{type:'button',style:toggleStyle,disabled:busy || invalid,onMouseDown:e=>e.preventDefault(),onClick:run},busy?'正在试说…':'试说一句'),
+        result?h('div',{'aria-live':'polite'},h('blockquote',{style:proseStyle},result.original),h('p',{style:proseStyle},result.text),
           result.fallback?h('p',null,reportFallbackReason({status:'skipped',reason:result.fallback})):null,
           result.reasons?.length?h('p',null,'建议核对措辞 · '+result.reasons.map(reason=>REVIEW_REASON_LABELS[reason]??'表达有变化').join('、')):null):null,
         error?h('p',{role:'status'},error):null);
@@ -7224,6 +7264,7 @@ const CLIENT_BUILD = 2026120901;
       const [providers, setProviders] = React.useState([]);
       const [providersFailed,setProvidersFailed]=React.useState(false),[catalogueRetry,setCatalogueRetry]=React.useState(0);
       const { models, failed: modelsFailed } = useModelCatalogue(settings?.provider, activeTab === 'advanced', catalogueRetry);
+      const { models: precisionModels, failed: precisionModelsFailed } = useModelCatalogue(settings?.precisionProvider, activeTab === 'advanced', catalogueRetry);
       const {models:supportModels,failed:supportModelsFailed}=useModelCatalogue(settings?.chatDeepReasoningProvider,activeTab==='chat'&&settings?.chatDeepReasoningEnabled===true&&!!settings?.chatDeepReasoningProvider,catalogueRetry);
       const { models: chatModels, failed: chatModelsFailed } = useModelCatalogue(settings?.chatProvider, activeTab === 'chat', catalogueRetry);
       const { models: visualizationModels, failed: visualizationModelsFailed } = useModelCatalogue(settings?.visualizationProvider, activeTab === 'advanced', catalogueRetry);
@@ -8042,18 +8083,23 @@ const CLIENT_BUILD = 2026120901;
           )
           : null,modelsFailed&&!providersFailed?catalogueFailure('模型列表暂时无法读取，已保存选择仍保留。'):null);
       const settingsTabs = [['persona', '人格'], ['rewrite', '转述'], ['chat','聊天室'], ['memory', '记忆'], ['appearance', '外观'], ['usage', '用量'], ['advanced', '高级']];
+      function reportModelPicker(label, providerKey, modelKey, choices, failed) {
+        const provider = settings[providerKey] ?? '', model = settings[modelKey] ?? '';
+        return h(React.Fragment, null,
+          h('label', {style:fieldStyle}, h('span', {style:labelStyle}, label),
+            h('select', {style:inputStyle, 'aria-label':label, value:provider, onChange:event=>save({[providerKey]:event.target.value, [modelKey]:''})},
+              h('option',{value:''},'跟随转述模型（默认）'),
+              provider && !providers.some(p=>p.provider===provider) ? h('option',{value:provider},provider+'（暂不可用）') : null,
+              ...providers.map(p=>h('option',{key:p.provider,value:p.provider},p.name??p.provider)))),
+          provider ? h('label', {style:fieldStyle}, h('span', {style:labelStyle}, '模型名称'),
+            h('select', {style:inputStyle, 'aria-label':label+'名称', value:model, onChange:event=>save({[modelKey]:event.target.value})},
+              h('option',{value:''},'该提供方的默认模型'),
+              model && !choices.some(m=>m.id===model) ? h('option',{value:model},model) : null,
+              ...choices.map(m=>h('option',{key:m.id,value:m.id},m.name??m.id)))) : null,
+          failed && provider && !providersFailed ? catalogueFailure('模型列表暂时无法读取，已保存的选择仍保留。') : null);
+      }
       const visualizationControls=h('div',null,
-        h('label',{style:fieldStyle},h('span',{style:labelStyle},'报告阅读模型'),
-          h('select',{style:inputStyle,'aria-label':'报告阅读模型',value:settings.visualizationProvider??'',onChange:event=>save({visualizationProvider:event.target.value,visualizationModel:''})},
-            h('option',{value:''},'跟随转述模型（默认）'),
-            settings.visualizationProvider&&!providers.some(provider=>provider.provider===settings.visualizationProvider)?h('option',{value:settings.visualizationProvider},settings.visualizationProvider+'（暂不可用）'):null,
-            ...providers.map(provider=>h('option',{key:provider.provider,value:provider.provider},provider.name??provider.provider)))),
-        settings.visualizationProvider?h('label',{style:fieldStyle},h('span',{style:labelStyle},'模型名称'),
-          h('select',{style:inputStyle,'aria-label':'报告阅读模型名称',value:settings.visualizationModel??'',onChange:event=>save({visualizationModel:event.target.value})},
-            h('option',{value:''},'该提供方的默认模型'),
-            settings.visualizationModel&&!visualizationModels.some(model=>model.id===settings.visualizationModel)?h('option',{value:settings.visualizationModel},settings.visualizationModel):null,
-            ...visualizationModels.map(model=>h('option',{key:model.id,value:model.id},model.name??model.id)))):null,
-        visualizationModelsFailed&&settings.visualizationProvider&&!providersFailed?catalogueFailure('模型列表暂时无法读取，已保存的选择仍保留。'):null,
+        reportModelPicker('报告阅读模型', 'visualizationProvider', 'visualizationModel', visualizationModels, visualizationModelsFailed),
         h('label',{style:toggleRowStyle},h('input',{type:'checkbox',checked:settings.visualizationThinking===true,onChange:event=>save({visualizationThinking:event.target.checked})}),h('span',null,'重点分析开启思考')),
         h('p',{style:hintStyle},'重点分析默认关闭思考。导览、展开和阅读主题在本地完成，不再次调用模型。'),
         h('label',{style:toggleRowStyle},h('input',{type:'checkbox',checked:settings.readableThinking!==false,onChange:event=>save({readableThinking:event.target.checked})}),h('span',null,'顺畅阅读开启思考')),
@@ -8096,7 +8142,8 @@ const CLIENT_BUILD = 2026120901;
               ? '有尚未保存的输入' : '身份、语气、示例与称呼',
               h('div', null, h('p', { className: 'dsh-persona-section-note' },
                 '编辑后自动保存；调整内置人格会另存一份，原版始终保留。'), editorControls,
-              h(PersonaTrial,{key:activePresetId,personaId:activePresetId,readDraft:()=>persistPackChanges(draftChanges(),true)})))))),
+              h(PersonaTrial,{key:activePresetId,personaId:activePresetId,draftRevision:draftsRef.current.revision,
+                readDraft:()=>persistPackChanges(draftChanges(),true)})))))),
         panel('rewrite', h('section', { className: 'dsh-persona-section', 'aria-label': '日常转述' },
           settingsHeading('', '日常转述', '决定哪些汇报换一种口吻。'),
           h('label', { style: fieldStyle }, h('span', { style: labelStyle }, '默认转述范围'),
@@ -8153,6 +8200,8 @@ const CLIENT_BUILD = 2026120901;
             h('div', null, h('h3', { className: 'dsh-persona-subheading' }, '转述模型'), modelControls),
             h('div', null, subagentControls),
             h('div', { className: 'dsh-persona-wide' }, thresholdControls)),
+          settingsFold('precision-model','高精度转述','转写与语义审查使用同一款支持思考的模型',
+            reportModelPicker('高精度转述模型', 'precisionProvider', 'precisionModel', precisionModels, precisionModelsFailed)),
           settingsFold('report-visualization-model','报告阅读','按需生成 · 默认跟随转述模型',visualizationControls))),
         h('p', { className: 'dsh-persona-footer-note' }, '转述失败时显示原文。聊天室保留独立记录。'));
     }

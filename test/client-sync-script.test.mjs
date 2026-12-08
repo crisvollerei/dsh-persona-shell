@@ -8,7 +8,7 @@ import test from 'node:test';
 const script = 'scripts/build-client-sync.mjs';
 const shared = [
   'lib/remote-contract.js', 'lib/client-transport.js', 'lib/report-reading.js',
-  'lib/report-theme.js', 'lib/chat-palette.js', 'lib/floating-layout.js',
+  'lib/report-theme.js', 'lib/chat-palette.js', 'lib/floating-layout.js', 'lib/persona-trial-defaults.js',
 ];
 const normalize = (value) => value.replace(/\r\n/g, '\n');
 

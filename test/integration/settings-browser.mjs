@@ -100,7 +100,7 @@ const entry = [
   'if(active.builtin){active={id:"edited",name:active.name+" · 我的版本",builtin:false,pack:patch.pack};host.presets.push(active);host.settings.presetName=active.name}',
   'else active.pack=patch.pack}}else{host.settingsReads++;if(host.settingsGetFailures.length){const code=host.settingsGetFailures.shift();if(code==="network")throw Error("PRIVATE_NETWORK_ERROR");return{ok:false,status:code,json:async()=>({})}}}return reply(snapshot())}',
   'if(route.endsWith("/presets")){if(options){const body=JSON.parse(options.body);host.presetPosts.push(body);',
-  'if(body.action==="preview")return reply({original:"试说样板",text:body.pack.identity,...(body.mode==="strict"?{fallback:"dropped-marker",reasons:[]}:{reasons:["self-reference","quantity-change"]})});',
+  'if(body.action==="preview"){if(host.holdPreview)await new Promise(resolve=>host.resumePreview=resolve);return reply({original:body.original??"试说样板",text:body.pack.identity,...(body.mode==="strict"?{fallback:"dropped-marker",reasons:[]}:{reasons:["self-reference","quantity-change"]})})}',
   'if(host.failPreset){host.failPreset=false;return reply({error:"storage-not-ready"},false)}',
   'if(body.action==="generate"){if(host.holdGenerate)await new Promise(r=>host.resumeGenerate=r);if(host.failGenerate){host.failGenerate=false;return reply({ok:false,reason:"generation-invalid-jsonl"})}return reply(parseFixtureGenerated(generationWire(host.generatedPreset),body.prompt))}',
   'if(body.action==="save"){const pack=normalizeFixturePack(body.pack),existing=host.presets.find(p=>!p.builtin&&p.name===body.name),entry={id:existing?.id||"generated",name:body.name,pack,builtin:false};if(existing)host.presets=host.presets.map(p=>p.id===existing.id?entry:p);else host.presets.push(entry);host.settings.pack=pack;host.settings.presetName=body.name}',
@@ -814,6 +814,16 @@ try {
   assert.equal(await page.getByRole('combobox',{name:'模型',exact:true}).locator('option[value="late-model"]').count(),0,'late model metadata cannot overwrite the active provider');
   await page.getByRole('combobox',{name:'改写所用模型',exact:true}).selectOption('local');
   await page.getByRole('combobox',{name:'模型',exact:true}).selectOption('rewrite-small');
+  await page.locator('[data-settings-fold="precision-model"] summary').click();
+  const precisionProvider = page.getByRole('combobox',{name:'高精度转述模型',exact:true});
+  assert.equal(await precisionProvider.inputValue(),'');
+  await precisionProvider.selectOption('fast');
+  await page.getByRole('combobox',{name:'高精度转述模型名称',exact:true}).selectOption('fresh-model');
+  await page.waitForFunction(()=>window.settingsMock.settings.precisionModel==='fresh-model');
+  assert.equal(await page.getByRole('combobox',{name:'模型',exact:true}).inputValue(),'rewrite-small');
+  await precisionProvider.selectOption('');
+  await page.waitForFunction(()=>window.settingsMock.settings.precisionProvider==='' && window.settingsMock.settings.precisionModel==='');
+  assert.equal(await page.getByRole('combobox',{name:'高精度转述模型名称',exact:true}).count(),0);
   await tab('聊天室');
   const researchToggle=page.getByRole('checkbox',{name:'允许调查资料',exact:true}),reasonToggle=page.getByRole('checkbox',{name:'允许深入推演',exact:true});
   for(const toggle of [researchToggle,reasonToggle,page.getByRole('checkbox',{name:'允许按需整理工作参考',exact:true})]){
@@ -963,6 +973,39 @@ try {
   await trialEditor.getByRole('button',{name:'试说一句',exact:true}).click();
   await trialEditor.getByText(/没有完整保留受保护的技术内容/).waitFor();
   assert.equal(await page.evaluate(()=>window.settingsMock.settingsPosts.length),settingsWrites);
+  const trial = trialEditor.getByRole('group', {name:'试说一句',exact:true});
+  const chooseSample = trial.getByRole('combobox'), useOriginal = trial.getByRole('checkbox', {name:'使用自定义原文'});
+  const originalField = trial.getByRole('textbox', {name:'试说原文'}), tryOriginal = trial.getByRole('button', {name:'试说一句',exact:true});
+  const previewPosts = () => page.evaluate(() => window.settingsMock.presetPosts.filter(body => body.action === 'preview'));
+  const countBeforeCustom = (await previewPosts()).length;
+  await chooseSample.selectOption('report');
+  await useOriginal.check();
+  assert.match(await originalField.inputValue(), /Windows 通过 7 项/);
+  const pasted = 'Two checks failed. Deployment has not started.\n\n```sh\n  npm test -- --verbose\n```';
+  await originalField.fill(pasted);
+  await page.waitForFunction(() => window.settingsMock.settingsPosts.some(body => body.pack?.identity === '用于预览的未保存身份'));
+  assert.equal(await originalField.inputValue(),pasted);
+  assert.equal(await draftIdentity.inputValue(),'用于预览的未保存身份');
+  await originalField.fill(' \n '); assert.equal(await tryOriginal.isDisabled(),true);
+  await originalField.fill('🍵'.repeat(6001)); assert.equal(await tryOriginal.isDisabled(),true);
+  await trial.getByText(/原文超过 6000 字/).waitFor();
+  await originalField.fill(pasted); assert.equal((await previewPosts()).length,countBeforeCustom);
+  await tryOriginal.click(); await trial.locator('blockquote').waitFor();
+  assert.equal(await trial.locator('blockquote').textContent(),pasted);
+  assert.equal((await previewPosts()).at(-1).original,pasted);
+  await page.evaluate(() => { window.settingsMock.holdPreview = true; });
+  await tryOriginal.click(); await page.waitForFunction(() => typeof window.settingsMock.resumePreview === 'function');
+  await originalField.fill('The next trial has a different source.');
+  await page.evaluate(() => { window.settingsMock.holdPreview = false; window.settingsMock.resumePreview(); });
+  await chooseSample.selectOption('chat'); assert.equal(await useOriginal.count(),0);
+  assert.equal(await trial.locator('blockquote').count(),0);
+  await tryOriginal.click(); await trial.locator('blockquote').waitFor();
+  assert.equal(Object.hasOwn((await previewPosts()).at(-1),'original'),false);
+  await chooseSample.selectOption('strict');
+  assert.equal(await originalField.inputValue(),'The next trial has a different source.');
+  await tryOriginal.click(); await trial.getByText(/没有完整保留受保护的技术内容/).waitFor();
+  await useOriginal.uncheck(); await tryOriginal.click(); await trial.locator('blockquote').waitFor();
+  assert.equal(Object.hasOwn((await previewPosts()).at(-1),'original'),false);
   await page.getByRole('tab',{name:'高级',exact:true}).click();
   const backup=page.locator('[data-settings-fold="asset-backup"]');await backup.locator(':scope > summary').click();
   const downloaded=page.waitForEvent('download');await backup.getByRole('button',{name:'导出 JSON'}).click();const artifact=await downloaded;
@@ -984,7 +1027,7 @@ try {
   assert.deepEqual(errors, []); assert.deepEqual(external, []);
   console.log(JSON.stringify({ result: 'passed', initialHeight, defaultVisibleEditors: 0,
     cases: ['delayed persistence acknowledgement', 'applied settings failure and empty-patch retry', 'pending and memory-only feedback', 'final-only process dependencies preserve choices', 'initial settings 503/auth/network failures and explicit read retry', 'provider discovery waits for authenticated settings', '200 metadata error and manual catalogue/list retry', 'progressive disclosure', 'colloquial report default, autosave and retry', 'failed save retains hidden draft', 'generated preset retry',
-      'generation previews without activation', 'chat and report preview sections', 'fictional daily/work and report details at 390px', 'complete generated chat and source save/retry',
+      'generation previews without activation', 'chat and report preview sections', 'custom report and strict trials with stale response cancellation', 'fictional daily/work and report details at 390px', 'complete generated chat and source save/retry',
       'top voice preserves chat profile', 'chat voice edits preserve report and examples', 'failed chat save retains hidden draft and retries', 'restore clears only chat profile',
       'failed regeneration keeps prior preview and blocks mid-flight save', 'successful regeneration replaces preview only on receipt', 'complete strict two/one generated examples are readable',
       'chat voice limits block writes and retain drafts', 'reset retires older failed drafts across card switches', 'reset acknowledgement retains later draft edits',

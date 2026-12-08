@@ -81,6 +81,45 @@ test('three persona trials accept an unsaved card and leave report history, pres
   assert.deepEqual((await f.request('memory')).value.entries,memory.entries);assert.deepEqual((await f.state()).rows,[]);
 });
 
+test('custom report and strict trials preserve pasted lines, report fallback reasons and never store the source', async t => {
+  const original = 'Two checks failed. Deployment has not started.\r\n\r\n```sh\r\n  npm test -- --verbose\r\n```\r\n';
+  const f = fixture(t, {script: (opts, index) => {
+    const prose = opts.messages[0].content[0].text;
+    assert.match(prose, /Two checks failed/);
+    assert.match(prose, /\[\[0\]\]/);
+    assert.doesNotMatch(prose, /npm test -- --verbose/);
+    return output(index === 1 ? 'Two checks failed. Deployment has not started.\n\n[[0]]' : '两项检查失败，还没有部署。');
+  }});
+  await f.ready();
+  const body = {action:'preview', pack:{identity:'试说临时草稿'}, original};
+  const report = await f.request('presets', {...body, mode:'report'});
+  assert.equal(report.status,200);
+  assert.equal(report.value.original,original);
+  assert.match(report.value.text, /  npm test -- --verbose/);
+  assert.equal(report.value.fallback,null);
+  const strict = await f.request('presets', {...body, mode:'strict'});
+  assert.equal(strict.status,200);
+  assert.equal(strict.value.fallback,'dropped-marker');
+  assert.equal(strict.value.text,original);
+  assert.equal(f.calls.length,2);
+  assert.ok(f.calls.every(call => call.maxTokens !== 1024));
+  await f.dispose();
+  for (const table of f.tables.values()) {
+    assert.doesNotMatch(JSON.stringify([...table.values()]), /Two checks failed|npm test -- --verbose|试说临时草稿/);
+  }
+});
+
+test('invalid custom trial inputs are rejected before dispatch, with Unicode counted in characters', async t => {
+  const f = fixture(t); await f.ready();
+  const trial = (original,mode='report') => f.request('presets',{action:'preview',mode,pack:{identity:'测试卡'},original});
+  for (const invalid of [null, {}, 0, '\n\t ', '🍵'.repeat(6001)]) assert.equal((await trial(invalid)).status,400);
+  assert.equal((await trial('工作原文','chat')).status,400);
+  assert.equal(f.calls.length,0);
+  const limit = '🍵'.repeat(6000);
+  const accepted = await trial(limit);
+  assert.equal(accepted.status,200); assert.equal(accepted.value.original,limit); assert.equal(f.calls.length,1);
+});
+
 test('manual adjustment defaults to thinking independently of automatic rewrite and accepts an explicit one-off opt-out',async t=>{
  const f=fixture(t);await f.ready();f.report();await flush();assert.equal(f.calls.at(-1).reasoningEffort,'off');
  assert.equal((await feedback(f)).status,200);assert.equal(f.calls.at(-1).reasoningEffort,'low');

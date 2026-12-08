@@ -11,23 +11,52 @@
     }
 
 // SECTION avatar
-    function PersonaTrial({personaId,readDraft}) {
-      const [mode,setMode]=React.useState('report'),[result,setResult]=React.useState(null),[busy,setBusy]=React.useState(false),[error,setError]=React.useState('');
-      const pending=React.useRef(null);
-      React.useEffect(()=>()=>pending.current?.abort(),[]);
-      const run=async()=>{
-        if(pending.current)return;const abort=new AbortController();pending.current=abort;setBusy(true);setResult(null);setError('');
-        try{const draft=await readDraft();if(!draft.pack)throw Error();
-          const res=await fetch(ROUTE+'/presets',{method:'POST',signal:abort.signal,headers:{'content-type':'application/json'},
-            body:JSON.stringify({action:'preview',personaId,mode,pack:draft.pack})});if(!res.ok)throw Error();
-          const value=await res.json();if(!abort.signal.aborted)setResult(value);
-        }catch{if(!abort.signal.aborted)setError('试说未完成，请核对草稿和模型后重试。');}
-        finally{pending.current=null;if(!abort.signal.aborted)setBusy(false);}
-      };
-      return h('fieldset',{disabled:busy},h('legend',null,'试说一句'),h('label',{style:fieldStyle},'样板',h('select',{style:inputStyle,value:mode,onChange:e=>{setMode(e.target.value);setResult(null);setError('');}},
+    // BEGIN GENERATED PERSONA TRIAL
+    // END GENERATED PERSONA TRIAL
+    function PersonaTrial({ personaId, draftRevision, readDraft }) {
+      const [mode, setMode] = React.useState('report'), [custom, setCustom] = React.useState(false);
+      const [sourceDraft, setSourceDraft] = React.useState(null), [result, setResult] = React.useState(null);
+      const [busy, setBusy] = React.useState(false), [error, setError] = React.useState('');
+      const pending = React.useRef(null), { samples, maxChars } = personaTrialDefaults();
+      const useCustom = mode !== 'chat' && custom;
+      const original = sourceDraft ?? samples[mode], length = [...original].length;
+      const invalid = useCustom && (!original.trim() || length > maxChars);
+      React.useEffect(() => () => pending.current?.abort(), []);
+      function clearTrial() {
+        pending.current?.abort();
+        pending.current = null;
+        setBusy(false); setResult(null); setError('');
+      }
+      React.useEffect(clearTrial, [draftRevision]);
+      async function run() {
+        if (pending.current || invalid) return;
+        const abort = new AbortController();
+        pending.current = abort; setBusy(true); setResult(null); setError('');
+        try {
+          const draft = await readDraft();
+          if (abort.signal.aborted) return;
+          if (!draft.pack) throw Error();
+          const res = await fetch(ROUTE + '/presets', { method: 'POST', signal: abort.signal, headers: {'content-type': 'application/json'},
+            body: JSON.stringify({ action: 'preview', personaId, mode, pack: draft.pack, ...(useCustom ? {original} : {}) }) });
+          if (!res.ok) throw Error();
+          const value = await res.json();
+          if (!abort.signal.aborted) setResult(value);
+        } catch {
+          if (!abort.signal.aborted) setError('试说未完成，请核对草稿和模型后重试。');
+        } finally {
+          if (pending.current === abort && !abort.signal.aborted) { pending.current = null; setBusy(false); }
+        }
+      }
+      const proseStyle = { whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' };
+      return h('fieldset',null,h('legend',null,'试说一句'),h('label',{style:fieldStyle},'样板',h('select',{style:inputStyle,value:mode,onChange:e=>{clearTrial();setMode(e.target.value);}},
         h('option',{value:'report'},'工作汇报'),h('option',{value:'strict'},'严格转述'),h('option',{value:'chat'},'日常闲聊'))),
-        h('button',{type:'button',style:toggleStyle,onMouseDown:e=>e.preventDefault(),onClick:run},busy?'正在试说…':'试说一句'),
-        result?h('div',{'aria-live':'polite'},h('blockquote',null,result.original),h('p',null,result.text),
+        mode !== 'chat' ? h('label', {style:toggleRowStyle, onMouseDown:e=>e.preventDefault()}, h('input', {type:'checkbox', checked:custom,
+          onChange:e=>{clearTrial();setCustom(e.target.checked);}}), '使用自定义原文') : null,
+        useCustom ? h('label', {style:fieldStyle}, '试说原文', h('textarea', {style:inputStyle, rows:5, value:original,
+          'aria-label':'试说原文', 'aria-invalid':invalid, onChange:e=>{clearTrial();setSourceDraft(e.target.value);}}),
+        h('small', {style:hintStyle}, length > maxChars ? `原文超过 ${maxChars} 字，请缩短后试说。` : `${length} / ${maxChars} 字`)) : null,
+        h('button',{type:'button',style:toggleStyle,disabled:busy || invalid,onMouseDown:e=>e.preventDefault(),onClick:run},busy?'正在试说…':'试说一句'),
+        result?h('div',{'aria-live':'polite'},h('blockquote',{style:proseStyle},result.original),h('p',{style:proseStyle},result.text),
           result.fallback?h('p',null,reportFallbackReason({status:'skipped',reason:result.fallback})):null,
           result.reasons?.length?h('p',null,'建议核对措辞 · '+result.reasons.map(reason=>REVIEW_REASON_LABELS[reason]??'表达有变化').join('、')):null):null,
         error?h('p',{role:'status'},error):null);

@@ -6,6 +6,7 @@ import { createReportReadingPlan } from '../lib/report-reading.js';
 import { createReportTheme } from '../lib/report-theme.js';
 import { createChatPalette } from '../lib/chat-palette.js';
 import { createFloatingLayout } from '../lib/floating-layout.js';
+import { personaTrialDefaults } from '../lib/persona-trial-defaults.js';
 
 const file = new URL('../client.js', import.meta.url);
 const PARTS = [
@@ -19,6 +20,7 @@ const SECTIONS = [
   ['REPORT THEME', [createReportTheme]],
   ['CHAT PALETTE', [createChatPalette]],
   ['FLOATING LAYOUT', [createFloatingLayout]],
+  ['PERSONA TRIAL', [personaTrialDefaults]],
 ];
 const normalizeEol = (value) => value.replace(/\r\n/g, '\n');
 const check = process.argv.includes('--check');

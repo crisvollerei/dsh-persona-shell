@@ -11,6 +11,8 @@
         provider: ''
         model: ''
         reasoningEffort: '' # 默认优先关闭思考，不支持时按模型能力兼容
+        precisionProvider: '' # 高精度转述与语义审查使用同一模型。留空跟随转述模型
+        precisionModel: ''
         chatProvider: '' # 留空跟随转述模型
         chatModel: ''
         chatThinking: true # 聊天室独立思考开关

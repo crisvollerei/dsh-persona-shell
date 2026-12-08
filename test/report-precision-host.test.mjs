@@ -132,6 +132,7 @@ test('cross-language final fallback offers precision rewrite, runs two thinking 
 
   // Verify both Step 1 and Step 2 ran with thinking enabled, and Step 2 had no persona card.
   assert.equal(calls.length, 3);
+  assert.deepEqual(calls.map(call => [call.provider, call.model]), [['p', 'm'], ['p', 'm'], ['p', 'm']]);
   assert.equal(calls[1].reasoningEffort, 'low');
   assert.match(calls[1].system, /跨语言高精度转述/);
   assert.equal(calls[2].reasoningEffort, 'low');
@@ -161,6 +162,72 @@ test('cross-language final fallback offers precision rewrite, runs two thinking 
   assert.equal(hydrated.status, 'ready');
   assert.equal(hydrated.text, after.text);
   assert.deepEqual(hydrated.precision, after.precision);
+});
+
+test('a saved precision route runs both stages on its thinking model after restart while ordinary rewriting stays on the fast model', async (t) => {
+  const setup = fixture(t);
+  await setup.ready();
+  await setup.request('settings', { precisionProvider: ' review ', precisionModel: ' careful ' });
+  await setup.dispose();
+
+  const f = fixture(t, { storage: setup.storage,
+    modelInfo: async (provider, model) => provider === 'review' && model === 'careful'
+      ? { reasoning: { efforts: [{ id: 'off' }, { id: 'deep' }], defaultEffort: 'deep' } }
+      : { reasoning: { efforts: [{ id: 'off' }] } },
+    script(options, n) {
+      if (n === 1) return output('完成，运行 [[0]]。');
+      if (n === 2) return (async function* () {
+        await f.request('settings', { precisionProvider: '', precisionModel: '' });
+        yield* output(precisionZhMasked);
+      })();
+      return output(JSON.stringify({ verdict: 'consistent', confidence: 94, summary: '数量和执行条件一致。', issues: [] }));
+    },
+  });
+  await f.ready();
+  const saved = (await f.request('settings')).value.settings;
+  assert.deepEqual([saved.precisionProvider, saved.precisionModel], ['review', 'careful']);
+  const sessionId = 'precision-override';
+  emitReport(f, sessionId, 10, englishFinal);
+  emitEvent(f, sessionId, 11, 'turn/end', { reason: { kind: 'completed' } });
+  await flush();
+  const row = (await stateOf(f, sessionId)).rows[0];
+  const run = await f.request('precision-rewrite', { action: 'run', sessionId, seq: 10, version: row.version, personaId: row.speaker.id });
+  assert.equal(run.status, 200);
+  assert.deepEqual(f.calls.map(call => [call.provider, call.model, call.reasoningEffort]),
+    [['p', 'm', 'off'], ['review', 'careful', 'deep'], ['review', 'careful', 'deep']]);
+  assert.equal(run.value.precision.model, 'review/careful');
+});
+
+test('precision provider alone resolves its own default and cannot fall through to the ordinary route', async (t) => {
+  const catalog = [];
+  const f = fixture(t, {
+    config: { precisionProvider: 'unavailable' },
+    listModels: async provider => {
+      catalog.push(provider);
+      return provider === 'review' ? [{ id: 'preferred' }] : [];
+    },
+    script(_, n) {
+      if (n === 1) return output('完成，运行 [[0]]。');
+      if (n === 2) return output(precisionZhMasked);
+      return output(JSON.stringify({ verdict: 'consistent', confidence: 93, summary: '未发现差异。', issues: [] }));
+    },
+  });
+  await f.ready();
+  const sessionId = 'precision-provider-default';
+  emitReport(f, sessionId, 10, englishFinal);
+  emitEvent(f, sessionId, 11, 'turn/end', { reason: { kind: 'completed' } });
+  await flush();
+  const row = (await stateOf(f, sessionId)).rows[0];
+  const request = { action: 'run', sessionId, seq: 10, version: row.version, personaId: row.speaker.id };
+  const failed = await f.request('precision-rewrite', request);
+  assert.equal(failed.status, 503);
+  assert.equal(failed.value.error, 'precision-model-unavailable');
+  assert.equal(f.calls.length, 1);
+  assert.equal((await stateOf(f, sessionId)).rows[0].version, row.version);
+  await f.request('settings', { precisionProvider: 'review', precisionModel: '' });
+  assert.equal((await f.request('precision-rewrite', request)).status, 200);
+  assert.deepEqual(catalog, ['unavailable', 'review']);
+  assert.deepEqual(f.calls.slice(1).map(call => [call.provider, call.model]), [['review', 'preferred'], ['review', 'preferred']]);
 });
 
 test('precision rewrite delivers mismatch review transparently below translated text without silently falling back to English', async (t) => {

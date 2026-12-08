@@ -275,3 +275,60 @@ test('English option labels do not excuse additional Chinese counts, while actua
     'This week an audit covered 2 checks.',
   ]) assert.equal(check(original, '一项复核涵盖了2项检查。').ok, true, original);
 });
+
+test('ordinary English work counts accept Chinese and Arabic numbers, including short reports', () => {
+  const names = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'];
+  const chinese = '零一两三四五六七八九十';
+  for (const [n, name] of names.entries()) {
+    const original = `${name} ${n === 1 ? 'check' : 'checks'} failed.`;
+    for (const count of [n, chinese[n]]) {
+      assert.equal(checkReportFidelity({ original, candidate: `${count}项检查失败。`, allowEquivalentQuantities: true }).ok, true, original);
+    }
+    assert.equal(checkReportFidelity({ original, candidate: `${n + 1}项检查失败。`, allowEquivalentQuantities: true }).ok, false, original);
+  }
+  const both = { original: 'Both targets are ready.', allowEquivalentQuantities: true };
+  for (const candidate of ['两个目标都就绪了。', '2 个目标已就绪。', '目标均已就绪。']) {
+    assert.equal(checkReportFidelity({ ...both, candidate }).ok, true, candidate);
+  }
+  for (const candidate of ['3 个目标都就绪了。', '三个目标都就绪了。', '全部处理完毕。']) {
+    assert.equal(checkReportFidelity({ ...both, candidate }).ok, false, candidate);
+  }
+  assert.equal(checkReportFidelity({ original: both.original, candidate: '2 个目标就绪。' }).ok, false);
+  assert.equal(checkReportFidelity({ original: 'Two targets are ready.', candidate: '2 targets are ready.', allowEquivalentQuantities: true }).ok, false);
+});
+
+test('short and full reports retain observed zero results and unconfirmed work', () => {
+  const original = 'Two checks failed on Windows. Linux reported zero errors.';
+  const check = candidate => checkReportFidelity({ original, candidate, allowEquivalentQuantities: true });
+  for (const linux of ['报的是零错误。', '零报错。', '无报错。', '毫无错误。', '没有发现任何错误。', '未检测到错误。', '错误数是零。', '错误数量为零。', '0 个错误。']) {
+    const candidate = `Windows 上有两项检查没通过，Linux 那边${linux}`;
+    assert.equal(check(candidate).ok, true, candidate);
+  }
+  for (const candidate of ['Windows 上有两项检查没通过。', 'Windows 上有两项检查没通过，Linux 的错误数是一。',
+    'Windows 上有一项检查没通过，Linux 零错误。', 'Windows 上有两项检查没通过，Linux 零错误；另有 1 项警告。']) {
+    assert.deepEqual(check(candidate).reasons, ['quantity-change'], candidate);
+  }
+  assert.equal(checkReportFidelity({ original: 'Zero errors.', candidate: '0 个错误。', allowEquivalentQuantities: true }).ok, true);
+  assert.equal(checkReportFidelity({ original: 'Two options are available.', candidate: '有两种选项可用。', allowEquivalentQuantities: true }).ok, true);
+  assert.equal(checkReportFidelity({ original: 'A report describes one check and one file.', candidate: '一份报告写了一项检查和一个文件。', allowEquivalentQuantities: true }).ok, true);
+});
+
+test('labels, protected text, ranges, fractions and correlative both grant no count credit', () => {
+  for (const original of ['The review covered both checks and deployments.', 'They both checked and deployed.',
+    'Step two checks the configuration.', 'Option Two checks network access.', 'The report lists twenty-two checks.',
+    'One or two checks failed.', 'Between one and two checks failed.', 'One to two checks failed.',
+    'One of two checks failed.', 'The report measured one point two checks per minute.',
+    'The log contained `two checks`.', 'A log contained the following:\n```txt\ntwo checks\n```']) {
+    assert.deepEqual(checkReportFidelity({ original, candidate: '2 项检查失败。', allowEquivalentQuantities: true }).reasons, ['quantity-change'], original);
+  }
+  const original = 'Two checks failed. Keep `both targets` and `/tmp/two-files`.';
+  assert.equal(checkReportFidelity({ original, candidate: '两项检查失败。保留 `both targets` 和 `/tmp/two-files`。', allowEquivalentQuantities: true }).ok, true);
+});
+
+test('cross-language result counts remain bound to explicit pass and fail predicates', () => {
+  const original = 'One item failed, but two items passed.';
+  const check = candidate => checkReportFidelity({ original, candidate, allowEquivalentQuantities: true });
+  assert.equal(check('两项通过，一项失败。').ok, true);
+  assert.deepEqual(check('一项通过，两项失败。').reasons, ['quantity-attribution']);
+  assert.equal(check('两项通过。').ok, false);
+});
