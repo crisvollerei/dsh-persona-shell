@@ -257,3 +257,21 @@ test('English-to-Chinese indefinite classifiers do not invent phantom 1 counts w
     '一份报告记下2项检查通过、0项失败，一项新检查、一项额外检查也通过了。',
   ]) assert.equal(checkReportFidelity({ original: withArticle, candidate, allowEquivalentQuantities: true }).ok, false, candidate);
 });
+
+test('English option labels do not excuse additional Chinese counts, while actual articles still do', () => {
+  const check = (original, candidate) => checkReportFidelity({ original, candidate, allowEquivalentQuantities: true });
+  const extraCount = '校验结束，2项检查通过，一项检查留待明天处理。';
+  for (const original of [
+    'Option A completed 2 checks successfully.',
+    'The reviewers selected Plan A after 2 checks.',
+    'A failed, B passed. The verification included 2 checks.',
+    'The verification included 2 checks. A failed, B passed.',
+  ]) assert.deepEqual(check(original, extraCount).reasons, ['quantity-change'], original);
+
+  for (const original of [
+    'A review covered 2 checks.',
+    'The work is complete. An audit covered 2 checks.',
+    'This week a review covered 2 checks.',
+    'This week an audit covered 2 checks.',
+  ]) assert.equal(check(original, '一项复核涵盖了2项检查。').ok, true, original);
+});

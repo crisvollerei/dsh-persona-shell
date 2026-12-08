@@ -43,6 +43,35 @@ const precisionZhMasked = [
   '执行层包含 12 个文件包、8 个检查 CLI 和 10 个合成探针。仅在批准后才可运行 [[0]]。',
 ].join('\n\n');
 
+test('precision offers and direct requests follow both switches without spending model calls while disabled', async (t) => {
+  const f = fixture(t, { script: () => output('完成，运行 [[0]]。') });
+  await f.ready();
+  const sessionId = 'precision-switch';
+  emitReport(f, sessionId, 10, englishFinal);
+  emitEvent(f, sessionId, 11, 'turn/end', { reason: { kind: 'completed' } });
+  await flush();
+  const originalRow = (await stateOf(f, sessionId)).rows[0];
+  assert.ok(originalRow.precisionOffer);
+  for (const [route, enabled, allowed] of [
+    ['session-switch', false, false], ['settings', false, false], ['session-switch', true, false],
+    ['settings', true, true], ['settings', false, false], ['settings', true, true],
+  ]) {
+    const change = await f.request(route, route === 'settings' ? { enabled } : { sessionId, enabled });
+    assert.equal(change.status, 200);
+    const row = (await stateOf(f, sessionId)).rows[0];
+    const request = { action: 'run', sessionId, seq: 10, version: row.version, personaId: row.speaker.id };
+    if (!allowed) {
+      const denied = await f.request('precision-rewrite', request);
+      assert.equal(denied.value.error, 'rewrite-disabled');
+      assert.equal(denied.status, 409);
+    }
+    assert.equal(Boolean(row.precisionOffer), allowed);
+    assert.equal(row.version, originalRow.version);
+    assert.equal(row.canRetry, true); // Manual feedback can still show its result inline.
+    assert.equal(f.calls.length, 1);
+  }
+});
+
 test('cross-language final fallback offers precision rewrite, runs two thinking calls, records usage, and survives restart', async (t) => {
   const calls = [];
   const f = fixture(t, {
@@ -255,8 +284,40 @@ test('cancelling an in-flight precision rewrite aborts cleanly and preserves the
   assert.ok(after.precisionOffer);
 });
 
+test('turning the session off and back on during rewriting never starts the old semantic review', async (t) => {
+  let notifyStarted;
+  const started = new Promise(resolve => { notifyStarted = resolve; });
+  const f = fixture(t, { script(options, n) {
+    if (n === 1) return output('完成，运行 [[0]]。');
+    if (n !== 2) throw Error('unexpected review call');
+    return (async function* () {
+      notifyStarted();
+      await new Promise(resolve => options.signal.addEventListener('abort', resolve, { once: true }));
+      yield* output(precisionZhMasked);
+    })();
+  } });
+  await f.ready();
+  const sessionId = 'toggle-during-rewrite';
+  emitReport(f, sessionId, 10, englishFinal);
+  emitEvent(f, sessionId, 11, 'turn/end', { reason: { kind: 'completed' } });
+  await flush();
+  const before = (await stateOf(f, sessionId)).rows[0];
+  const pending = f.request('precision-rewrite', { action: 'run', sessionId, seq: before.seq,
+    version: before.version, personaId: before.speaker.id });
+  await started;
+  for (const enabled of [false, true]) {
+    assert.equal((await f.request('session-switch', { sessionId, enabled })).status, 200);
+  }
+  assert.equal((await pending).value.error, 'rewrite-disabled');
+  assert.equal(f.calls.length, 2);
+  const after = (await stateOf(f, sessionId)).rows[0];
+  assert.equal(after.version, before.version);
+  assert.equal(after.precision, undefined);
+  assert.deepEqual(after.precisionOffer, before.precisionOffer);
+});
+
 test('review-stage interruption preserves the original and rejects concurrent rewrite requests', async (t) => {
-  for (const interruption of ['cancel', 'memory-change', 'persona-change']) {
+  for (const interruption of ['cancel', 'memory-change', 'persona-change', 'global-off', 'session-off']) {
     await t.test(interruption, async (t) => {
       let started;
       const reviewing = new Promise((resolve) => { started = resolve; });
@@ -293,6 +354,10 @@ test('review-stage interruption preserves the original and rejects concurrent re
         assert.equal((await f.request('memory', { action: 'add', entry: {
           kind: 'preference', scope: 'persona', personaId: before.speaker.id, content: '汇报先说结论再说验证结果。',
         } })).status, 200);
+      } else if (interruption === 'global-off' || interruption === 'session-off') {
+        const switched = interruption === 'global-off' ? await f.request('settings', { enabled: false })
+          : await f.request('session-switch', { sessionId, enabled: false });
+        assert.equal(switched.status, 200);
       } else {
         const current = (await f.request('conversation?session=' + encodeURIComponent(sessionId))).value;
         assert.equal((await f.request('conversation', {
@@ -301,6 +366,7 @@ test('review-stage interruption preserves the original and rejects concurrent re
       }
       const result = await pending;
       assert.notEqual(result.status, 200);
+      if (interruption.endsWith('-off')) assert.equal(result.value.error, 'rewrite-disabled');
       const after = (await stateOf(f, sessionId)).rows[0];
       assert.equal(after.status, before.status);
       assert.equal(after.text, before.text);

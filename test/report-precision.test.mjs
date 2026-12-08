@@ -175,8 +175,8 @@ test('semantic reviews reject lost differences and contradictory verdicts on par
     { verdict: 'mismatch', confidence: 95, summary: '许可状态被反转。', issues: [] },
     { verdict: 'mismatch', confidence: 95, summary: '许可状态被反转。', issues: ['未授权被写成已授权。'] },
     { verdict: 'consistent', confidence: 55, summary: '许可状态被反转。', issues: ['未授权被写成已授权。'] },
-    { verdict: 'consistent', confidence: 95, summary: '存在差异。', issues: ['未授权被写成已授权。'] },
-    { verdict: 'minor-diff', confidence: 95, summary: '存在差异。', issues: ['少了一句。'] },
+    { verdict: 'consistent', confidence: 96, summary: '存在差异。', issues: ['未授权被写成已授权。'] },
+    { verdict: 'minor-diff', confidence: 96, summary: '存在差异。', issues: ['少了一句。'] },
     { verdict: 'minor-diff', confidence: 80, summary: '存在差异。', issues: [] },
     { verdict: 'consistent', confidence: 95, summary: '一致。', issues: [{ text: '遗漏许可边界' }] },
     { verdict: 'consistent', confidence: 95, summary: '一致。', issues: [''] },
@@ -185,5 +185,70 @@ test('semantic reviews reject lost differences and contradictory verdicts on par
   ]) {
     assert.equal(parseSemanticReview(JSON.stringify(value), input), null, JSON.stringify(value));
     assert.equal(restoreSemanticReview({ ...accepted, ...value, issues: value.issues }), undefined, JSON.stringify(value));
+  }
+});
+
+test('semantic review tolerates score boundaries while retaining the exact score and listed differences', () => {
+  const context = { original: 'The deployment awaits approval.', candidate: '部署还在等待批准。' };
+  const summary = '已经核对原文与转述。';
+  const differences = ['删掉了一处解释性的修饰语。'];
+  const cases = [
+    ...[70, 70.25, 80, 89.99, 90, 95, 100].map(confidence => ({
+      verdict: 'consistent', confidence, issues: [], expected: 'consistent',
+    })),
+    ...['consistent', 'minor-diff'].flatMap(verdict => [70, 70.25, 89.99, 90, 94.99, 95].map(confidence => ({
+      verdict, confidence, issues: differences, expected: 'minor-diff',
+    }))),
+    ...[0, 30, 69, 69.99].map(confidence => ({
+      verdict: 'mismatch', confidence, issues: differences, expected: 'mismatch',
+    })),
+  ];
+  for (const { verdict, confidence, issues, expected } of cases) {
+    const raw = { verdict, confidence, summary, issues };
+    const record = parseSemanticReview(JSON.stringify(raw), context);
+    assert.ok(record, JSON.stringify(raw));
+    assert.equal(record.verdict, expected);
+    assert.equal(record.confidence, confidence);
+    assert.deepEqual(record.issues, issues);
+    assert.deepEqual(restoreSemanticReview(record), record);
+    assert.deepEqual(restoreSemanticReview({ ...record, verdict }), record,
+      'existing records follow the same normalization as fresh model output');
+  }
+  const stringScore = parseSemanticReview(JSON.stringify({
+    verdict: 'minor-diff', confidence: '94.75%', summary, issues: differences,
+  }), context);
+  assert.equal(stringScore.confidence, 94.75);
+  assert.deepEqual(restoreSemanticReview(stringScore), stringScore);
+});
+
+test('semantic review rejects scores outside their allowed boundaries and incomplete records in both paths', () => {
+  const context = { original: 'The deployment awaits approval.', candidate: '部署还在等待批准。' };
+  const accepted = parseSemanticReview(JSON.stringify({ verdict: 'consistent', confidence: 95,
+    summary: '已经核对原文与转述。', issues: [] }), context);
+  const differences = ['删掉了一处解释性的修饰语。'];
+  const invalid = [
+    { verdict: 'consistent', confidence: 69.99, issues: [] },
+    { verdict: 'consistent', confidence: 69.99, issues: differences },
+    { verdict: 'consistent', confidence: 95.01, issues: differences },
+    { verdict: 'consistent', confidence: 100, issues: differences },
+    { verdict: 'minor-diff', confidence: 69.99, issues: differences },
+    { verdict: 'minor-diff', confidence: 95.01, issues: differences },
+    { verdict: 'minor-diff', confidence: 100, issues: differences },
+    { verdict: 'minor-diff', confidence: 70, issues: [] },
+    { verdict: 'mismatch', confidence: 70, issues: differences },
+    { verdict: 'mismatch', confidence: 95, issues: differences },
+    { verdict: 'mismatch', confidence: 30, issues: [] },
+    { verdict: undefined }, { confidence: undefined }, { summary: undefined }, { issues: undefined },
+    { confidence: -0.01 }, { confidence: 100.01 }, { confidence: null },
+    { issues: [1] }, { issues: ['  '] }, { issues: ['差异', { text: '差异' }] },
+    { issues: Array.from({ length: 7 }, (_, index) => `差异${index}`) },
+  ];
+  for (const invalidFields of invalid) {
+    const value = { ...accepted, ...invalidFields };
+    assert.equal(parseSemanticReview(JSON.stringify(value), context), null, JSON.stringify(invalidFields));
+    assert.equal(restoreSemanticReview(value), undefined, JSON.stringify(invalidFields));
+  }
+  for (const confidence of [NaN, Infinity, -Infinity]) {
+    assert.equal(restoreSemanticReview({ ...accepted, confidence }), undefined);
   }
 });

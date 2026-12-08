@@ -655,3 +655,26 @@ test('cross-language final fallback renders precision offer banner, supports dis
   assert.equal(comparison.props.original, original);
   assert.equal(comparison.props.persona, translated);
 });
+
+test('semantic review cards accept decimal scores and reject corrupt issue entries', async (t) => {
+  const app = await mount(t);
+  const { validPrecisionReview, reviewFingerprint } = app.module.__testing;
+  const original = 'The backup has not been verified.';
+  const translated = '备份尚未核实。';
+  const row = {
+    status: 'ready', text: translated,
+    precision: {
+      version: 1, method: 'llm-semantic-v1', verdict: 'minor-diff', confidence: 89.5,
+      summary: '保留了待核实状态。', issues: ['表述略简短。'],
+      sourceHash: reviewFingerprint(original), targetHash: reviewFingerprint(translated),
+    },
+  };
+  assert.equal(validPrecisionReview(row, original), true);
+  for (const issue of [null, undefined, 1, false, {}, [], '', '  \n\t']) {
+    assert.equal(validPrecisionReview({ ...row, precision: { ...row.precision, issues: [issue] } }, original), false);
+  }
+  assert.equal(validPrecisionReview({ ...row, precision: { ...row.precision, issues: [] } }, original), true);
+  for (const confidence of [NaN, Infinity, -1, 101, '89.5']) {
+    assert.equal(validPrecisionReview({ ...row, precision: { ...row.precision, confidence } }, original), false);
+  }
+});

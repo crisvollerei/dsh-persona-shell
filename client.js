@@ -541,7 +541,7 @@ window.__ModuleLoader__.load({
 }
     // END GENERATED CHAT PALETTE
 
-const CLIENT_BUILD = 2026120801;
+const CLIENT_BUILD = 2026120901;
 
     // --- host data -----------------------------------------------------------
 
@@ -5116,8 +5116,9 @@ const CLIENT_BUILD = 2026120801;
       if (row?.status !== 'ready' || typeof row.text !== 'string' || typeof original !== 'string') return false;
       if (!precision || precision.version !== 1 || precision.method !== 'llm-semantic-v1') return false;
       if (!Object.prototype.hasOwnProperty.call(PRECISION_VERDICT_LABELS, precision.verdict)) return false;
-      if (!Number.isInteger(precision.confidence) || precision.confidence < 0 || precision.confidence > 100) return false;
+      if (!Number.isFinite(precision.confidence) || precision.confidence < 0 || precision.confidence > 100) return false;
       if (typeof precision.summary !== 'string' || !precision.summary.trim() || !Array.isArray(precision.issues)) return false;
+      if (precision.issues.some(issue => typeof issue !== 'string' || !issue.trim())) return false;
       return precision.sourceHash === reviewFingerprint(original) && precision.targetHash === reviewFingerprint(row.text);
     }
 
@@ -5532,6 +5533,8 @@ const CLIENT_BUILD = 2026120801;
       const liveKey = rowKey(sessionId, node?.key);
       if (typeof node?.key === 'string' && data?.status === 'running') liveSeen.add(liveKey);
       const { state } = useHostState(sessionId, readingEligible ? seq : undefined);
+      const globallyEnabled = useGlobalEnabled();
+      const sessionEnabled = useSessionSwitch(sessionId);
       const [comparison, setComparison] = React.useState(undefined);
       const [feedbackOpen, setFeedbackOpen] = React.useState(false);
       const [expiredKey, setExpiredKey] = React.useState(undefined);
@@ -5542,11 +5545,12 @@ const CLIENT_BUILD = 2026120801;
       const [, setDismissTick] = React.useState(0);
       const precisionRequestRef = React.useRef(null);
       const precisionMountedRef = React.useRef(true);
+      const fallbackSummaryRef = React.useRef(null);
       const row = eligible ? state?.rows?.find((candidate) => candidate.seq === seq) : undefined;
       const switchesReady = state?.switchesReady !== false;
-      const switchLoading = eligible && globalEnabled && state !== undefined && !switchesReady;
-      const allowed = eligible && globalEnabled && !switchLoading && state?.sessionEnabled !== false
-        && state?.settings?.enabled !== false && sessionOff.get(sessionId) !== false;
+      const switchLoading = eligible && globallyEnabled && state !== undefined && !switchesReady;
+      const allowed = eligible && globallyEnabled && !switchLoading && state?.sessionEnabled !== false
+        && state?.settings?.enabled !== false && sessionEnabled;
       React.useEffect(() => {
         if (!allowed) return undefined;
         const timer = setTimeout(() => setExpiredKey(key), HOLD_PLACEHOLDER_MS);
@@ -5590,11 +5594,11 @@ const CLIENT_BUILD = 2026120801;
       const showHeader = eligible && row?.final === true && ['ready','failed','skipped'].includes(row.status);
       const hasPrecisionReview = ready && validPrecisionReview(row, original);
       const precisionOfferKey = row ? `${key}:${row.version}` : '';
-      const precisionOffer = showHeader && !ready && row?.precisionOffer ? row.precisionOffer : null;
+      const precisionOffer = allowed && showHeader && !ready && row?.precisionOffer ? row.precisionOffer : null;
       const precisionDismissed = precisionOfferKey !== '' && precisionOfferDismissed.has(precisionOfferKey);
       const showPrecisionBanner = Boolean(precisionOffer && (!precisionDismissed || precisionRunning || (row.retrying && row.precisionStage)));
       const runPrecision = async () => {
-        if (!row || precisionRequestRef.current || row.retrying || !row.speaker?.id) return;
+        if (!allowed || !row || precisionRequestRef.current || row.retrying || !row.speaker?.id) return;
         precisionOfferDismissed.delete(precisionOfferKey);
         const request = { key };
         precisionRequestRef.current = request;
@@ -5629,6 +5633,7 @@ const CLIENT_BUILD = 2026120801;
         if (precisionOfferKey) precisionOfferDismissed.add(precisionOfferKey);
         setPrecisionError('');
         setDismissTick((value) => value + 1);
+        fallbackSummaryRef.current?.focus({ preventScroll: true });
       };
       const showReading=readingEligible&&(state?.reports?.some(report=>report.seq===seq&&report.final===true)
         ||(!Array.isArray(state?.reports)&&row?.final===true));
@@ -5657,7 +5662,7 @@ const CLIENT_BUILD = 2026120801;
         ) : null,
         showHeader && !ready && reportFallbackReason(row) ? h('details', { 'data-persona-shell': 'fallback-reason',
           style: { color: 'var(--dsw-alias-label-secondary)', fontSize: '12px', lineHeight: 1.6, marginBottom: '6px' } },
-          h('summary', { style: { cursor: 'pointer' } }, '为什么显示原文'),
+          h('summary', { ref: fallbackSummaryRef, style: { cursor: 'pointer' } }, '为什么显示原文'),
           h('span', { style: { display: 'block', maxWidth: '42em', marginTop: '3px' } }, reportFallbackReason(row)),
           precisionOffer && precisionDismissed && !precisionRunning && !(row.retrying && row.precisionStage)
             ? h('button', {

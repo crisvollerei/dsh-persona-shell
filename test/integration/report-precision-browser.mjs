@@ -51,10 +51,19 @@ const entry = `
   const candidate = ${JSON.stringify(candidate)};
   const host = window.precisionHost = {
     row: ${JSON.stringify(seedRow)}, rev: 1, posts: [], reads: [], sessionId: 'work',
+    globalEnabled: true, sessionEnabled: true, controlRev: 1,
   };
   const respond = (value, status = 200) => ({ ok: status < 300, status, json: async () => structuredClone(value) });
   const pending = new Map();
   const refresh = () => plugin.__testing.refreshState(host.sessionId);
+  window.setPrecisionControls = (patch, revision = host.controlRev + 1) => {
+    const settings = { globalEnabled: host.globalEnabled, sessionEnabled: host.sessionEnabled, ...patch };
+    if (revision >= host.controlRev) Object.assign(host, settings, { controlRev: revision });
+    plugin.__testing.applyControls({ instanceId: 'precision-test', controlRev: revision,
+      settings: { enabled: settings.globalEnabled },
+      sessionSwitches: { instanceId: 'precision-test', rev: revision, values: { [host.sessionId]: settings.sessionEnabled } },
+    }, revision);
+  };
   window.advancePrecision = async stage => {
     host.row.precisionStage = stage;
     host.rev++;
@@ -187,6 +196,8 @@ try {
       await screenshot(page, `offer-${theme}-${width}.png`);
       await button(page, '暂不需要').click();
       await offer(page).waitFor({ state: 'detached' });
+      assert.equal(await page.locator('[data-persona-shell="fallback-reason"] summary').evaluate(node => node === document.activeElement), true,
+        'dismissing the offer returns focus to this report fallback explanation');
       await page.getByText('为什么显示原文', { exact: true }).click();
       await button(page, '启用高精度转述').click();
       await offer(page).getByText(/第 1\/2 步/).waitFor();
@@ -249,6 +260,37 @@ try {
   assert.equal(await button(failed, '启用高精度转述').isEnabled(), true);
   await failed.close();
 
+  for (const scope of ['globalEnabled', 'sessionEnabled']) {
+    const toggled = await prepare();
+    await toggled.evaluate(scope => window.setPrecisionControls({ [scope]: false }), scope);
+    await offer(toggled).waitFor({ state: 'detached' });
+    assert.equal(await button(toggled, '启用高精度转述').count(), 0, 'disabled rewriting hides a stale offer');
+    assert.equal(await button(toggled, '调整表达').isEnabled(), true);
+    await button(toggled, '调整表达').click();
+    const feedback = toggled.getByRole('dialog', { name: '调整这份汇报的表达', exact: true });
+    await feedback.waitFor();
+    await toggled.keyboard.press('Escape');
+    await feedback.waitFor({ state: 'detached' });
+    await toggled.evaluate(scope => window.setPrecisionControls({ [scope]: true }), scope);
+    await offer(toggled).waitFor();
+    await button(toggled, '暂不需要').click();
+    await toggled.getByText('为什么显示原文', { exact: true }).click();
+    await button(toggled, '启用高精度转述').waitFor();
+    await toggled.evaluate(scope => {
+      window.setPrecisionControls({ [scope]: false });
+      window.setPrecisionControls({ [scope]: true });
+      window.setPrecisionControls({ [scope]: false });
+      window.setPrecisionControls({ [scope]: true }, window.precisionHost.controlRev - 1);
+    }, scope);
+    await button(toggled, '启用高精度转述').waitFor({ state: 'detached' });
+    assert.equal(await offer(toggled).count(), 0, 'older toggle replies cannot restore the offer');
+    assert.equal(await button(toggled, '调整表达').isEnabled(), true);
+    assert.equal(await toggled.evaluate(() => window.precisionHost.posts.length), 0);
+    await toggled.evaluate(scope => window.setPrecisionControls({ [scope]: true }), scope);
+    await button(toggled, '启用高精度转述').waitFor();
+    await toggled.close();
+  }
+
   const switched = await prepare();
   await button(switched, '启用高精度转述').click();
   await switched.evaluate(() => window.changeReport());
@@ -266,7 +308,10 @@ try {
 
   assert.deepEqual(errors, []);
   assert.deepEqual(external, []);
-  const result = { results, errors, external, modelCalls: 0 };
+  const result = { results,
+    checks: ['dismiss-focus-return', 'global-disable-stale-offer', 'session-disable-stale-offer',
+      'rapid-toggle-late-response', 'manual-feedback-while-disabled', 'unsupported-thinking', 'report-switch-pending-request'],
+    errors, external, modelCalls: 0 };
   if (values.output) writeFileSync(path.join(values.output, 'results.json'), JSON.stringify(result, null, 2));
   console.log(JSON.stringify(result));
 } finally {

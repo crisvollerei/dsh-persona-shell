@@ -92,7 +92,7 @@ const MAX_SESSION_SWITCHES = 500;
  * loaded" are indistinguishable from the transcript alone; the public probe
  * publishes both ids so a restart can be verified with one request.
  */
-const HOST_BUILD = 2026120801;
+const HOST_BUILD = 2026120901;
 const DIRECTOR_REASONS = new Set(['wire-type','wire-size','control','json','duplicate-key','shape','choice','goal','contribution','actor','event','evidence',
   'stale-event','author','normal-ineligible','peer-ineligible','peer-call','non-stop','tool-call','too-long','scene','support']);
 const DIRECTOR_FINISHES = new Set(['stop','max-tokens','tool-calls','error','aborted']);
@@ -1554,6 +1554,7 @@ export function apply(ctx, rawConfig, runtime = {}) {
       const proposal=manualReportRow(sessionId,report.seq);if(proposal)own.push(proposal);
     }
     own.sort((a, b) => a.seq - b.seq);
+    const sessionEnabled = rewriteAllowedFor(sessionId);
     return {
       instanceId,
       rev: revisions.get(sessionId) ?? 0,
@@ -1562,7 +1563,7 @@ export function apply(ctx, rawConfig, runtime = {}) {
       sessionSwitches: sessionId === '' ? sessionSwitchState() : undefined,
       // The effective value for this session; `sessionEnabled` alone would
       // misreport the global switch as on. The full map arrives in /settings.
-      sessionEnabled: settings.enabled === true && enabledRestored && sessionEnabledFor(sessionId),
+      sessionEnabled,
       switchesReady: enabledRestored,
       reports: reportViews.list(sessionId),
       rows: own.map((row) => {
@@ -1572,12 +1573,12 @@ export function apply(ctx, rawConfig, runtime = {}) {
         const ready=settingsRestored&&enabledRestored&&!storeClosing,flight=inFlight.has(`${sessionId}:${row.seq}`);
         const cache=projectedRows.get(row);
         if(cache && cache.rev===row.rev && cache.process===process && cache.memory===memory && cache.memRev===memRev && Date.now()<cache.expires
-          && cache.ready===ready && cache.flight===flight && cache.presets===presets)return cache.view;
+          && cache.ready===ready && cache.sessionEnabled===sessionEnabled && cache.flight===flight && cache.presets===presets)return cache.view;
         const entries=memory>=0&&row.speaker?memories.references(row.memoryRefs,{personaId:row.speaker.id,sessionId}):[];
         const retryReason=reportRetryUnavailable(row,sessionId);
         const speakerPreset=row.speaker?presets.find((p)=>p.id===row.speaker.id):undefined;
         const precisionRunning=row.retrying===true && typeof row.precisionStage==='string';
-        const precisionOffer=row.final===true && ['skipped','failed'].includes(row.status) && (retryReason===null || precisionRunning) && speakerPreset
+        const precisionOffer=sessionEnabled && row.final===true && ['skipped','failed'].includes(row.status) && (retryReason===null || precisionRunning) && speakerPreset
           ? detectTranslationFallback({
             original: row.original,
             reason: row.reason,
@@ -1616,7 +1617,7 @@ export function apply(ctx, rawConfig, runtime = {}) {
         };
         if (row.rev !== undefined) {
           view[ROW_REV] = ++nextWireRev;
-          projectedRows.set(row,{rev:row.rev,process,memory,memRev,ready,flight,presets,view,
+          projectedRows.set(row,{rev:row.rev,process,memory,memRev,ready,sessionEnabled,flight,presets,view,
             expires:Math.min(Infinity,...entries.map(e=>e.expiresAt??Infinity))});
         }
         return view;
@@ -1673,7 +1674,7 @@ export function apply(ctx, rawConfig, runtime = {}) {
     memories,
     conversationErrors, conversations, conversationState, hydrate, latestSourceSeq, manualReportRow,
     memoryConsolidator, personaFor, getPresets: () => presets, reportRetryUnavailable,
-    reportViewJobs, reportViews, revisionFor, rewrite, precisionRewrite, cancelPrecisionRewrite, precisionLanguageMemory,
+    reportViewJobs, reportViews, revisionFor, rewrite, rewriteAllowedFor, precisionRewrite, cancelPrecisionRewrite, precisionLanguageMemory,
     ROUTE, rows, samples, saveMemoryMutation, sendJson, sessionRows, setReportRow, settings,
     getSettingsRestored: () => settingsRestored, getStore: () => store, getStoreClosing: () => storeClosing,
     getStoreState: () => storeState, touch, trackModelTask,
