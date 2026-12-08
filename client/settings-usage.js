@@ -1,11 +1,11 @@
 // SECTION usage
     const USAGE_SECTIONS = [
-      { label: '工作转述', keys: ['rewrite', 'progress'], tone: 'rewrite' },
+      { label: '工作转述', keys: ['rewrite', 'precision-rewrite', 'precision-review', 'progress'], tone: 'rewrite' },
       { label: '报告阅读', keys: ['report-visualization'], tone: 'visualization' },
       { label: '聊天室', keys: ['chat', 'chat-context-selection', 'chat-participation', 'chat-support-research', 'chat-support-reason', 'chat-support-summarize', 'reply-suggestions', 'chat-draft'], tone: 'chat' },
       { label: '其他功能', keys: ['preset', 'persona-preview', 'memory'], tone: 'other' },
     ];
-    const USAGE_NAMES = { rewrite: '汇报改写', progress: '静默播报', 'report-visualization':'报告阅读', chat: '角色发言',
+    const USAGE_NAMES = { rewrite: '汇报改写', 'precision-rewrite': '高精度转述', 'precision-review': '语义审查', progress: '静默播报', 'report-visualization':'报告阅读', chat: '角色发言',
       'chat-support-research':'调查资料', 'chat-support-reason':'深入推演', 'chat-support-summarize':'整理工作参考', 'chat-context-selection':'轮次规划', 'chat-participation': '调度判断', 'reply-suggestions': '快捷回复', 'chat-draft':'指令整理', preset: '预设生成','persona-preview':'人格试说', memory: '记忆提取' };
     const usageNumber = (n) => Number.isSafeInteger(n) && n >= 0 ? n.toLocaleString('zh-CN') : '—';
     const usageTokens = (m) => m.calls > 0 && !m.usageCalls ? '未上报' : usageNumber(m.totalTokens);

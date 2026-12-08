@@ -235,3 +235,25 @@ test('readable output keeps its existing quantity warning without the formal-rep
   assert.deepEqual(result.value.blocks.map(block => block.text), ['修改两处配置，12项检查全部通过。']);
   assert.ok(result.warnings.some(warning => warning.code === 'readable-wording-review'));
 });
+test('English-to-Chinese indefinite classifiers do not invent phantom 1 counts while real extra counts still fail', () => {
+  const original = 'Goal complete. An audit, a 12-file standards package, 8 check CLIs, and 10 synthetic probes are all in place.';
+  const naturalZh = '目标完成了。一次审计、一个 12 个文件的规范包、8 个检查 CLI 和 10 个合成探针都已经就位。';
+  assert.equal(checkReportFidelity({ original, candidate: naturalZh, allowEquivalentQuantities: true }).ok, true);
+
+  // Genuine invented counts (>= 2 or Arabic digits) still fail.
+  const invented = '目标完成了。三个规范包、12 个文件、8 个检查 CLI 和 10 个合成探针都已经就位。';
+  assert.deepEqual(checkReportFidelity({ original, candidate: invented, allowEquivalentQuantities: true }).reasons, ['quantity-change']);
+
+  // Explicit Arabic 1 in the English source still maps to Chinese 一个 when unmatched.
+  const withExplicitOne = '1 error found and 10 warnings remain in the report.';
+  assert.equal(checkReportFidelity({ original: withExplicitOne, candidate: '报告里发现一个错误，还剩 10 个警告。', allowEquivalentQuantities: true }).ok, true);
+
+  const counted = 'The verification completed with 2 successful checks and 0 failed checks.';
+  assert.equal(checkReportFidelity({ original: counted,
+    candidate: '校验已经完成，2项检查通过，0项失败，只有一项检查尚未开始。', allowEquivalentQuantities: true }).ok, false);
+  const withArticle = 'A report records 2 successful checks and 0 failed checks.';
+  for (const candidate of [
+    '报告记下2项检查通过、0项失败，只有一项检查尚未开始。',
+    '一份报告记下2项检查通过、0项失败，一项新检查、一项额外检查也通过了。',
+  ]) assert.equal(checkReportFidelity({ original: withArticle, candidate, allowEquivalentQuantities: true }).ok, false, candidate);
+});

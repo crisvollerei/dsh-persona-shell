@@ -23,6 +23,7 @@ import { createHostStorage } from './lib/host-storage.js';
 import { createHostMemoryPresets } from './lib/host-memory-presets.js';
 import { createHostChatRoutes } from './lib/host-chat-routes.js';
 import { createHostReportRoutes } from './lib/host-report-routes.js';
+import { detectTranslationFallback } from './lib/report-precision.js';
 import { createHostSettingsRoutes } from './lib/host-settings-routes.js';
 import { createHostMemoryRoutes } from './lib/host-memory-routes.js';
 import { createHostStatusRoutes } from './lib/host-status-routes.js';
@@ -91,7 +92,7 @@ const MAX_SESSION_SWITCHES = 500;
  * loaded" are indistinguishable from the transcript alone; the public probe
  * publishes both ids so a restart can be verified with one request.
  */
-const HOST_BUILD = 2026120303;
+const HOST_BUILD = 2026120801;
 const DIRECTOR_REASONS = new Set(['wire-type','wire-size','control','json','duplicate-key','shape','choice','goal','contribution','actor','event','evidence',
   'stale-event','author','normal-ineligible','peer-ineligible','peer-call','non-stop','tool-call','too-long','scene','support']);
 const DIRECTOR_FINISHES = new Set(['stop','max-tokens','tool-calls','error','aborted']);
@@ -1396,7 +1397,7 @@ export function apply(ctx, rawConfig, runtime = {}) {
   async function resolveChatRouteAsync(sessionId,options,signal) {return routePair(await modelRoutes.resolve(sessionId,options,{signal}));}
 
   const {
-    isSubagent, isUserMessage, reportText, hasToolCall, enqueue, skip, rewrite,
+    isSubagent, isUserMessage, reportText, hasToolCall, enqueue, skip, rewrite, precisionRewrite, cancelPrecisionRewrite,
   } = createHostRewrite({
     emitRewrite, memories, finishRelayCard,
     getReportAddress: () => { ensureChatProfile(); const profile = chatProfile.read(); return profile.reportAddress ? profile.userAddress : ''; },
@@ -1538,6 +1539,8 @@ export function apply(ctx, rawConfig, runtime = {}) {
     res.end(body);
   };
 
+  const precisionLanguageMemory = (personaId, sessionId) =>
+    settings.memory ? memories.select({ personaId, sessionId }).map((e) => e.content) : [];
   const projectedRows=new WeakMap();
   let nextWireRev=0;
   const stateFor = (sessionId) => {
@@ -1564,13 +1567,25 @@ export function apply(ctx, rawConfig, runtime = {}) {
       reports: reportViews.list(sessionId),
       rows: own.map((row) => {
         const process=settings.processToolUsage===true && settings.includeToolSteps===true && row.final!==true;
-        const memory=settings.memory===true && row.memoryRefs?.length ? memories.revision() : -1;
+        const memRev=settings.memory===true ? memories.revision() : -1;
+        const memory=settings.memory===true && row.memoryRefs?.length ? memRev : -1;
         const ready=settingsRestored&&enabledRestored&&!storeClosing,flight=inFlight.has(`${sessionId}:${row.seq}`);
         const cache=projectedRows.get(row);
-        if(cache && cache.rev===row.rev && cache.process===process && cache.memory===memory && Date.now()<cache.expires
+        if(cache && cache.rev===row.rev && cache.process===process && cache.memory===memory && cache.memRev===memRev && Date.now()<cache.expires
           && cache.ready===ready && cache.flight===flight && cache.presets===presets)return cache.view;
         const entries=memory>=0&&row.speaker?memories.references(row.memoryRefs,{personaId:row.speaker.id,sessionId}):[];
         const retryReason=reportRetryUnavailable(row,sessionId);
+        const speakerPreset=row.speaker?presets.find((p)=>p.id===row.speaker.id):undefined;
+        const precisionRunning=row.retrying===true && typeof row.precisionStage==='string';
+        const precisionOffer=row.final===true && ['skipped','failed'].includes(row.status) && (retryReason===null || precisionRunning) && speakerPreset
+          ? detectTranslationFallback({
+            original: row.original,
+            reason: row.reason,
+            final: true,
+            pack: speakerPreset.pack,
+            memory: precisionLanguageMemory(speakerPreset.id, sessionId),
+          }) ?? undefined
+          : undefined;
         const view={
         seq: row.seq,
         sourceHash: row.sourceHash,
@@ -1584,6 +1599,9 @@ export function apply(ctx, rawConfig, runtime = {}) {
         version: row.version ?? 1,
         speaker: row.speaker,
         retrying: row.retrying === true,
+        precisionStage: row.precisionStage,
+        precisionOffer,
+        precision: row.precision,
         feedbackError: row.feedbackError,
         canRetry: retryReason===null,
         retryUnavailableReason: retryReason,
@@ -1598,7 +1616,7 @@ export function apply(ctx, rawConfig, runtime = {}) {
         };
         if (row.rev !== undefined) {
           view[ROW_REV] = ++nextWireRev;
-          projectedRows.set(row,{rev:row.rev,process,memory,ready,flight,presets,view,
+          projectedRows.set(row,{rev:row.rev,process,memory,memRev,ready,flight,presets,view,
             expires:Math.min(Infinity,...entries.map(e=>e.expiresAt??Infinity))});
         }
         return view;
@@ -1649,16 +1667,16 @@ export function apply(ctx, rawConfig, runtime = {}) {
   });
 
   const reportRoutePaths = new Set([
-    ROUTE + '/report-visualization', ROUTE + '/conversation', ROUTE + '/feedback',
+    ROUTE + '/report-visualization', ROUTE + '/conversation', ROUTE + '/feedback', ROUTE + '/precision-rewrite',
   ]);
   const handleReportRoutes = createHostReportRoutes({
     memories,
     conversationErrors, conversations, conversationState, hydrate, latestSourceSeq, manualReportRow,
     memoryConsolidator, personaFor, getPresets: () => presets, reportRetryUnavailable,
-    reportViewJobs, reportViews, revisionFor, rewrite, ROUTE, rows, samples, saveMemoryMutation,
-    sendJson, sessionRows, setReportRow, settings, getSettingsRestored: () => settingsRestored,
-    getStore: () => store, getStoreClosing: () => storeClosing, getStoreState: () => storeState,
-    touch, trackModelTask,
+    reportViewJobs, reportViews, revisionFor, rewrite, precisionRewrite, cancelPrecisionRewrite, precisionLanguageMemory,
+    ROUTE, rows, samples, saveMemoryMutation, sendJson, sessionRows, setReportRow, settings,
+    getSettingsRestored: () => settingsRestored, getStore: () => store, getStoreClosing: () => storeClosing,
+    getStoreState: () => storeState, touch, trackModelTask,
   });
 
   const settingsRoutePaths = new Set([

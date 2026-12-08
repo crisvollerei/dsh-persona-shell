@@ -584,3 +584,74 @@ test('progress subscribes before any assistant exists, prefixes plain text local
   assert.equal(views().at(-1).visible, false);
   assert.equal(app.timers.size, 0);
 });
+
+test('cross-language final fallback renders precision offer banner, supports dismiss/re-entry, and renders semantic review card below report', async (t) => {
+  const original = 'Goal complete. 62 files audited and 8 checks passed.';
+  const translated = '目标完成，已审计 62 个文件，8 项检查全部通过。';
+  const app = await mount(t, {
+    host: {
+      rev: 1,
+      settings: { reviewThreshold: 0 },
+      rows: [{
+        seq: 7, version: 1, status: 'skipped', reason: 'source-quantity-change', final: true, canRetry: true,
+        speaker: { id: 'fish', name: '大肥鱼' },
+        precisionOffer: { sourceLanguage: 'en', targetLanguage: 'zh', reason: 'source-quantity-change' },
+      }],
+    },
+  });
+  await app.refresh();
+  let tree = app.render(nodeOf([{ kind: 'text', text: original }]));
+  const { PrecisionOfferBanner, PrecisionReviewCard, ReviewHint, ComparisonDialog } = app.module.__testing;
+
+  // Offer banner sits above the official report before user action.
+  const offer = all(tree).find((el) => el.type === PrecisionOfferBanner);
+  assert.ok(offer, 'cross-language fallback shows the precision rewrite offer banner');
+  assert.ok(all(tree).indexOf(offer) < all(tree).indexOf(first(tree)));
+
+  // Dismissing hides the banner but leaves a quiet re-entry button inside fallback-reason.
+  offer.props.onDismiss();
+  tree = app.renderer.render();
+  assert.equal(all(tree).find((el) => el.type === PrecisionOfferBanner), undefined);
+  const fallbackDetails = all(tree).find((el) => el.props?.['data-persona-shell'] === 'fallback-reason');
+  const reentry = all(fallbackDetails).find((el) => el.type === 'button' && el.children.includes('启用高精度转述'));
+  assert.ok(reentry, 'dismissing still preserves a re-entry trigger inside fallback details');
+
+  // Re-triggering sends POST /precision-rewrite with action=run.
+  await reentry.props.onClick();
+  const precisionCall = app.requests.find((req) => req.url.endsWith('/precision-rewrite'));
+  assert.ok(precisionCall, 'clicking precision rewrite dispatches POST /precision-rewrite');
+  assert.deepEqual(JSON.parse(precisionCall.options.body), {
+    action: 'run', sessionId: 's1', seq: 7, version: 1, personaId: 'fish',
+  });
+
+  // Once settled with independent semantic review, PrecisionReviewCard sits below the report
+  // and suppresses the redundant local lexical ReviewHint.
+  const lexicalReview = assessRewrite({ original, candidate: translated, maskedOriginal: original, maskedCandidate: translated });
+  const precision = {
+    version: 1, method: 'llm-semantic-v1', verdict: 'mismatch', confidence: 64,
+    summary: '存在细微语义差异，请对照原文确认。',
+    issues: ['原句限制条件表达不够明确'],
+    sourceLanguage: 'en', targetLanguage: 'zh',
+    sourceHash: lexicalReview.sourceHash, targetHash: lexicalReview.targetHash,
+  };
+  app.state.rows = [{
+    seq: 7, version: 2, status: 'ready', text: translated, final: true, canRetry: true,
+    speaker: { id: 'fish', name: '大肥鱼' }, review: lexicalReview, precision,
+  }];
+  await app.refresh();
+  tree = app.renderer.render();
+  assert.equal(first(tree).props.node.data.blocks[0].text, translated);
+  const card = all(tree).find((el) => el.type === PrecisionReviewCard);
+  assert.ok(card, 'independent semantic review card renders below the rewritten report');
+  assert.ok(all(tree).indexOf(card) > all(tree).indexOf(first(tree)));
+  assert.equal(all(tree).find((el) => el.type === ReviewHint), undefined,
+    'redundant local lexical bigram hint is suppressed when LLM semantic review is present');
+
+  // Clicking onCompare inside PrecisionReviewCard opens the official ComparisonDialog.
+  card.props.onCompare();
+  tree = app.renderer.render();
+  const comparison = all(tree).find((el) => el.type === ComparisonDialog);
+  assert.ok(comparison);
+  assert.equal(comparison.props.original, original);
+  assert.equal(comparison.props.persona, translated);
+});

@@ -790,6 +790,110 @@
     };
     const REVIEW_REASONS = Object.keys(REVIEW_REASON_LABELS);
 
+    const PRECISION_LANGUAGE_LABELS = { zh: '中文', en: '英文' };
+    const PRECISION_VERDICT_LABELS = {
+      consistent: '语义一致',
+      'minor-diff': '存在细节差异',
+      mismatch: '发现语义偏差，请对照原文',
+    };
+    const precisionOfferDismissed = new Set();
+    const PRECISION_UI_CSS = `
+      .dsh-persona-precision-offer,.dsh-persona-precision-review{box-sizing:border-box;margin:6px 0 8px;padding:9px 12px;border:1px solid var(--dsw-alias-border-l1,#d8dfe7);border-inline-start:3px solid var(--dsw-alias-brand-primary,#3976c3);border-radius:8px;background:var(--dsw-alias-bg-layer-2,#f5f7fa);color:var(--dsw-alias-label-primary,inherit);font-size:12px;line-height:1.6;overflow-wrap:anywhere}
+      .dsh-persona-precision-offer p,.dsh-persona-precision-review p{margin:0}
+      .dsh-persona-precision-note{margin-top:3px!important;color:var(--dsw-alias-label-secondary,#607080);font-size:11px}
+      .dsh-persona-precision-actions{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-top:8px}
+      .dsh-persona-precision-offer button,.dsh-persona-precision-review button{font:inherit;font-size:12px;line-height:1.4;min-height:28px;padding:4px 10px;border-radius:6px;border:1px solid var(--dsw-alias-border-l1,#d8dfe7);background:var(--dsw-alias-bg-layer-1,#fff);color:var(--dsw-alias-label-primary,inherit);cursor:pointer}
+      .dsh-persona-precision-offer button[data-primary]{background:var(--dsw-alias-brand-primary,#3976c3);border-color:transparent;color:#fff;font-weight:500}
+      .dsh-persona-precision-offer button:disabled,.dsh-persona-precision-review button:disabled{opacity:.55;cursor:default}
+      .dsh-persona-precision-offer :is(button,summary):focus-visible,.dsh-persona-precision-review :is(button,summary):focus-visible{outline:2px solid var(--dsw-alias-brand-primary,currentColor);outline-offset:2px}
+      .dsh-persona-precision-error{margin-top:6px!important;color:var(--dsw-alias-state-warning-primary,#b45309)}
+      .dsh-persona-precision-review{margin:8px 0 2px;color:var(--dsw-alias-label-secondary,#607080)}
+      .dsh-persona-precision-review[data-verdict=consistent]{border-inline-start-color:#398879}
+      .dsh-persona-precision-review[data-verdict=minor-diff]{border-inline-start-color:var(--dsw-alias-state-warning-primary,#b47a24)}
+      .dsh-persona-precision-review[data-verdict=mismatch]{border-inline-start-color:var(--dsw-alias-state-warning-primary,#c66d55)}
+      .dsh-persona-precision-head{display:flex;align-items:center;flex-wrap:wrap;gap:6px 10px}
+      .dsh-persona-precision-score{color:var(--dsw-alias-label-primary,inherit);font-weight:600;font-variant-numeric:tabular-nums}
+      .dsh-persona-precision-verdict{color:var(--dsw-alias-label-secondary,#607080)}
+      .dsh-persona-precision-review[data-verdict=mismatch] .dsh-persona-precision-verdict{color:var(--dsw-alias-state-warning-primary,#c66d55);font-weight:500}
+      .dsh-persona-precision-review .dsh-persona-precision-compare{margin-inline-start:auto;border:0;background:transparent;color:var(--dsw-alias-brand-primary,#3976c3);padding:2px 4px;min-height:24px}
+      .dsh-persona-precision-details{margin-top:6px}
+      .dsh-persona-precision-details>summary{cursor:pointer;color:var(--dsw-alias-label-secondary,#607080);user-select:none}
+      .dsh-persona-precision-summary{margin-top:6px!important;color:var(--dsw-alias-label-primary,inherit)}
+      .dsh-persona-precision-issues{margin:6px 0 4px;padding-inline-start:18px;color:var(--dsw-alias-label-primary,inherit)}
+      .dsh-persona-precision-issues li{margin:2px 0}
+      @media (prefers-reduced-motion:no-preference){
+        @keyframes dsh-precision-enter{from{opacity:.5;transform:translateY(3px)}to{opacity:1;transform:none}}
+        .dsh-persona-precision-offer,.dsh-persona-precision-review{animation:dsh-precision-enter 150ms ease-out}
+        .dsh-persona-precision-offer button:enabled,.dsh-persona-precision-review button:enabled{transition:background-color 120ms ease,transform 100ms ease}
+        .dsh-persona-precision-offer button:enabled:active,.dsh-persona-precision-review button:enabled:active{transform:translateY(1px)}
+      }
+    `;
+
+    function validPrecisionReview(row, original) {
+      const precision = row?.precision;
+      if (row?.status !== 'ready' || typeof row.text !== 'string' || typeof original !== 'string') return false;
+      if (!precision || precision.version !== 1 || precision.method !== 'llm-semantic-v1') return false;
+      if (!Object.prototype.hasOwnProperty.call(PRECISION_VERDICT_LABELS, precision.verdict)) return false;
+      if (!Number.isInteger(precision.confidence) || precision.confidence < 0 || precision.confidence > 100) return false;
+      if (typeof precision.summary !== 'string' || !precision.summary.trim() || !Array.isArray(precision.issues)) return false;
+      return precision.sourceHash === reviewFingerprint(original) && precision.targetHash === reviewFingerprint(row.text);
+    }
+
+    function PrecisionOfferBanner({ sessionId, row, offer, onDismiss, running, error, onRun, onCancel }) {
+      const sourceName = PRECISION_LANGUAGE_LABELS[offer.sourceLanguage] ?? offer.sourceLanguage;
+      const targetName = PRECISION_LANGUAGE_LABELS[offer.targetLanguage] ?? offer.targetLanguage;
+      const busy = running || (row.retrying === true && typeof row.precisionStage === 'string');
+      const stageText = row.precisionStage === 'reviewing'
+        ? '第 2/2 步：正在独立思考审查语义一致性…'
+        : '第 1/2 步：正在开启思考进行跨语言转写…';
+      return h('section', {
+        className: 'dsh-persona-precision-offer',
+        'data-persona-shell': 'precision-offer',
+        'aria-label': '跨语言高精度转述提示',
+      },
+      h('style', null, PRECISION_UI_CSS),
+      h('p', null, `原始汇报（${sourceName}）与你常用语言（${targetName}）不一致，常规转述未通过核对。是否额外启用一次高精度转述？`),
+      h('p', { className: 'dsh-persona-precision-note' }, '将开启思考转写一次，再调用同一模型以独立上下文审查语义一致性，并在正文下方给出评分。'),
+      h('div', { className: 'dsh-persona-precision-actions' },
+        h('button', {
+          type: 'button', 'data-primary': '', disabled: busy || row.retrying === true || !row.speaker?.id,
+          onClick: onRun,
+        }, busy ? (row.precisionStage === 'reviewing' ? '正在审查语义…' : '正在思考转写…') : '启用高精度转述'),
+        busy
+          ? h('button', { type: 'button', onClick: onCancel }, '停止')
+          : h('button', { type: 'button', disabled: row.retrying === true, onClick: onDismiss }, '暂不需要')),
+      busy ? h('p', { className: 'dsh-persona-precision-note', role: 'status', 'aria-live': 'polite' }, stageText) : null,
+      error ? h('p', { className: 'dsh-persona-precision-error', role: 'alert' }, error) : null);
+    }
+
+    function PrecisionReviewCard({ precision, onCompare }) {
+      const label = PRECISION_VERDICT_LABELS[precision.verdict] ?? '已完成核对';
+      return h('section', {
+        className: 'dsh-persona-precision-review',
+        'data-persona-shell': 'precision-review',
+        'data-verdict': precision.verdict,
+        'aria-label': '高精度转述独立语义审查',
+      },
+      h('style', null, PRECISION_UI_CSS),
+      h('div', { className: 'dsh-persona-precision-head' },
+        h('span', { className: 'dsh-persona-precision-score' }, `语义一致性评分 ${precision.confidence}/100`),
+        h('span', { className: 'dsh-persona-precision-verdict' }, label),
+        h('button', {
+          type: 'button', className: 'dsh-persona-precision-compare',
+          onClick: onCompare,
+        }, '对照原文')),
+      h('details', { className: 'dsh-persona-precision-details', open: precision.verdict === 'mismatch' ? true : undefined },
+        h('summary', null, precision.issues.length > 0 ? `查看审查明细（${precision.issues.length} 项提示）` : '查看审查明细'),
+        h('p', { className: 'dsh-persona-precision-summary' }, precision.summary),
+        precision.issues.length > 0
+          ? h('ul', { className: 'dsh-persona-precision-issues' }, ...precision.issues.map((item, index) => h('li', { key: index }, item)))
+          : null,
+        precision.selfReference
+          ? h('p', { className: 'dsh-persona-precision-note' }, '严格转述提示：转述者可能使用了自称，建议核对原文归属。')
+          : null,
+        h('p', { className: 'dsh-persona-precision-note' }, '同一模型以独立上下文进行思考审查，评分仅供参考。重要事实、数字和执行条件可以对照原文核实。')));
+    }
+
     function reviewNeeded(row, original, settings) {
       const review = row?.review;
       if (settings?.reviewHints === false || row?.status !== 'ready'
@@ -1151,6 +1255,11 @@
       const [expiredKey, setExpiredKey] = React.useState(undefined);
       const [stateExpiredKey, setStateExpiredKey] = React.useState(undefined);
       const [readingError,setReadingError]=React.useState('');
+      const [precisionRunning, setPrecisionRunning] = React.useState(false);
+      const [precisionError, setPrecisionError] = React.useState('');
+      const [, setDismissTick] = React.useState(0);
+      const precisionRequestRef = React.useRef(null);
+      const precisionMountedRef = React.useRef(true);
       const row = eligible ? state?.rows?.find((candidate) => candidate.seq === seq) : undefined;
       const switchesReady = state?.switchesReady !== false;
       const switchLoading = eligible && globalEnabled && state !== undefined && !switchesReady;
@@ -1167,7 +1276,13 @@
         return () => clearTimeout(timer);
       }, [allowed, key, state]);
       React.useEffect(() => { setComparison(undefined); }, [key, allowed, row?.status, row?.final]);
-      React.useEffect(() => { setFeedbackOpen(false); }, [key]);
+      React.useEffect(() => {
+        setFeedbackOpen(false);
+        setPrecisionError('');
+        setPrecisionRunning(false);
+        precisionRequestRef.current = null;
+      }, [key]);
+      React.useEffect(() => { precisionMountedRef.current = true; return () => { precisionMountedRef.current = false; }; }, []);
 
       if (allowed && !freshDecided.has(key) && state !== undefined) {
         freshDecided.set(key, liveSeen.has(liveKey));
@@ -1191,6 +1306,48 @@
       const report = renderOfficial(delegate, props, displayNode(node, text));
       const ready = branch === 'persona';
       const showHeader = eligible && row?.final === true && ['ready','failed','skipped'].includes(row.status);
+      const hasPrecisionReview = ready && validPrecisionReview(row, original);
+      const precisionOfferKey = row ? `${key}:${row.version}` : '';
+      const precisionOffer = showHeader && !ready && row?.precisionOffer ? row.precisionOffer : null;
+      const precisionDismissed = precisionOfferKey !== '' && precisionOfferDismissed.has(precisionOfferKey);
+      const showPrecisionBanner = Boolean(precisionOffer && (!precisionDismissed || precisionRunning || (row.retrying && row.precisionStage)));
+      const runPrecision = async () => {
+        if (!row || precisionRequestRef.current || row.retrying || !row.speaker?.id) return;
+        precisionOfferDismissed.delete(precisionOfferKey);
+        const request = { key };
+        precisionRequestRef.current = request;
+        setPrecisionRunning(true);
+        setPrecisionError('');
+        try {
+          const { ok, value } = await actionRequest('precision-rewrite', {
+            action: 'run',
+            sessionId,
+            seq: row.seq,
+            version: row.version,
+            personaId: row.speaker.id,
+            ...(row.sourceHash ? { sourceHash: row.sourceHash } : {}),
+          });
+          if (!precisionMountedRef.current || precisionRequestRef.current !== request) return;
+          if (!ok) setPrecisionError(actionError(value.error));
+          void refresh(sessionId);
+        } catch {
+          if (precisionMountedRef.current && precisionRequestRef.current === request) setPrecisionError(actionError());
+        } finally {
+          if (precisionRequestRef.current === request) {
+            precisionRequestRef.current = null;
+            if (precisionMountedRef.current) setPrecisionRunning(false);
+          }
+        }
+      };
+      const cancelPrecision = () => {
+        if (!row) return;
+        void actionRequest('precision-rewrite', { action: 'cancel', sessionId, seq: row.seq }).catch(() => {});
+      };
+      const dismissPrecision = () => {
+        if (precisionOfferKey) precisionOfferDismissed.add(precisionOfferKey);
+        setPrecisionError('');
+        setDismissTick((value) => value + 1);
+      };
       const showReading=readingEligible&&(state?.reports?.some(report=>report.seq===seq&&report.final===true)
         ||(!Array.isArray(state?.reports)&&row?.final===true));
       // Original previews contain text only; images/reasoning remain in the
@@ -1213,15 +1370,34 @@
             onClick: () => setComparison({ key, original:textBlocks[0].text, persona: row.text }),
           }, t('shell.showOriginal') ?? 'origin'):null,
           showHeader?h('button', { type: 'button', style: toggleStyle, 'aria-haspopup': 'dialog',
-            onClick: () => setFeedbackOpen({key,row}) }, row.retrying ? '正在调整…' : '调整表达'):null,
+            onClick: () => setFeedbackOpen({key,row}) }, row.retrying ? (row.precisionStage ? '高精度转述中…' : '正在调整…') : '调整表达'):null,
           showReading?h('button',{type:'button',style:toggleStyle,'aria-haspopup':'dialog',onClick:()=>{try{reportReadingRuntime.open(sessionId,seq,{sessionId,seq,text:original,cwd:props.cwd,openFile:props.openFile});setReadingError('');}catch(error){setReadingError(error.message);}}},'阅读报告'):null,
         ) : null,
         showHeader && !ready && reportFallbackReason(row) ? h('details', { 'data-persona-shell': 'fallback-reason',
           style: { color: 'var(--dsw-alias-label-secondary)', fontSize: '12px', lineHeight: 1.6, marginBottom: '6px' } },
           h('summary', { style: { cursor: 'pointer' } }, '为什么显示原文'),
-          h('span', { style: { display: 'block', maxWidth: '42em', marginTop: '3px' } }, reportFallbackReason(row))) : null,
+          h('span', { style: { display: 'block', maxWidth: '42em', marginTop: '3px' } }, reportFallbackReason(row)),
+          precisionOffer && precisionDismissed && !precisionRunning && !(row.retrying && row.precisionStage)
+            ? h('button', {
+              type: 'button', style: { ...toggleStyle, marginTop: '4px' },
+              onClick: () => void runPrecision(),
+            }, '启用高精度转述') : null) : null,
+        showPrecisionBanner
+          ? h(PrecisionOfferBanner, {
+            sessionId, row, offer: precisionOffer,
+            running: precisionRunning,
+            error: precisionError || row.feedbackError || '',
+            onRun: () => void runPrecision(),
+            onCancel: cancelPrecision,
+            onDismiss: dismissPrecision,
+          }) : null,
         readingError?h('small',{role:'status',style:{display:'block',color:'var(--dsw-alias-label-secondary)'}},readingError):null,
         report,
+        hasPrecisionReview
+          ? h(PrecisionReviewCard, {
+            precision: row.precision,
+            onCompare: () => setComparison({ key, original: textBlocks[0].text, persona: row.text }),
+          }) : null,
         ready && row.final !== true && state?.settings?.processToolUsage === true
           && state?.settings?.includeToolSteps !== false && typeof row.processNote === 'string'
           && row.processNote !== '' && Array.from(row.processNote).length <= 40
@@ -1232,14 +1408,14 @@
           : null,
         rewriteWaiting ? h('small', { role: 'status', 'data-persona-shell': 'rewrite-pending',
           style: { display:'block', fontSize:'12px', lineHeight:1.6, color:'var(--dsw-alias-label-secondary)' } }, '正在转述，原文可继续阅读。') : null,
-        ready && !comparisonOpen && reviewNeeded(row, original, state?.settings)
+        ready && !comparisonOpen && !hasPrecisionReview && reviewNeeded(row, original, state?.settings)
           ? h(ReviewHint, { key: `${key}:${row.review.sourceHash}:${row.review.targetHash}`, original, review: row.review, t, renderOriginal })
           : null,
         showHeader && ready && comparisonOpen ? h(ComparisonDialog, { original: comparison.original,
           persona: comparison.persona, t, onClose: () => setComparison(undefined) }) : null,
         eligible && feedbackOpen?.key===key ? h(ReportFeedback, { key, sessionId,showResult:!allowed,
           row:row??{...feedbackOpen.row,canRetry:false,retryUnavailableReason:'source-unavailable'},onClose: () => setFeedbackOpen(false) }) : null,
-        showHeader && row.feedbackError ? h('small', { role: 'status', style: { display: 'block', color: 'var(--dsw-alias-label-secondary)' } }, row.feedbackError) : null,
+        showHeader && row.feedbackError && !showPrecisionBanner ? h('small', { role: 'status', style: { display: 'block', color: 'var(--dsw-alias-label-secondary)' } }, row.feedbackError) : null,
       );
     }
 

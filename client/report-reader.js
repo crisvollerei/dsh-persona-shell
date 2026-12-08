@@ -57,6 +57,14 @@
       'report-no-prose': '这份汇报没有可调整的文字，代码等原样保留。',
       'feedback-rewrite-failed': '这次调整没有完成，已保留原来的汇报和你的输入。',
       'feedback-thinking-unavailable':'当前模型无法启用思考，原汇报与输入已保留；可更换模型，或关闭本次思考后重试。',
+      'precision-thinking-unavailable': '当前转述模型无法启用思考，无法执行高精度转述；可更换支持思考的模型，原汇报已保留。',
+      'precision-cancelled': '已停止高精度转述，原汇报保持不变。',
+      'precision-review-failed': '独立语义审查未完成或格式异常，未采用改写，原汇报已保留。',
+      'precision-markers-failed': '高精度转述未能完整保留技术字面量，未采用改写，原汇报已保留。',
+      'precision-timeout': '高精度转述等待超时，原汇报已保留，可以稍后重试。',
+      'precision-rewrite-failed': '这次高精度转述未完成，原汇报已保留。',
+      'precision-final-only': '仅最终汇报支持启用高精度转述。',
+      'precision-same-language': '这份汇报与当前目标语言一致，无需跨语言高精度转述。',
     }[error] ?? '没有保存成功，请重试。你的输入已经保留。');
     async function actionRequest(path, body) {
       const response = await fetch(`${ROUTE}/${path}`, body === undefined ? undefined

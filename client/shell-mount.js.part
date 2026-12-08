@@ -14,6 +14,9 @@
         accountAvatarSource,
         ConversationPanel,
         ReportFeedback,
+        PrecisionOfferBanner,
+        PrecisionReviewCard,
+        validPrecisionReview,
         ReportVisualizationWindow,
         reportFileMediaUrl,
         reportMarkdownMedia,
@@ -264,6 +267,7 @@
           freshDecided.clear();
           liveSeen.clear();
           diagnosticsTrail.clear();
+          precisionOfferDismissed.clear();
           setChatRendererState('disabled');
           return closingTransport?.dispose();
         };
