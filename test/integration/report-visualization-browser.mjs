@@ -70,7 +70,9 @@ window.__ModuleLoader__={load(d){plugin=d.factory(id=>{if(id==='react')return Re
 ${source}
 const host=window.visualMock=${JSON.stringify(seed)};
 const reply=(value,status=200)=>({ok:status<300,status,json:async()=>structuredClone(value)});
-const snapshot=(presentation='emphasis')=>{const cached=presentation==='readable'?host.readableCache:host.cache;return{available:!host.unavailable,reason:host.unavailable?'report-unavailable':undefined,source:host.unavailable?undefined:host.source,result:cached?(presentation==='readable'?host.readableResult:host.result):undefined,model:cached?{provider:'local',model:presentation==='readable'&&host.readableModel||'report-model'}:undefined,cached,running:host.readRunning===true,warnings:host.warnings}};
+const snapshot=(presentation='emphasis')=>{
+ if(presentation==='explanation')return {presentation,source:host.source,available:true,cached:!!host.full,result:host.full,model:host.full?{model:'report-model'}:undefined};
+ const cached=presentation==='readable'?host.readableCache:host.cache;return{available:!host.unavailable,reason:host.unavailable?'report-unavailable':undefined,source:host.unavailable?undefined:host.source,result:cached?(presentation==='readable'?host.readableResult:host.result):undefined,model:cached?{provider:'local',model:presentation==='readable'&&host.readableModel||'report-model'}:undefined,cached,running:host.readRunning===true,warnings:host.warnings}};
 window.fetch=async(url,options)=>{const parsed=new URL(url,'https://local.invalid'),route=parsed.pathname;
  if(route.endsWith('/state'))return reply({instanceId:'report-test',rev:host.seq,rows:window.fallbackReason?[{seq:host.seq,final:true,status:'skipped',reason:window.fallbackReason,speaker:{id:'test',name:'测试人格'}}]:[],reports:[{seq:host.seq,final:true,available:true,hash:host.source.hash}],settings:{enabled:host.enabled},sessionEnabled:false,switchesReady:true});
  if(route.endsWith('/report-visualization')){
@@ -82,9 +84,20 @@ window.fetch=async(url,options)=>{const parsed=new URL(url,'https://local.invali
    const outcome=host.saving?'saving':'cancelled';if(outcome==='cancelled')(host.cancelledIds??=[]).push(body.requestId);return reply({ok:true,outcome})}
   host.generations++;if(host.hold)await new Promise(resolve=>window.releaseGeneration=resolve);
   if(host.cancelledIds?.includes(body.requestId))return reply({error:'report-cancelled'},409);
-  if(host.thinkingUnavailable&&body.presentation==='readable'&&body.thinking!==false)return reply({error:'report-thinking-unavailable'},503);
+  if(host.thinkingUnavailable&&['readable','explanation'].includes(body.presentation)&&body.thinking!==false)return reply({error:'report-thinking-unavailable'},503);
   if(host.failSave){host.failSave=false;return reply({error:'report-save-failed'},503)}
   if(host.fail){const issue=host.fail==='all-original'?{code:'readable-all-fallback',path:'$.blocks'}:{code:'unknown-evidence',path:'$.annotations[0]',raw:'RAW_MODEL_SECRET'};host.fail=false;return reply({error:'report-invalid-output',issue},422)}
+  if(body.presentation==='explanation'){
+   const scoped=body.focusRef||body.question;
+   const answer=body.focusRef==='b2'?'重启客户端后，之前没发出去的草稿还在，可以接着写。报告没说换一台设备后能否找回。'
+    :body.focusRef==='b6'?'这条命令用来运行本地测试。单看命令无法判断执行结果。':'核对完以后，是否发布仍由你来决定。';
+   const result={schemaVersion:4,summary:{text:scoped?answer:'重启后还能接着写草稿。',refs:[body.focusRef||(scoped?'b10':'b2')]},
+    limits:[{text:'还没试过真实付费模型。',refs:['b5']}],actions:[{kind:'confirm',text:'请核对实际表现后再决定是否发布。',refs:['b10']}],
+    terms:[{term:'草稿',text:'还没有发出去的文字。',example:'比如写到一半的消息。',refs:['b2']}],
+    questions:[{question:'已经发布了吗？',text:'还没有发布。',refs:['b5']}]};
+   if(!scoped)host.full=result;
+   return reply({...snapshot(body.presentation),result,focusRef:body.focusRef,persistence:scoped?'temporary':'local',cached:!scoped,model:{model:'report-model'}});
+  }
   if(body.presentation==='readable')host.readableCache=true;else host.cache=true;return reply({...snapshot(body.presentation),cached:false});
  }
  if(route.endsWith('/settings')){if(options?.method){const patch=JSON.parse(options.body);host.settingsPosts.push(patch);Object.assign(host.settings,patch);}return reply({settings:host.settings,presets:[],memory:[]})}
@@ -277,7 +290,129 @@ async function checkReadableReviewLinks(width,height){
   assert.equal(await writes(),1,'explicit regeneration is the sole post, with no automatic retry');
  }finally{await page.close();}
 }
+async function checkExplanation(width) {
+ const page=await prepare({touch:width<500});
+ page.setDefaultTimeout(5000);
+ try {
+  await page.setViewportSize({width,height:width<500?720:920});
+  await page.evaluate(dark=>{
+   if(dark)document.documentElement.dataset.theme='dark';
+   Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async text=>window.copied=text}});
+   window.visualMock.readableCache=true;
+  },width<500);
+  const reader=page.getByRole('dialog',{name:'报告阅读页',exact:true}),button=name=>page.getByRole('button',{name,exact:true});
+  const count=()=>page.evaluate(()=>window.visualMock.generations);
+  const scope=reader.getByLabel('解释范围',{exact:true}),question=reader.getByLabel('解释关注点',{exact:true});
+  const fit=()=>reader.evaluate(el=>[el,el.querySelector('.rr-content')].every(n=>n.scrollWidth<=n.clientWidth));
+  await button('阅读报告').click();
+  await button('通俗解释').click();
+  await button('生成通俗解释').click();
+  await button('取消').click();
+  assert.equal(await count(),0);
+  await button('生成通俗解释').click();
+  await page.getByLabel('今日不再提醒').check();
+  await button('确认生成').click();
+  await reader.getByText('重启后还能接着写草稿。',{exact:true}).waitFor();
+  assert.equal(await count(),1);
+  assert.ok(await fit());
+  if(values.output){mkdirSync(values.output,{recursive:true});await reader.screenshot({path:path.join(values.output,'explanation-'+width+'.png'),animations:'disabled'});}
+  await reader.locator('.rr-ex-more summary').first().click();
+  await reader.getByText('还没有发出去的文字。',{exact:true}).waitFor();
+  await reader.locator('.rr-ex-more>summary').last().click();
+  await reader.getByText('还没有发布。',{exact:true}).waitFor();
+  await button('复制解释').click();
+  assert.match(await page.evaluate(()=>window.copied),/通俗解释[\s\S]+草稿/);
+  await button('复制完整原文').click();
+  assert.equal(await page.evaluate(()=>window.copied),reportSource.text);
+  const citation=reader.locator('.rr-ex-evidence').first();
+  await citation.locator('summary').click();
+  assert.match(await citation.innerText(),/草稿在客户端重启后保留/);
+  await button('跳到原文').click();
+  await reader.locator('p[data-rr-locate][data-explain-ref=b2]').waitFor();
+  await button('解释原文第 2 段').focus();
+  await page.keyboard.press('Enter');
+  await reader.getByText('整篇解释中已提到这段').waitFor();
+  assert.equal(await scope.inputValue(),'b2');
+  await scope.selectOption('b5');
+  const limit=reader.locator('.rr-ex-related [data-tone="limit"]');
+  assert.equal(await limit.locator('h3').innerText(),'需要留意');
+  assert.match(await limit.innerText(),/还没试过真实付费模型/);
+  assert.ok(await limit.evaluate(el=>parseFloat(getComputedStyle(el).borderLeftWidth)>0));
+  assert.ok(await fit());
+  if(values.output)await reader.screenshot({path:path.join(values.output,'explanation-related-'+width+'.png'),animations:'disabled'});
+  await scope.selectOption('b2');
+  assert.equal(await count(),1);
+  await reader.locator('.rr-ex-ask summary').click();
+  await question.fill('字'.repeat(401));
+  assert.ok(await button('按关注点生成').isDisabled());
+  await question.fill('客户端重启呢？');
+  await scope.selectOption('b3');
+  assert.equal(await question.inputValue(),'');
+  await scope.selectOption('b2');
+  assert.equal(await question.inputValue(),'客户端重启呢？');
+  await reader.locator('.rr-ex-ask summary').click();
+  await button('按关注点生成').click();
+  await reader.getByText(/之前没发出去的草稿还在/).waitFor();
+  const post=await page.evaluate(()=>window.visualMock.posts.at(-1));
+  assert.equal(post.focusRef,'b2');assert.equal(post.question,'客户端重启呢？');assert.equal(post.sourceHash,reportSource.hash);
+  assert.ok(await fit());
+  if(values.output)await reader.screenshot({path:path.join(values.output,'explanation-focused-'+width+'.png'),animations:'disabled'});
+  await page.evaluate(()=>window.visualMock.fail=true);
+  await question.fill('换个例子');
+  await button('按关注点生成').click();
+  await reader.getByText('查看原因',{exact:true}).waitFor();
+  assert.ok(await reader.getByText(/之前没发出去的草稿还在/).isVisible());
+  assert.doesNotMatch(await reader.innerText(),/RAW_MODEL_SECRET/);
+  await button('回到整篇解释').click();
+  await reader.getByText('重启后还能接着写草稿。').waitFor();
+  await button('顺畅阅读').click();
+  await button('解释原文第 6 段').click();
+  assert.equal(await scope.inputValue(),'b6');
+  await reader.locator('.rr-ex-selected summary').click();
+  assert.match(await reader.locator('.rr-ex-selected').innerText(),/node --test/);
+  await page.evaluate(()=>window.visualMock.thinkingUnavailable=true);
+  await button('生成本段解释').click();
+  await button('本次关闭思考并重试').click();
+  await reader.getByText(/单看命令无法判断执行结果/).waitFor();
+  assert.equal(await page.evaluate(()=>window.visualMock.posts.at(-1).thinking),false);
+  await page.evaluate(()=>{window.visualMock.thinkingUnavailable=false;window.visualMock.hold=true;});
+  await button('重新解释这段').click();
+  await button('停止解释').click();
+  await page.waitForFunction(()=>window.visualMock.cancels===1);
+  await page.evaluate(()=>{window.visualMock.hold=false;window.releaseGeneration();});
+  await reader.getByText(/这次整理已停止/).waitFor();
+  assert.equal(await count(),6);
+  await button('关闭报告阅读页').click();
+  await button('阅读报告').click();
+  await button('通俗解释').click();
+  await reader.getByText('重启后还能接着写草稿。').waitFor();
+  await scope.selectOption('b2');
+  assert.equal(await question.inputValue(),'');
+  assert.equal(await count(),6);
+  await button('回到整篇解释').click();
+  await reader.locator('.rr-ex-ask summary').click();
+  await question.fill('谁来决定发布？');
+  await button('按关注点生成').click();
+  await reader.getByText(/是否发布仍由你来决定/).waitFor();
+  assert.equal(await page.evaluate(()=>window.visualMock.posts.at(-1).focusRef),undefined);
+  await button('重新读取').click();
+  await reader.getByText(/是否发布仍由你来决定/).waitFor();
+  await button('回到整篇解释').click();
+  await reader.getByText('重启后还能接着写草稿。').waitFor();
+  assert.equal(await count(),7);
+  await reader.locator('.rr-ex-evidence').first().locator('summary').click();
+  const changed=makeReportSource({sessionId:'work',seq:10,text:'全新的报告。'});
+  await page.evaluate(updated=>{window.visualMock.source=updated;window.visualMock.full=undefined;},changed);
+  await button('重新读取').click();
+  await reader.getByText('全新的报告。',{exact:true}).waitFor();
+  await button('通俗解释').click();
+  await button('生成通俗解释').waitFor();
+  assert.doesNotMatch(await reader.innerText(),/重启后还能接着写草稿|是否发布仍由你来决定/);
+  assert.equal(await count(),7);
+ } finally { await page.close(); }
+}
 try{
+ await checkExplanation(1200);await checkExplanation(320);
  const page=await prepare(),dialog=()=>page.getByRole('dialog',{name:'报告阅读页',exact:true}),button=name=>page.getByRole('button',{name,exact:true});await button('阅读报告').waitFor();
  assert.equal(await page.evaluate(()=>window.visualMock.reads.length),0,'an untouched final report makes no visualization calls');assert.equal(await page.locator('[data-official-report]').innerText(),'源工作流的完整最终报告。');
  await button('阅读报告').click();await button('分析阅读重点').waitFor();await dialog().getByLabel('原始报告全文',{exact:true}).waitFor();assert.equal(await page.evaluate(()=>window.visualMock.generations),0,'opening displays the full source before any generation');assert.match(await page.evaluate(()=>window.visualMock.reads[0]),/presentation=emphasis/);
@@ -302,7 +437,7 @@ try{
  await page.evaluate(()=>window.visualMock.hold=true);await button('重新分析').click();await button('停止分析').waitFor();assert.equal(await button('关闭报告阅读页').getAttribute('title'),'关闭并停止本页未完成的生成');await button('关闭报告阅读页').click();await page.waitForFunction(()=>window.visualMock.cancels===2);await page.evaluate(()=>{window.visualMock.hold=false;window.releaseGeneration();});await page.waitForTimeout(40);assert.equal(await dialog().count(),0);assert.equal(await ownHighlights(page),0,'late responses cannot revive a closed page or its ranges');assert.equal(await page.evaluate(()=>window.officialMounts),1);assert.equal(await page.evaluate(()=>window.officialUnmounts??0),0);assert.ok(await page.evaluate(()=>window.visualMock.posts.every(post=>post.presentation==='emphasis')));
  await page.evaluate(()=>{window.visualMock.result={schemaVersion:1,title:'旧版重排标题'};window.visualMock.cache=true;});await button('阅读报告').click();await button('分析阅读重点').waitFor();assert.doesNotMatch(await dialog().innerText(),/旧版重排标题/);assert.equal(await dialog().locator('.rr-document').innerText(),originalText);assert.equal(await ownHighlights(page),0);await button('关闭报告阅读页').click();
  await page.evaluate(()=>{window.visualMock.unavailable=true;window.visualMock.cache=false;});const generations=await page.evaluate(()=>window.visualMock.generations);await button('阅读报告').click();await dialog().getByRole('heading',{name:'这份报告暂时无法读取',exact:true}).waitFor();assert.equal(await button('分析阅读重点').count(),0);assert.equal(await page.evaluate(()=>window.visualMock.generations),generations);await button('关闭报告阅读页').click();assert.equal(await button('阅读报告').evaluate(el=>el===document.activeElement),true);
- await page.evaluate(()=>window.showSettings());await page.getByRole('tab',{name:'高级',exact:true}).click();await page.locator('[data-settings-fold="report-visualization-model"] summary').click();await page.getByLabel('报告阅读模型',{exact:true}).selectOption('local');await page.getByLabel('报告阅读模型名称',{exact:true}).selectOption('report-model');await page.getByLabel('重点分析开启思考',{exact:true}).check();await page.waitForFunction(()=>window.visualMock.settings.visualizationThinking===true&&window.visualMock.settings.visualizationModel==='report-model');assert.equal(await page.getByLabel('顺畅阅读开启思考',{exact:true}).isChecked(),true,'smooth reading defaults thinking on independently of emphasis');await page.getByLabel('顺畅阅读开启思考',{exact:true}).uncheck();await page.waitForFunction(()=>window.visualMock.settings.readableThinking===false);assert.equal(await page.evaluate(()=>window.visualMock.settings.visualizationThinking),true,'changing smooth thinking keeps the emphasis choice');assert.equal(await page.evaluate(()=>window.visualMock.generations),generations);assert.deepEqual(await page.evaluate(()=>window.visualMock.settingsPosts),[{visualizationProvider:'local',visualizationModel:''},{visualizationModel:'report-model'},{visualizationThinking:true},{readableThinking:false}]);
+ await page.evaluate(()=>window.showSettings());await page.getByRole('tab',{name:'高级',exact:true}).click();await page.locator('[data-settings-fold="report-visualization-model"] summary').click();await page.getByLabel('报告阅读模型',{exact:true}).selectOption('local');await page.getByLabel('报告阅读模型名称',{exact:true}).selectOption('report-model');await page.getByLabel('重点分析开启思考',{exact:true}).check();await page.waitForFunction(()=>window.visualMock.settings.visualizationThinking===true&&window.visualMock.settings.visualizationModel==='report-model');assert.equal(await page.getByLabel('顺畅阅读和通俗解释开启思考',{exact:true}).isChecked(),true,'smooth reading defaults thinking on independently of emphasis');await page.getByLabel('顺畅阅读和通俗解释开启思考',{exact:true}).uncheck();await page.waitForFunction(()=>window.visualMock.settings.readableThinking===false);assert.equal(await page.evaluate(()=>window.visualMock.settings.visualizationThinking),true,'changing smooth thinking keeps the emphasis choice');assert.equal(await page.evaluate(()=>window.visualMock.generations),generations);assert.deepEqual(await page.evaluate(()=>window.visualMock.settingsPosts),[{visualizationProvider:'local',visualizationModel:''},{visualizationModel:'report-model'},{visualizationThinking:true},{readableThinking:false}]);
  const readablePage=await prepare(),readableDialog=readablePage.getByRole('dialog',{name:'报告阅读页',exact:true});
  await readablePage.getByRole('button',{name:'阅读报告',exact:true}).click();await readableDialog.getByRole('button',{name:'顺畅阅读',exact:true}).click();await readableDialog.getByRole('button',{name:'生成顺畅稿',exact:true}).waitFor();
  assert.equal(await readablePage.evaluate(()=>window.visualMock.generations),0,'selecting smooth reading only loads an existing cache');
@@ -535,6 +670,7 @@ try{
  }
  checks.push('refresh retries a transient readable GET without generation','same-source refresh updates copy, model and marked paragraphs','failed refresh retains the marked draft; late reads cannot cross reports','stop during save displays the actual success or write failure on desktop and mobile');
  checks.push('45-block warning anchors cycle and focus on desktop and mobile','deduplicated source-bound review marks distinguish retained originals and wording','unbound warnings and reused refs never create false jumps','exact copy, modes and source disclosure stay local while inspecting warnings','all-original regeneration visibly retains the previous readable draft');
+ checks.push('full and focused explanations, evidence, keyboard jumps, cache, confirmation, retry, stop, copying and source changes on desktop and touch');
  await checkQuietComparison(1200);await checkQuietComparison(390,true);
  checks.push('quiet margin controls reveal only on hover, keyboard focus or open comparison','touch comparison remains discoverable without repeated text rows','source Markdown renders emphasis, code, links and lists lazily in place','comparison controls fit narrow surfaces and never generate');
  assert.deepEqual(errors,[]);assert.deepEqual(external,[]);console.log(JSON.stringify({result:'passed',checks,reading:{fullHeight,focusedHeight,foldedParagraphs:foldable.length,localModelCalls:await readingPage.evaluate(()=>window.visualMock.generations)},notice:{confirmedGenerations:await noticePage.evaluate(()=>window.visualMock.generations),dailyStorage:'controlled localStorage',calendar:'fixed browser Date'},generations,pageErrors:errors,screenshots:values.output}));

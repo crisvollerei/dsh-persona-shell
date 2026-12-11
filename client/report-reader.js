@@ -157,10 +157,11 @@
       .dsh-report-reading .rr-review-marker{margin:0 0 5px}.dsh-report-reading .rr-review-marker span{border-inline-start:2px solid var(--rr-accent);padding-inline-start:7px}
       .dsh-report-reading :is(.rr-review-nav,.rr-review-marker) button{font:inherit;color:var(--rr-accent);border:0;background:transparent;padding:3px 2px;text-decoration:underline;text-underline-offset:3px}
       .dsh-report-reading .rr-readable-passage:focus-visible{outline:2px solid var(--rr-accent);outline-offset:4px}
-      .dsh-report-reading .rr-reading-mode{position:relative;isolation:isolate;display:grid;grid-template-columns:repeat(3,1fr)}
-      .dsh-report-reading .rr-reading-mode::before{content:'';position:absolute;z-index:-1;pointer-events:none;inset:2px auto 2px 2px;width:calc((100% - 10px) / 3);border-radius:7px;background:color-mix(in srgb,var(--rr-accent) 10%,var(--rr-bg));box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--rr-accent) 24%,transparent)}
+      .dsh-report-reading .rr-reading-mode{position:relative;isolation:isolate;display:grid;grid-template-columns:repeat(4,1fr);max-width:100%;box-sizing:border-box}
+      .dsh-report-reading .rr-reading-mode::before{content:'';position:absolute;z-index:-1;pointer-events:none;inset:2px auto 2px 2px;width:calc((100% - 13px) / 4);border-radius:7px;background:color-mix(in srgb,var(--rr-accent) 10%,var(--rr-bg));box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--rr-accent) 24%,transparent)}
       .dsh-report-reading .rr-reading-mode:has(>button:nth-child(2)[aria-pressed=true])::before{transform:translateX(calc(100% + 3px))}
       .dsh-report-reading .rr-reading-mode:has(>button:nth-child(3)[aria-pressed=true])::before{transform:translateX(calc(200% + 6px))}
+      .dsh-report-reading .rr-reading-mode:has(>button:nth-child(4)[aria-pressed=true])::before{transform:translateX(calc(300% + 9px))}
       .dsh-report-reading .rr-reading-mode button[aria-pressed=true]{background:transparent}
       .dsh-report-reading .rr-head-actions button:enabled:active{background-color:color-mix(in srgb,var(--rr-accent) 16%,var(--rr-bg))}
       .dsh-report-reading .rr-status p+button{margin-block-start:5px}
@@ -226,7 +227,8 @@
       if(/(?:json|schema|format|field|type|duplicate|structure|template)/i.test(code))return'模型返回的结构没有完整匹配阅读页格式。这通常是输出格式问题，原文和已有结果没有改变。';
       return'这次返回内容未能完成格式或原文依据核对。没有自动追加模型调用，原文与已有阅读页仍然保留。';
     }
-    function useReportReadingLayout(root,source,plan,focused,jump,onStatus,active=true){
+    function useReportReadingLayout(root,source,plan,focused,jump,onStatus,active=true,onExplain){
+      const explainRef=React.useRef(onExplain);explainRef.current=onExplain;
       const opened=React.useRef({hash:source.hash,ids:new Set()}),handledJump=React.useRef(null),continuity=React.useRef(null),locator=React.useRef(null),activeView=React.useRef(active);
       activeView.current=active;
       const clearLocator=()=>{const own=locator.current;if(!own)return;locator.current=null;own.view.clearTimeout(own.timer);
@@ -236,11 +238,12 @@
       if(opened.current.hash!==source.hash){opened.current={hash:source.hash,ids:new Set()};handledJump.current=null;continuity.current=null;}
       useLayoutEffect(()=>{
         const element=root.current,view=element?.ownerDocument.defaultView;if(!element||!view)return;
-        let frame,live=true,observer,records=[],targets=new Map(),foldRecords=[];
+        let frame,live=true,observer,records=[],targets=new Map(),foldRecords=[],explainButtons=[];
         const normalize=text=>String(text??'').replace(/\s+/gu,' ').trim();
         const remember=(node,name,value)=>{let record=records.find(item=>item.node===node);if(!record){record={node,attrs:new Map()};records.push(record);}if(!record.attrs.has(name))record.attrs.set(name,{before:node.getAttribute(name),written:value});else record.attrs.get(name).written=value;
           if(value===null)node.removeAttribute(name);else node.setAttribute(name,value);};
         const clear=()=>{for(const item of foldRecords)item.button.remove();foldRecords=[];
+          for(const button of explainButtons)button.remove();explainButtons=[];
           for(const {node,attrs}of records)for(const [name,value]of attrs){if(node.getAttribute(name)!==value.written)continue;if(value.before===null)node.removeAttribute(name);else node.setAttribute(name,value.before);}records=[];};
         const report=()=>onStatus?.({targets:[...targets.keys()],foldable:[...targets.values()].filter(item=>item.entry.foldable===true&&item.entry.keep===false).length,folded:foldRecords.filter(item=>!opened.current.ids.has(item.entry.blockId)).length});
         const observe=()=>observer?.observe(element,{subtree:true,childList:true,characterData:true});
@@ -269,6 +272,13 @@
             targets.set(entry.blockId,{entry,node});
           }
           const pending=locator.current;if(pending&&(!pending.node.isConnected||targets.get(pending.blockId)?.node!==pending.node))clearLocator();
+          if(explainRef.current)for(const {node,entry} of targets.values()){
+            const button=element.ownerDocument.createElement('button');
+            button.type='button';button.className='rr-ex-point';button.title='解释这段';
+            button.setAttribute('aria-label','解释原文第 '+entry.blockId.slice(1)+' 段');
+            button.addEventListener('click',()=>explainRef.current?.(entry.blockId));
+            remember(node,'data-explain-ref',entry.blockId);node.append(button);explainButtons.push(button);
+          }
           const requested=activeView.current&&jump?.sourceHash===source.hash&&handledJump.current!==jump.token?targets.get(jump.blockId):null;
           if(requested)opened.current.ids.add(jump.blockId);
           if(focused)for(const {entry,node}of targets.values())if(entry.foldable===true&&entry.keep===false){
@@ -302,10 +312,10 @@
         return()=>{live=false;observer?.disconnect();if(frame!==undefined)view.cancelAnimationFrame(frame);clearLocator();continuity.current=activeView.current?visibleAnchor():null;clear();};
       },[source.hash,source.text,source.blocks,plan,focused,jump]);
     }
-    function ReportOriginalDocument({source,readingPlan,focused,jump,onReadingStatus,active,media}){
+    function ReportOriginalDocument({source,readingPlan,focused,jump,onReadingStatus,active,media,onExplain}){
       const root=React.useRef(null);
       const markdown=React.useMemo(()=>renderMarkdown(source.text,false,{margin:0},media),[source.text,media]);
-      useReportReadingLayout(root,source,readingPlan,focused,jump,onReadingStatus,active);
+      useReportReadingLayout(root,source,readingPlan,focused,jump,onReadingStatus,active,onExplain);
       return h('div',{ref:root,className:'rr-document','data-source-hash':source.hash,'aria-label':'原始报告全文'},markdown);
     }
     function readableReportMatches(value,source){
@@ -332,7 +342,7 @@
           h('span',{'aria-hidden':true},'↔'),h('span',{className:'rr-sr-only'},'核对原文')),
         expanded?h('div',{className:'rr-readable-original',role:'region','aria-label':'本段原文'},h('div',{className:'rr-source-caption'},'原文'),original):null);
     }
-    function ReportReadableDocument({source,result,warnings,media}){
+    function ReportReadableDocument({source,result,warnings,media,onExplain}){
       const root=React.useRef(null);
       const passages=React.useMemo(()=>result.blocks.map((block,index)=>({ref:block.ref,text:block.text,
         original:source.blocks[index].text,references:source.blocks[index].kind!=='code',content:renderMarkdown(block.text,false,{margin:0},media,source.blocks[index].kind!=='code')})),[source,result,media]);
@@ -353,13 +363,14 @@
           return h('section',{key:block.ref,className:'rr-readable-passage','data-readable-ref':block.ref,
             ...(code?{tabIndex:-1,'aria-label':'第 '+(index+1)+' 段：'+label}:{})},
           code?h('div',{className:'rr-review-marker'},h('span',null,label),ordered.length>1?h('button',{type:'button',onClick:()=>locate(ordered[(ordered.indexOf(index)+1)%ordered.length])},'下一处'):null):null,block.content,
-          block.text.trim()!==block.original.trim()?h(ReportReadableSource,{text:block.original,media,references:block.references}):null);
+          block.text.trim()!==block.original.trim()?h(ReportReadableSource,{text:block.original,media,references:block.references}):null,
+          h('button',{type:'button',className:'rr-ex-point',title:'解释这段','aria-label':'解释原文第 '+(index+1)+' 段',onClick:()=>onExplain(block.ref)}));
         })));
     }
     const READABLE_NOTICE_KEY='dsh-persona-shell:readable-notice:v1';
     function readableLocalDate(){const date=new Date();return date.getFullYear()+'-'+String(date.getMonth()+1).padStart(2,'0')+'-'+String(date.getDate()).padStart(2,'0');}
     function readableNoticeDismissedToday(){try{return localStorage.getItem(READABLE_NOTICE_KEY)===readableLocalDate();}catch{return false;}}
-    function ReadableGenerationNotice({onClose,onConfirm}){
+    function ReadableGenerationNotice({onClose,onConfirm,explanation}){
       const [today,setToday]=React.useState(false),content=React.useRef(null),cancel=React.useRef(null);
       useLayoutEffect(()=>{const dialog=content.current?.closest('dialog');if(!dialog)return;cancel.current?.focus({preventScroll:true});
         const trap=event=>{if(event.key!=='Tab')return;const controls=[...dialog.querySelectorAll('button:not(:disabled),input:not(:disabled),[tabindex="0"]')].filter(node=>!node.closest('[hidden]'));
@@ -367,7 +378,10 @@
           if((event.shiftKey&&(active===first||!dialog.contains(active)))||(!event.shiftKey&&(active===last||!dialog.contains(active)))){event.preventDefault();(event.shiftKey?last:first)?.focus();}};
         dialog.addEventListener('keydown',trap,true);return()=>dialog.removeEventListener('keydown',trap,true);},[]);
       return h(ActionDialog,{title:'生成前请留意',onClose},h('div',{ref:content},
-        h('p',null,'顺畅稿由模型润色，不保证信息准确，也可能遗漏内容或改变原意。重要结论和操作条件，请对照原文核对。'),
+        explanation?h(React.Fragment,null,
+          h('p',null,'本次会将完整原始报告'+(explanation.question?'和你填写的关注点':'')+'发给报告阅读模型，预计调用一次。'+(explanation.focusRef?'将重点解释第 '+explanation.focusRef.slice(1)+' 段，同时参考前后条件。':'')),
+          h('p',null,explanation.focusRef||explanation.question?'本次解读只在当前阅读窗口保留。':'成功后将保存为本报告的整篇解释。','模型可能遗漏或误解信息，请对照原文核对。')):
+          h('p',null,'顺畅稿由模型润色，不保证信息准确，也可能遗漏内容或改变原意。重要结论和操作条件，请对照原文核对。'),
         h('label',{style:{display:'flex',alignItems:'center',gap:8}},h('input',{type:'checkbox',checked:today,onChange:event=>setToday(event.target.checked)}),'今日不再提醒'),
         h('div',{className:'dsh-persona-action-buttons'},h('button',{ref:cancel,type:'button',onClick:onClose},'取消'),
           h('button',{type:'button','data-primary':'',onClick:()=>onConfirm(today)},'确认生成'))));
@@ -377,13 +391,16 @@
       const [data,setData]=React.useState(null),[loading,setLoading]=React.useState(true),[busy,setBusy]=React.useState(false),[info,setInfo]=React.useState(''),[issue,setIssue]=React.useState(null);
       const [wide,setWide]=React.useState(false),[minimized,setMinimized]=React.useState(reportReadingRuntime.minimized);
       const [focused,setFocused]=React.useState(false),[readingStatus,setReadingStatus]=React.useState({targets:[],foldable:0,folded:0}),[jump,setJump]=React.useState(null),[guidePosition,setGuidePosition]=React.useState(null);
-      const [readable,setReadable]=React.useState(false),[readableData,setReadableData]=React.useState(null),[readableLoading,setReadableLoading]=React.useState(false),[readableBusy,setReadableBusy]=React.useState(false),[readableInfo,setReadableInfo]=React.useState(''),[readableIssue,setReadableIssue]=React.useState(null);
+      const [view,setView]=React.useState('original'),[visited,setVisited]=React.useState(false);
+      const readable=view==='readable',explaining=view==='explanation',original=view==='original';
+      const [readableData,setReadableData]=React.useState(null),[readableLoading,setReadableLoading]=React.useState(false),[readableBusy,setReadableBusy]=React.useState(false),[readableInfo,setReadableInfo]=React.useState(''),[readableIssue,setReadableIssue]=React.useState(null);
       const [readableNotice,setReadableNotice]=React.useState(null),readableNoticeRef=React.useRef(null);
       const [readableRetry,setReadableRetry]=React.useState(null);
       const readableLifetime=React.useRef({live:true,revision:0,abort:null,task:null,loadedHash:null});
       const guideCursors=React.useRef(new Map()),jumpSequence=React.useRef(0);
       const lifetime=React.useRef({live:true,revision:0,abort:null,task:null}),heading=React.useRef(null),surface=React.useRef(null),dock=React.useRef(null),dockSurface=React.useRef(null),readingPosition=React.useRef(0);
-      const modePositions=React.useRef({original:0,readable:0});
+      const modePositions=React.useRef({original:0,readable:0,explanation:0}),jumping=React.useRef(false);
+      const explanation=useReportExplanation(data?.source,explaining,busy||loading||readableBusy,minimized);
       const floating=useFloatingWindow({id:'report-reading',ref:surface,active:!minimized,wide,onWideChange:setWide,minWidth:320,minHeight:300});
       useFloatingDock(dockSurface,minimized);
       const latest=React.useRef(data);latest.current=data;
@@ -444,13 +461,14 @@
           if(!own.live||token!==own.revision)return;if(!response.ok)throw Object.assign(Error(value.error??value.reason),{issue:value.issue});accept(value);
           if(!value.available)setInfo(reportReadingError(value.reason));
           else if(refreshReadable&&previousHash===value.source?.hash)await loadReadable(true);
-        }catch(error){if(own.live&&token===own.revision&&!abort.signal.aborted){setInfo(reportReadingError(error.message));setIssue(error.issue??null);if(refreshReadable){setReadableInfo(reportReadingError(error.message));setReadableIssue(error.issue??null);}}}
+          else if(explaining&&previousHash===value.source?.hash)await explanation.refresh();
+        }catch(error){if(own.live&&token===own.revision&&!abort.signal.aborted){setInfo(reportReadingError(error.message));setIssue(error.issue??null);if(explaining)explanation.setInfo(reportReadingError(error.message));if(refreshReadable){setReadableInfo(reportReadingError(error.message));setReadableIssue(error.issue??null);}}}
         finally{if(own.live&&token===own.revision){setLoading(false);own.abort=null;}}
       };
       React.useEffect(()=>{lifetime.current.live=true;readableLifetime.current.live=true;void load();return()=>{lifetime.current.live=false;readableLifetime.current.live=false;stop();stopReadable();};},[sessionId,seq]);
       React.useEffect(()=>{const update=value=>{if(value){clearReadableNotice();readingPosition.current=surface.current?.querySelector('.rr-content')?.scrollTop??0;}setMinimized(value);};reportReadingListeners.add(update);return()=>reportReadingListeners.delete(update);},[]);
       useLayoutEffect(()=>{if(minimized){dock.current?.focus({preventScroll:true});return;}const content=surface.current?.querySelector('.rr-content');if(content)content.scrollTop=readingPosition.current;heading.current?.focus({preventScroll:true});return enterChatSurface(surface.current);},[minimized]);
-      useLayoutEffect(()=>{const content=surface.current?.querySelector('.rr-content');if(content)content.scrollTop=modePositions.current[readable?'readable':'original'];},[readable]);
+      useLayoutEffect(()=>{const content=surface.current?.querySelector('.rr-content');if(content&&!jumping.current)content.scrollTop=modePositions.current[view];jumping.current=false;},[view]);
       const generate=async(regenerate=false)=>{const own=lifetime.current,source=latest.current?.source;if(busy||loading||!latest.current?.available||!source)return;
         stop();const token=own.revision,abort=new AbortController(),requestId=chatNonce();own.abort=abort;own.task={requestId,hash:source.hash};setBusy(true);setInfo('正在分析阅读重点，原始报告保持不变。');setIssue(null);
         try{const response=await fetch(ROUTE+'/report-visualization',{method:'POST',headers:{'content-type':'application/json'},signal:abort.signal,
@@ -467,7 +485,7 @@
         &&markdownOwner?.text===source?.text?markdownOwner:undefined,source),[markdownOwner,sessionId,seq,source?.text]);
       const readableResult=source&&readableData?.source?.hash===source.hash&&readableReportMatches(readableData.result,source)?readableData.result:null;
       const readingPlan=React.useMemo(()=>source?createReportReadingPlan(source,result):null,[source,result]);
-      React.useEffect(()=>{setFocused(false);setJump(null);setGuidePosition(null);guideCursors.current.clear();stopReadable();readableLifetime.current.loadedHash=null;setReadableData(null);setReadableLoading(false);setReadableBusy(false);setReadableInfo('');setReadableIssue(null);modePositions.current={original:0,readable:0};setReadable(false);},[source?.hash]);
+      React.useEffect(()=>{setFocused(false);setJump(null);setGuidePosition(null);guideCursors.current.clear();stopReadable();readableLifetime.current.loadedHash=null;setReadableData(null);setReadableLoading(false);setReadableBusy(false);setReadableInfo('');setReadableIssue(null);modePositions.current={original:0,readable:0,explanation:0};setView('original');setVisited(false);},[source?.hash]);
       const guideLabels={result:'主要结果',risk:'风险与条件',decision:'需要你确认',evidence:'验证依据',next:'下一步'};
       const targetIds=new Set(readingStatus.targets),guideGroups=['result','risk','decision','evidence','next'].map(kind=>({kind,items:(readingPlan?.navigation??[]).filter(item=>item.kind===kind&&targetIds.has(item.blockId))})).filter(group=>group.items.length);
       const navigate=(group,event)=>{const index=((guideCursors.current.get(group.kind)??-1)+1)%group.items.length;guideCursors.current.set(group.kind,index);
@@ -486,16 +504,39 @@
           if(value?.outcome==='saving')show('正在保存，完成后会显示结果。');
         }catch{if(own.live&&own.task===task){task.stopRequested=false;show('停止请求未送达，仍在等待本次结果。');}}
       };
-      const copy=async()=>{if(!source)return;const notify=readable?setReadableInfo:setInfo;
+      const copy=async()=>{if(!source)return;const notify=explaining?explanation.setInfo:readable?setReadableInfo:setInfo;
         try{await navigator.clipboard.writeText(source.text);notify('已复制完整原文。');}
         catch{notify('当前环境暂不支持复制，请在「完整原文」中选中文字复制。');}};
       const copyReadable=async()=>{if(!readableResult)return;try{await navigator.clipboard.writeText(readableResult.blocks.map(block=>block.text.trim()).join('\n\n'));setReadableInfo('已复制顺畅稿。原始报告仍可在「完整原文」中核对。');}catch{setReadableInfo('当前环境暂不支持复制，请选中顺畅稿后复制。');}};
-      const close=()=>{stop();stopReadable();onClose();};
-      const selectReadable=value=>{if(!value)clearReadableNotice();if(value!==readable){modePositions.current[readable?'readable':'original']=surface.current?.querySelector('.rr-content')?.scrollTop??0;setReadable(value);}if(value)void loadReadable();};
-      const visibleInfo=readable?readableInfo:info,visibleIssue=readable?readableIssue:issue,visibleModel=readable?readableData?.model:data?.model,anyBusy=busy||readableBusy;
+      const close=()=>{stop();stopReadable();explanation.dispose();onClose();};
+      const selectView=next=>{
+        if(next!==view){
+          clearReadableNotice();explanation.dismiss();
+          modePositions.current[view]=surface.current?.querySelector('.rr-content')?.scrollTop??0;
+          setView(next);
+        }
+        if(next==='readable')void loadReadable();
+        if(next==='explanation')setVisited(true);
+      };
+      const explainBlock=id=>{
+        if(!explanation.busy){explanation.select(id);modePositions.current.explanation=0;}
+        selectView('explanation');
+        surface.current?.querySelector('[data-explain-tab]')?.focus({preventScroll:true});
+      };
+      const jumpFromExplanation=blockId=>{
+        jumping.current=true;
+        selectView('original');setFocused(false);
+        setJump({blockId,token:++jumpSequence.current,sourceHash:source.hash,keyboard:true});
+      };
+      const visibleInfo=explaining?explanation.info:readable?readableInfo:info;
+      const visibleIssue=explaining?explanation.issue:readable?readableIssue:issue;
+      const visibleData=explaining?explanation.current:readable?readableData:data;
+      const visibleModel=visibleData?.model,anyBusy=busy||readableBusy||explanation.busy;
       const retry=readable&&readableRetry?.hash===source?.hash?readableRetry:null;
       const readingChanged=value=>setReadingStatus(previous=>previous.foldable===value.foldable&&previous.folded===value.folded&&previous.targets.join('|')===value.targets.join('|')?previous:value);
-      return h(React.Fragment,null,h('style',null,REPORT_READING_CSS,FLOATING_WINDOW_CSS),readableNotice&&!minimized?h(ReadableGenerationNotice,{onClose:clearReadableNotice,onConfirm:confirmReadable}):null,minimized?h('div',{ref:dockSurface,className:'dsh-report-reading-dock','data-dock-order':1,'data-busy':anyBusy,style:themeStyle,role:'region','aria-label':'已最小化的报告阅读页'},
+      return h(React.Fragment,null,h('style',null,REPORT_READING_CSS,REPORT_EXPLANATION_CSS,FLOATING_WINDOW_CSS),
+        explaining&&explanation.notice&&!minimized?h(ReadableGenerationNotice,{explanation:explanation.notice,onClose:explanation.dismiss,onConfirm:explanation.confirm}):null,
+        readableNotice&&!minimized?h(ReadableGenerationNotice,{onClose:clearReadableNotice,onConfirm:confirmReadable}):null,minimized?h('div',{ref:dockSurface,className:'dsh-report-reading-dock','data-dock-order':1,'data-busy':anyBusy,style:themeStyle,role:'region','aria-label':'已最小化的报告阅读页'},
         h('button',{ref:dock,type:'button','aria-label':'恢复报告阅读页',title:anyBusy?'正在整理报告':'原始报告与阅读导览',onClick:()=>reportReadingRuntime.restore()},h('span',{className:'rr-dock-icon','aria-hidden':true},'▤'),h('span',null,anyBusy?'整理中':'阅读页')),
         h('button',{type:'button','aria-label':'关闭报告阅读页',title:anyBusy?'关闭并停止本页未完成的生成':'关闭报告阅读页',onClick:close},'×')):null,
         h('section',{ref:surface,className:'dsh-report-reading',role:'dialog','aria-label':'报告阅读页','aria-modal':false,'data-wide':wide,'data-reading-theme':readingTheme.theme.id,'data-reading-appearance':readingTheme.theme.appearance,style:minimized?{...themeStyle,display:'none'}:themeStyle,onKeyDown:event=>{
@@ -505,26 +546,36 @@
             h('div',{className:'rr-head-actions'},h('button',{type:'button','aria-label':'复制完整原文',disabled:!source,onClick:()=>void copy()},'复制'),
               h('button',{type:'button','aria-label':'最小化报告阅读页',title:'最小化',onClick:()=>reportReadingRuntime.minimize()},'—'),
               h('button',{type:'button','aria-label':wide?'还原报告阅读页':'放大报告阅读页',onClick:()=>setWide(!wide)},wide?'还原':'放大'),h('button',{type:'button','aria-label':'关闭报告阅读页',title:anyBusy?'关闭并停止本页未完成的生成':'关闭报告阅读页',onClick:close},'关闭'))),
-          source?h('div',{className:'rr-toolbar'},h('div',{className:'rr-reading-mode',role:'group','aria-label':'阅读范围'},h('button',{type:'button','aria-pressed':!readable&&!focused,onClick:()=>{selectReadable(false);setFocused(false);}},'完整原文'),h('button',{type:'button','aria-pressed':!readable&&focused,onClick:()=>{selectReadable(false);setFocused(true);}},'重点阅读'),h('button',{type:'button','aria-pressed':readable,onClick:()=>selectReadable(true)},'顺畅阅读')),
+          source?h('div',{className:'rr-toolbar'},h('div',{className:'rr-reading-mode',role:'group','aria-label':'阅读范围'},
+            h('button',{type:'button','aria-pressed':original&&!focused,onClick:()=>{selectView('original');setFocused(false);}},'完整原文'),
+            h('button',{type:'button','aria-pressed':original&&focused,onClick:()=>{selectView('original');setFocused(true);}},'重点阅读'),
+            h('button',{type:'button','aria-pressed':readable,onClick:()=>selectView('readable')},'顺畅阅读'),
+            h('button',{type:'button','data-explain-tab':'','aria-pressed':explaining,onClick:()=>selectView('explanation')},'通俗解释')),
             h('details',{className:'rr-appearance'},h('summary',null,'阅读外观'),h('div',{className:'rr-appearance-options'},
               h('div',{className:'rr-theme-fields'},h('label',{className:'rr-theme-field'},'阅读主题',h('select',{'aria-label':'阅读主题',value:readingTheme.preference.theme,onChange:event=>readingTheme.change({theme:event.target.value})},...[['system','跟随 DSH'],['catppuccin','Catppuccin'],['nord','Nord'],['rosepine','Rosé Pine']].map(([value,label])=>h('option',{key:value,value},label)))),
                 h('label',{className:'rr-theme-field'},'外观',h('select',{'aria-label':'阅读页外观',disabled:readingTheme.preference.theme==='system',value:readingTheme.preference.theme==='system'?'auto':readingTheme.preference.appearance,title:readingTheme.preference.theme==='system'?'跟随 DSH 主题时，明暗由客户端决定':undefined,onChange:event=>readingTheme.change({appearance:event.target.value})},h('option',{value:'auto'},'跟随客户端'),h('option',{value:'light'},'浅色'),h('option',{value:'dark'},'深色'))),
                 h('p',{className:'rr-theme-current'},readingTheme.theme.name+(readingTheme.theme.flavour?' · '+readingTheme.theme.flavour:'')),
                 readingTheme.notice?h('p',{className:'rr-theme-notice',role:'status'},readingTheme.notice):null)))):null,
-          !readable&&guideGroups.length?h('nav',{className:'rr-guide','aria-label':'原文导览'},h('span',null,'跳到'),...guideGroups.map(group=>h('button',{key:group.kind,type:'button','data-kind':group.kind,'aria-pressed':guidePosition?.kind===group.kind,'aria-label':'查看'+guideLabels[group.kind]+'，共 '+group.items.length+' 处',title:'逐处定位原文，保留原顺序',onClick:event=>navigate(group,event)},guideLabels[group.kind],h('span',{'aria-hidden':true},group.items.length))),h('span',{className:'rr-sr-only',role:'status','aria-live':'polite'},guidePosition?'已定位'+guideLabels[guidePosition.kind]+'，第 '+guidePosition.index+' 处，共 '+guidePosition.total+' 处':'')):null,
+          original&&guideGroups.length?h('nav',{className:'rr-guide','aria-label':'原文导览'},h('span',null,'跳到'),...guideGroups.map(group=>h('button',{key:group.kind,type:'button','data-kind':group.kind,'aria-pressed':guidePosition?.kind===group.kind,'aria-label':'查看'+guideLabels[group.kind]+'，共 '+group.items.length+' 处',title:'逐处定位原文，保留原顺序',onClick:event=>navigate(group,event)},guideLabels[group.kind],h('span',{'aria-hidden':true},group.items.length))),h('span',{className:'rr-sr-only',role:'status','aria-live':'polite'},guidePosition?'已定位'+guideLabels[guidePosition.kind]+'，第 '+guidePosition.index+' 处，共 '+guidePosition.total+' 处':'')):null,
           h('main',{className:'rr-content','aria-label':'报告阅读内容'},source?h(React.Fragment,null,
-            !readable&&focused?h('p',{className:'rr-reading-status',role:'status'},readingStatus.folded?'已收起 '+readingStatus.folded+' 段补充说明；结论、条件与风险仍保留，可逐段展开。':readingStatus.foldable?'补充说明已全部展开，原文顺序保持不变。':!result?'完整原文保持可读。分析阅读重点后，可收起能可靠定位的补充说明。':!Array.isArray(result.reading)?'这份分析没有段落分类，原文保持完整；可按需重新分析。':'没有可安全收起的说明，原文保持完整。'):null,
-            !readable&&!result?h('div',{className:'rr-intro'},h('p',null,'原文已完整载入。按需分析阅读重点，生成段落导览和可展开的补充说明。'),h('button',{type:'button','data-primary':'',disabled:anyBusy||loading,onClick:()=>void generate()},busy?'正在分析…':'分析阅读重点')):null,
-            !readable&&warnings.length?h('details',{className:'rr-explanation','aria-label':'本次分析说明'},h('summary',null,contentWarnings.length?'部分结果未采用，原文保持完整':'已规范化分析格式'),h('p',null,'只有能与原文可靠对应的段落才会加入导览或收起。无法核对的结果会被忽略，原文保持完整。')):null,
+            original&&focused?h('p',{className:'rr-reading-status',role:'status'},readingStatus.folded?'已收起 '+readingStatus.folded+' 段补充说明；结论、条件与风险仍保留，可逐段展开。':readingStatus.foldable?'补充说明已全部展开，原文顺序保持不变。':!result?'完整原文保持可读。分析阅读重点后，可收起能可靠定位的补充说明。':!Array.isArray(result.reading)?'这份分析没有段落分类，原文保持完整；可按需重新分析。':'没有可安全收起的说明，原文保持完整。'):null,
+            original&&!result?h('div',{className:'rr-intro'},h('p',null,'原文已完整载入。分析后可定位重点，点段旁的 ? 可单独解释。'),h('button',{type:'button','data-primary':'',disabled:anyBusy||loading,onClick:()=>void generate()},busy?'正在分析…':'分析阅读重点')):null,
+            original&&warnings.length?h('details',{className:'rr-explanation','aria-label':'本次分析说明'},h('summary',null,contentWarnings.length?'部分结果未采用，原文保持完整':'已规范化分析格式'),h('p',null,'只有能与原文可靠对应的段落才会加入导览或收起。无法核对的结果会被忽略，原文保持完整。')):null,
             readable?h(React.Fragment,null,h('div',{className:'rr-readable-note'},h('p',null,'段旁 ↔ 可对照原文；重要事实、条件与风险请核对。'),
               readableResult?h('button',{type:'button',onClick:()=>void copyReadable()},'复制顺畅稿'):null),
-              readableResult?h(ReportReadableDocument,{source,result:readableResult,warnings:readableData.warnings,media}):h('div',{className:'rr-intro'},h('p',null,readableLoading?'正在读取已有顺畅稿…':'首次生成会调用一次模型，原始报告保持不变。'),h('button',{type:'button','data-primary':'',disabled:anyBusy||loading||readableLoading,onClick:()=>requestReadable()},readableBusy?'正在整理…':'生成顺畅稿'))):null,
-            h('div',{hidden:readable,'aria-hidden':readable||undefined},h(ReportOriginalDocument,{source,readingPlan,focused,jump,onReadingStatus:readingChanged,active:!minimized&&!readable,media}))):
+              readableResult?h(ReportReadableDocument,{source,result:readableResult,warnings:readableData.warnings,media,onExplain:explainBlock}):h('div',{className:'rr-intro'},h('p',null,readableLoading?'正在读取已有顺畅稿…':'首次生成会调用一次模型，原始报告保持不变。'),h('button',{type:'button','data-primary':'',disabled:anyBusy||loading||readableLoading,onClick:()=>requestReadable()},readableBusy?'正在整理…':'生成顺畅稿'))):null,
+            visited?h('div',{hidden:!explaining},h(ReportExplanationPanel,{key:source.hash,controller:explanation,source,readingPlan,targets:targetIds,jump:jumpFromExplanation})):null,
+            h('div',{hidden:!original,'aria-hidden':!original||undefined},h(ReportOriginalDocument,{source,readingPlan,focused,jump,onReadingStatus:readingChanged,active:!minimized&&original,media,onExplain:explainBlock}))):
             h('div',{className:'rr-unavailable'},loading?h('p',{role:'status'},'正在读取原始报告…'):h(React.Fragment,null,h('h3',null,'这份报告暂时无法读取'),h('p',null,reportReadingError(data?.reason)),h('button',{type:'button',onClick:()=>void load()},'重新读取')))),
           visibleInfo||retry?h('div',{className:'rr-status',role:'status','aria-live':'polite'},visibleInfo?h('p',null,visibleInfo):null,
             retry?h(React.Fragment,null,h('p',null,reportReadingError('report-thinking-unavailable')),h('button',{type:'button',disabled:anyBusy||loading||readableLoading,onClick:()=>requestReadable(retry.regenerate,retry.hash)},'本次关闭思考并重试')):null,
-            visibleIssue?h('details',{'aria-label':readable?'本次顺畅稿未生成的原因':'本次分析未完成的原因'},h('summary',null,'查看原因'),h('p',null,reportIssueExplanation(visibleIssue))):null):null,
-          h('footer',{className:'rr-footer'},h('span',null,visibleModel?.model?'整理模型：'+visibleModel.model+(visibleModel.provider?' · '+visibleModel.provider:'')+((readable?readableData?.cached:data.cached)?' · 已缓存':''):'导览、展开和外观切换均在本地完成。'),
-            readable?(readableBusy?h('button',{type:'button',disabled:!!readableLifetime.current.task?.stopRequested,onClick:()=>void requestStop(true)},'停止整理'):readableResult?h('button',{type:'button',disabled:loading||busy||readableLoading||!data?.available,onClick:()=>requestReadable(true)},'重新生成顺畅稿'):null):busy?h('button',{type:'button',disabled:!!lifetime.current.task?.stopRequested,onClick:()=>void requestStop(false)},'停止分析'):result?h('button',{type:'button',disabled:loading||readableBusy||!data?.available,onClick:()=>void generate(true)},'重新分析'):null,
-            h('button',{type:'button',disabled:loading||anyBusy||readableLoading,onClick:()=>void load(readable)},'重新读取'))));
+            explaining&&explanation.retry?h('button',{type:'button',disabled:explanation.disabled,onClick:()=>explanation.request(explanation.retry)},'本次关闭思考并重试'):null,
+            visibleIssue?h('details',{'aria-label':explaining?'本次解释未生成的原因':readable?'本次顺畅稿未生成的原因':'本次分析未完成的原因'},h('summary',null,'查看原因'),h('p',null,reportIssueExplanation(visibleIssue))):null):null,
+          h('footer',{className:'rr-footer'},h('span',null,visibleModel?.model?'整理模型：'+visibleModel.model+(visibleModel.provider?' · '+visibleModel.provider:'')+(visibleData.cached?' · 已缓存':visibleData.persistence==='temporary'?' · 临时解读':''):'导览、展开和外观切换均在本地完成。'),
+            explanation.busy?h('button',{type:'button',disabled:explanation.phase==='stopping',onClick:()=>void explanation.stop()},'停止解释'):
+            readableBusy?h('button',{type:'button',disabled:!!readableLifetime.current.task?.stopRequested,onClick:()=>void requestStop(true)},'停止整理'):
+            busy?h('button',{type:'button',disabled:!!lifetime.current.task?.stopRequested,onClick:()=>void requestStop(false)},'停止分析'):
+            readable&&readableResult?h('button',{type:'button',disabled:loading||readableLoading||!data?.available,onClick:()=>requestReadable(true)},'重新生成顺畅稿'):
+            original&&result?h('button',{type:'button',disabled:loading||!data?.available,onClick:()=>void generate(true)},'重新分析'):null,
+            h('button',{type:'button',disabled:loading||anyBusy||readableLoading||explanation.phase==='read',onClick:()=>void load(readable)},'重新读取'))));
     }

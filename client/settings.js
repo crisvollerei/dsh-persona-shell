@@ -845,8 +845,8 @@
         reportModelPicker('报告阅读模型', 'visualizationProvider', 'visualizationModel', visualizationModels, visualizationModelsFailed),
         h('label',{style:toggleRowStyle},h('input',{type:'checkbox',checked:settings.visualizationThinking===true,onChange:event=>save({visualizationThinking:event.target.checked})}),h('span',null,'重点分析开启思考')),
         h('p',{style:hintStyle},'重点分析默认关闭思考。导览、展开和阅读主题在本地完成，不再次调用模型。'),
-        h('label',{style:toggleRowStyle},h('input',{type:'checkbox',checked:settings.readableThinking!==false,onChange:event=>save({readableThinking:event.target.checked})}),h('span',null,'顺畅阅读开启思考')),
-        h('p',{style:hintStyle},'顺畅阅读默认开启，强度采用模型默认档位。只在你确认生成后调用，结果计入报告阅读用量；不影响重点分析或聊天室。'));
+        h('label',{style:toggleRowStyle},h('input',{type:'checkbox',checked:settings.readableThinking!==false,onChange:event=>save({readableThinking:event.target.checked})}),h('span',null,'顺畅阅读和通俗解释开启思考')),
+        h('p',{style:hintStyle},'默认开启，强度采用模型默认档位。两种阅读方式都只在你主动生成时调用，计入报告阅读用量。'));
       const panel = (id, content) => h('div', { key: id, role: 'tabpanel', id: tabsId.current + '-' + id,
         'aria-labelledby': tabsId.current + '-tab-' + id, hidden: activeTab !== id, 'data-settings-panel': id }, content);
       return h('div', { 'data-persona-shell': 'settings', className: 'dsh-persona-settings' },

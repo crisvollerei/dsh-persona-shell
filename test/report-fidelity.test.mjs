@@ -4,6 +4,7 @@ import { checkReportFidelity, strictSelfReference } from '../lib/report-fidelity
 import { normalizePack } from '../lib/pack.js';
 import { buildRewritePrompt } from '../lib/prompt.js';
 import { mask } from '../lib/mask.js';
+import { personaTrial } from '../lib/persona-preview.js';
 
 test('worker and status checks follow prose when the same predicate occurs in code', () => {
   const original = '我未能提交。\n```js\n// 是否已提交\n```';
@@ -333,6 +334,39 @@ test('cross-language result counts remain bound to explicit pass and fail predic
   assert.equal(check('两项通过。').ok, false);
 });
 
+test('translated parallel measurements permit reordering but keep their numbers, subjects and outcomes together', () => {
+  for (const [original, reordered, swapped] of [
+    ['Two checks failed on Windows. Ten tests failed on Linux.',
+      'Linux 的十项测试失败了，Windows 的两项检查失败了。', 'Windows 的十项检查失败了，Linux 的两项测试失败了。'],
+    ['Two checks failed on Windows. Seven checks failed on Linux.',
+      'Linux 上七项检查失败，Windows 上两项检查失败。', 'Windows 上七项检查失败，Linux 上两项检查失败。'],
+    ['Two checks failed on Windows. One check failed on Linux.',
+      'Linux 上一项检查失败，Windows 上两项检查失败。', 'Windows 上一项检查失败，Linux 上两项检查失败。'],
+    ['2 checks passed on Windows. 7 checks passed on Linux.',
+      'Linux 通过了 7 项检查，Windows 通过了 2 项检查。', 'Linux 通过了 2 项检查，Windows 通过了 7 项检查。'],
+    ['Two checks failed on Windows. Linux reported zero errors.',
+      'Linux 没有报错，Windows 上有两项检查没通过。', 'Linux 上有两项检查没通过，Windows 没有报错。'],
+    ['Two errors and three warnings.', '三条告警，两个错误。', '三个错误，两条警告。'],
+    ['2 errors and 3 warnings.', '3 条警告，2 个错误。', '3 个错误，2 条警告。'],
+    ['Two checks passed. Three tests failed.', '三项测试失败，两项检查通过。', '两项测试通过，三项检查失败。'],
+    ['Two checks passed. Two tests failed.', '两项测试失败，两项检查通过。', '两项测试通过，两项检查失败。'],
+    ['Two checks passed. Three tests were skipped.', '三项测试被跳过，两项检查通过。', '两项测试通过，三项检查被跳过。'],
+  ]) {
+    const trial = personaTrial({ mode: 'report', pack: { identity: '简明' }, original });
+    assert.equal(trial.check(reordered).fallback, null, reordered);
+    assert.equal(trial.check(swapped).fallback, 'source-quantity-attribution', swapped);
+  }
+});
+
+test('unresolved cross-language assignments never infer a subject from clause order or protected text', () => {
+  for (const [original, candidate] of [
+    ['Two checks failed on Windows. Seven checks failed on Linux.', '七项检查失败，另有两项检查失败。'],
+    ['Two checks failed. Seven checks failed.', 'Linux 上七项检查失败，Windows 上两项检查失败。'],
+    ['Two tests and three cases.', '三个用例和两个用例。'],
+    ['Two errors and three warnings. Keep `3 errors`.', '三条警告，两个错误。保留 `3 errors`。'],
+  ]) assert.equal(checkReportFidelity({ original, candidate, allowEquivalentQuantities: true }).ok, true, candidate);
+});
+
 test('zero, both and explicit counts survive translation even when no numeral is written in the target', () => {
   const cases = [
     ['Linux reported zero errors.', 'Linux 没有报错。', 'Linux 报了错误。'],
@@ -350,6 +384,7 @@ test('zero, both and explicit counts survive translation even when no numeral is
 test('referential 一 immediately before a counted object is not an additional unit', () => {
   for (const [original, candidate] of [
     ['Two steps completed. Next step awaits approval.', '两个步骤已完成，下一步骤等待批准。'],
+    ['One step failed with two errors. See the previous step on Linux.', '一个步骤失败，报了两个错误，请查看 Linux 上一步骤。'],
     ['Two errors came from the same error.', '两个错误来自同一错误。'],
     ['Two checks failed. Checked them one by one.', '两项检查失败，已逐一核查。'],
     ['Two files updated. Keep the other file unchanged.', '两个文件已更新，另一文件保持不变。'],
