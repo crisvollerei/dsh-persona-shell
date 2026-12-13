@@ -18,8 +18,12 @@
       const [sourceDraft, setSourceDraft] = React.useState(null), [result, setResult] = React.useState(null);
       const [busy, setBusy] = React.useState(false), [error, setError] = React.useState('');
       const pending = React.useRef(null), { samples, maxChars } = personaTrialDefaults();
-      const useCustom = mode !== 'chat' && custom;
-      const original = sourceDraft ?? samples[mode], length = [...original].length;
+      const [pinned, setPinned] = React.useState(null);
+      const [chatDraft, setChatDraft] = React.useState(null), [chatCustom, setChatCustom] = React.useState(false);
+      const chat = mode === 'chat', useCustom = chat ? chatCustom : custom;
+      const inputLabel = chat ? '试说消息' : '试说原文';
+      const original = (useCustom ? (chat ? chatDraft : sourceDraft) : null) ?? samples[mode], length = [...original].length;
+      const sameInput = pinned?.mode === mode && pinned.original === original;
       const invalid = useCustom && (!original.trim() || length > maxChars);
       React.useEffect(() => () => pending.current?.abort(), []);
       function clearTrial() {
@@ -40,7 +44,7 @@
             body: JSON.stringify({ action: 'preview', personaId, mode, pack: draft.pack, ...(useCustom ? {original} : {}) }) });
           if (!res.ok) throw Error();
           const value = await res.json();
-          if (!abort.signal.aborted) setResult(value);
+          if (!abort.signal.aborted) setResult({ ...value, mode });
         } catch {
           if (!abort.signal.aborted) setError('试说未完成，请核对草稿和模型后重试。');
         } finally {
@@ -48,17 +52,40 @@
         }
       }
       const proseStyle = { whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' };
+      function display(value, label) {
+        const noChatText = value.mode === 'chat' && value.fallback === 'no-prose';
+        return h('section', { 'aria-label': label, style: { minWidth: 0, padding: '10px', border: '1px solid var(--dsh-persona-border)', borderRadius: '8px' } },
+          h('strong', null, label),
+          h('div', { style: hintStyle }, ({ report: '工作汇报', strict: '严格转述', chat: '日常闲聊' })[value.mode],
+            typeof value.model === 'string' ? ' · ' + value.model : ''),
+          h('blockquote', { style: { ...proseStyle, margin: '8px 0', color: 'var(--dsh-persona-muted)' } }, value.original),
+          noChatText ? h('p', { role: 'status' }, '请在链接或代码之外补一句想聊的话。这次没有调用模型。')
+            : h('p', { style: proseStyle }, value.text),
+          value.fallback && !noChatText ? h('p', null, reportFallbackReason({ status: 'skipped', reason: value.fallback })) : null,
+          value.reasons?.length ? h('p', null, '建议核对措辞 · ' + value.reasons.map(reason => REVIEW_REASON_LABELS[reason] ?? '表达有变化').join('、')) : null);
+      }
       return h('fieldset',null,h('legend',null,'试说一句'),h('label',{style:fieldStyle},'样板',h('select',{style:inputStyle,value:mode,onChange:e=>{clearTrial();setMode(e.target.value);}},
         h('option',{value:'report'},'工作汇报'),h('option',{value:'strict'},'严格转述'),h('option',{value:'chat'},'日常闲聊'))),
-        mode !== 'chat' ? h('label', {style:toggleRowStyle, onMouseDown:e=>e.preventDefault()}, h('input', {type:'checkbox', checked:custom,
-          onChange:e=>{clearTrial();setCustom(e.target.checked);}}), '使用自定义原文') : null,
-        useCustom ? h('label', {style:fieldStyle}, '试说原文', h('textarea', {style:inputStyle, rows:5, value:original,
-          'aria-label':'试说原文', 'aria-invalid':invalid, onChange:e=>{clearTrial();setSourceDraft(e.target.value);}}),
-        h('small', {style:hintStyle}, !original.trim() ? '请输入试说原文，不能只有空白。' : length > maxChars ? `原文超过 ${maxChars} 字，请缩短后试说。` : `${length} / ${maxChars} 字`)) : null,
+        h('label', {style:toggleRowStyle, onMouseDown:e=>e.preventDefault()}, h('input', {type:'checkbox', checked:useCustom,
+          onChange:e=>{clearTrial();(chat ? setChatCustom : setCustom)(e.target.checked);}}), chat ? '自填聊天消息' : '使用自定义原文'),
+        chat ? h('small', {style:hintStyle}, '仅使用这张卡和本句消息，不读取真实聊天与记忆。') : null,
+        useCustom ? h('label', {style:fieldStyle}, inputLabel, h('textarea', {style:inputStyle, rows:chat?2:5, value:original,
+          'aria-label':inputLabel, 'aria-invalid':invalid, onChange:e=>{clearTrial();(chat ? setChatDraft : setSourceDraft)(e.target.value);}}),
+        h('small', {style:hintStyle}, !original.trim() ? `请输入${inputLabel}，不能只有空白。` : length > maxChars ? `${inputLabel}超过 ${maxChars} 字，请缩短后试说。` : `${length} / ${maxChars} 字`)) : null,
         h('button',{type:'button',style:toggleStyle,disabled:busy || invalid,onMouseDown:e=>e.preventDefault(),onClick:run},busy?'正在试说…':'试说一句'),
-        result?h('div',{'aria-live':'polite'},h('blockquote',{style:proseStyle},result.original),h('p',{style:proseStyle},result.text),
-          result.fallback?h('p',null,reportFallbackReason({status:'skipped',reason:result.fallback})):null,
-          result.reasons?.length?h('p',null,'建议核对措辞 · '+result.reasons.map(reason=>REVIEW_REASON_LABELS[reason]??'表达有变化').join('、')):null):null,
+        result && !result.fallback && result !== pinned ? h('button', { type:'button', style:toggleStyle, onClick:()=>setPinned(result) },
+          pinned ? '用本次替换对照' : '保留作对照') : null,
+        pinned ? h('button', { type:'button', style:toggleStyle, onClick:()=>setPinned(null) }, '清除对照') : null,
+        pinned ? h('p', { style:hintStyle }, sameInput ? '已保留对照。修改人格后再试说同一句，切卡或关闭后清空。' : '样板或输入已更改，两次结果使用的条件不同。') : null,
+        pinned && !sameInput ? h('button', { type:'button', style:toggleStyle, onClick:()=>{
+          clearTrial(); setMode(pinned.mode);
+          (pinned.mode === 'chat' ? setChatCustom : setCustom)(true);
+          (pinned.mode === 'chat' ? setChatDraft : setSourceDraft)(pinned.original);
+        } }, '恢复对照原句') : null,
+        pinned || result ? h('div', { 'aria-live':'polite', style:{ display:'grid', gap:'8px',
+          gridTemplateColumns:'repeat(auto-fit,minmax(min(100%,220px),1fr))', marginTop:'8px' } },
+          pinned ? display(pinned, '保留的试说') : null,
+          result && result !== pinned ? display(result, '本次试说') : null) : null,
         error?h('p',{role:'status'},error):null);
     }
 

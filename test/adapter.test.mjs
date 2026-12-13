@@ -463,6 +463,95 @@ test('missing or foreign Content Factories prevent takeover instead of drawing i
   }
 });
 
+const reasoningSlot = 'conversation.chat.reasoning.body';
+const translationOutlet = 'persona-shell.reasoning.body';
+function TranslationBody() {}
+const translationOptions = {
+  name: reasoningSlot, module: '@deepseek-ai/dsh-experimental-client-ui-cot-translation',
+  locale: 'cotTranslation', inject: sessionId => ({ sessionId }),
+};
+
+test('official translation receives the untouched reasoning through its own session outlet', async t => {
+  const app = await mount(t);
+  const stop = app.slots.register(translationOptions, TranslationBody);
+  await flush();
+  assert.equal(app.module.__testing.getChatRendererState().translated, true);
+  assert.equal(app.own().options.children[translationOutlet].scope, 'session');
+  assert.equal(app.own().options.children[reasoningSlot], undefined);
+  const [relay] = app.slots.entries(translationOutlet);
+  assert.equal(relay.component, TranslationBody);
+  assert.equal(relay.inject, translationOptions.inject);
+  assert.equal(relay.locale, translationOptions.locale);
+  const raw = { kind: 'reasoning', text: 'raw reasoning' };
+  const node = nodeOf([raw, { kind: 'text', text: 'original report' }]);
+  const renderSlot = (slot, owner) => ({ slot, owner });
+  const view = first(app.render(node, { renderSlot, renderFactorySlot: slot => slot }));
+  assert.equal(view.props.node.data.blocks[0], raw);
+  const owner = { rawText: raw.text, text: 'reasoning', running: true };
+  const anchor = view.props.renderSlot(reasoningSlot, owner);
+  assert.equal(anchor.props['data-slot'], reasoningSlot);
+  assert.equal(anchor.children[0].slot, translationOutlet);
+  assert.equal(anchor.children[0].owner, owner);
+  assert.equal(view.props.renderSlot('conversation.chat.message.images', {}).children[0], 'conversation.images.content');
+  assert.equal(app.requests.some(request => /translate/i.test(request.url)), false);
+  stop(); await flush();
+  assert.equal(app.slots.entries(translationOutlet).length, 0);
+  assert.ok(app.own());
+  assert.equal(app.module.__testing.getChatRendererState().translated, false);
+  app.slots.register(translationOptions, TranslationBody); await flush();
+  assert.equal(app.slots.entries(translationOutlet).length, 1);
+  app.dispose();
+  assert.equal(app.slots.entries(translationOutlet).length, 0);
+  assert.equal(app.slots.entriesOfSlot(reasoningSlot)[0].component, TranslationBody);
+});
+
+test('a stable translation outlet tracks a replacement official image factory', async t => {
+  const app = await mount(t);
+  app.slots.register(translationOptions, TranslationBody); await flush();
+  const node = nodeOf(), renderSlot = () => 'translation';
+  const render = renderFactorySlot => first(app.render(node, {renderSlot,renderFactorySlot})).props.renderSlot;
+  const oldFactory = () => 'old', newFactory = () => 'new';
+  const original = render(oldFactory);
+  assert.equal(render(oldFactory), original);
+  const next = render(newFactory);
+  assert.equal(next('conversation.chat.message.images', {}).children[0], 'new');
+  assert.equal(next(reasoningSlot, {}).children[0], 'translation');
+  assert.equal(render(newFactory), next);
+});
+
+test('foreign, changed, or competing reasoning providers stay entirely native', async t => {
+  const app = await mount(t);
+  for (const change of [{ module: 'other' }, { priority: -2 }, { locale: 'unknown' }, { inject: undefined }, { children: {} }]) {
+    const stop = app.slots.register({ ...translationOptions, ...change }, TranslationBody);
+    await flush();
+    assert.equal(app.own(), undefined);
+    assert.equal(app.slots.entries(translationOutlet).length, 0);
+    stop(); await flush();
+  }
+  app.slots.register(translationOptions, TranslationBody); await flush();
+  const stop = app.slots.register({ name: reasoningSlot, priority: 120 }, () => null);
+  await flush();
+  assert.equal(app.own(), undefined);
+  assert.equal(app.slots.entries(translationOutlet).length, 0);
+  stop(); await flush();
+  assert.ok(app.own());
+  app.slots.reportEntryError(reasoningSlot, app.slots.entries(reasoningSlot)[0]);
+  await flush();
+  assert.equal(app.own(), undefined);
+  assert.equal(app.slots.entries(translationOutlet).length, 0);
+});
+
+test('a translation outlet error releases the wrapper without retiring the official provider', async t => {
+  const app = await mount(t);
+  app.slots.register(translationOptions, TranslationBody); await flush();
+  app.slots.reportEntryError(translationOutlet, app.slots.entries(translationOutlet)[0]);
+  await flush(); await app.tick(5000);
+  assert.equal(app.own(), undefined);
+  assert.equal(app.module.__testing.getChatRendererState().status, 'error');
+  assert.equal(app.slots.entries(translationOutlet).length, 0);
+  assert.equal(app.slots.entriesOfSlot(reasoningSlot)[0].component, TranslationBody);
+});
+
 test('a new child-slot override releases takeover immediately, and its removal restores delegation', async (t) => {
   const app = await mount(t);
   const stop = app.slots.register({ name: 'conversation.chat.reasoning.body', priority: -5, registrant: 'another-plugin' }, () => null);

@@ -77,7 +77,15 @@ test('three persona trials accept an unsaved card and leave report history, pres
     assert.match(f.calls.at(-1).system,/临时草稿里的试说身份/);assert.doesNotMatch(JSON.stringify(f.calls.at(-1)),/仅保存的私密偏好/);
     if(mode==='strict')assert.ok(result.value.reasons.includes('self-reference'));
   }
-  assert.equal(f.calls.length,3);assert.deepEqual((await f.request('presets')).value.presets,before.presets);
+  const original='今天就想吐槽，先别给建议';
+  const reply=await f.request('presets',{action:'preview',mode:'chat',pack:{identity:'试说'},original});
+  assert.equal(reply.status,200);
+  assert.equal(reply.value.original,original);
+  assert.equal(reply.value.text,'陪你聊聊。');
+  assert.match(JSON.stringify(f.calls.at(-1).messages),/今天就想吐槽/);
+  assert.doesNotMatch(JSON.stringify(f.calls.at(-1)),/仅保存的私密偏好/);
+  assert.equal(f.calls.at(-1).maxTokens,1024);
+  assert.equal(f.calls.length,4);assert.deepEqual((await f.request('presets')).value.presets,before.presets);
   assert.deepEqual((await f.request('memory')).value.entries,memory.entries);assert.deepEqual((await f.state()).rows,[]);
 });
 
@@ -113,14 +121,14 @@ test('invalid custom trial inputs are rejected before dispatch, with Unicode cou
   const f = fixture(t); await f.ready();
   const trial = (original,mode='report') => f.request('presets',{action:'preview',mode,pack:{identity:'测试卡'},original});
   for (const invalid of [null, {}, 0, '\n\t ', '🍵'.repeat(6001)]) assert.equal((await trial(invalid)).status,400);
-  assert.equal((await trial('工作原文','chat')).status,400);
+  assert.equal((await trial('  ','chat')).status,400);
   assert.equal(f.calls.length,0);
   const limit = '🍵'.repeat(6000);
   const accepted = await trial(limit);
   assert.equal(accepted.status,200); assert.equal(accepted.value.original,limit); assert.equal(f.calls.length,1);
 });
 
-test('literal-only custom report and strict trials keep the original without consulting a model', async t => {
+test('literal-only report, strict and chat trials keep the original without consulting a model', async t => {
   let modelLookups = 0;
   const f = fixture(t, {modelInfo: async () => { modelLookups++; return {}; }});
   await f.ready();
@@ -128,6 +136,9 @@ test('literal-only custom report and strict trials keep the original without con
   for (const [mode, original] of [
     ['report', '\r\n```sh\r\n  npm test -- --verbose\r\n```\r\n'],
     ['strict', '  `npm test`\n  ./lib/prompt.js\n  https://example.com/help  '],
+    ['chat', 'https://example.com/help'],
+    ['chat', '`npm test`'],
+    ['chat', '```js\ntrue\n```'],
   ]) {
     const result = await f.request('presets', {action:'preview', mode, pack:{identity:'临时草稿'}, original});
     assert.equal(result.status, 200);

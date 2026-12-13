@@ -1,7 +1,7 @@
 // SECTION references
     const discussionLabels={discussing:'讨论中',proposal:'候选方案',confirmed:'已确定',deferred:'已搁置',rejected:'已否定'};
     const assignmentLabels={respond:'先回应用户',complement:'承接并补充',contribute:'旁听补充', 'answer-peer':'回应同伴'};
-    function RoomDiscussionPanel({data,busy,saving,change}){
+    function RoomDiscussionPanel({data,busy,saving,change,inline=false,seed}){
       const [editor,setEditor]=React.useState(null),[removeId,setRemoveId]=React.useState(null);
       const board=data.discussion??{revision:0,entries:[],canUndo:false},choices=data.discussionChoices??[],locked=busy||saving;
       const key=ref=>ref?JSON.stringify(ref):'';
@@ -16,6 +16,13 @@
         setRemoveId(null);setEditor({action:'add',requestId:chatNonce(),title:quote?short(quote.text,80):'',status:quote?.author.role==='assistant'?'proposal':'discussing',source:quote?.ref??null,evidence:null});};
       const edit=item=>{setRemoveId(null);setEditor({action:'update',id:item.id,version:item.version,title:item.title,status:item.status,
         source:item.source.ref,evidence:item.available?item.evidence?.ref??null:null});};
+      const initial=choices.find(q=>key(q.ref)===key(seed));
+      const existing=seed&&board.entries.find(item=>item.inScope&&key(item.source?.ref)===key(seed));
+      React.useEffect(()=>{
+        if(!seed||!initial)return;
+        if(existing)edit(existing);
+        else setEditor({action:'add',requestId:chatNonce(),title:short(initial.text,80),status:'proposal',source:initial.ref,evidence:null});
+      },[seed]);
       const update=value=>setEditor(old=>({...old,...value}));
       const submit=async event=>{event.preventDefault();if(locked||!editor||!source||!editor.title.trim()||(terminal&&!evidence))return;
         const saved=await change(editor);if(saved)setEditor(null);};
@@ -23,8 +30,10 @@
         :h('p',{style:hintStyle},'原话已更改、超出保留范围或来源已变，不恢复旧内容。'));
       return h('section',{'aria-label':'房间讨论状态',className:'dsh-persona-room-discussion'},
         h('style',null,`.dsh-persona-room-discussion{margin:14px 0;min-width:0}.dsh-persona-room-discussion>details{border:1px solid var(--dsh-persona-border);border-radius:10px;overflow:hidden}.dsh-persona-room-discussion>details>summary{padding:11px 12px;font-weight:600}.dsh-persona-room-discussion-body{padding:0 12px 12px}.dsh-persona-room-discussion-toolbar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:10px 0}.dsh-persona-room-discussion-toolbar button{font-size:12px}.dsh-persona-room-discussion-row{border-top:1px solid var(--dsh-persona-border);padding:11px 0;min-width:0}.dsh-persona-room-discussion-heading{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}.dsh-persona-room-discussion-heading strong{font-size:13px;overflow-wrap:anywhere}.dsh-persona-discussion-badge{font-size:11px;white-space:nowrap;border-radius:5px;padding:2px 6px;background:var(--dsh-persona-soft);color:var(--dsh-persona-muted)}.dsh-persona-discussion-badge[data-state=confirmed]{color:var(--dsh-persona-accent)}.dsh-persona-room-discussion-editor{padding:12px;border:1px solid var(--dsh-persona-border);border-radius:8px;background:var(--dsh-persona-soft);margin:10px 0}.dsh-persona-room-discussion-editor label{display:flex;flex-direction:column;gap:5px;margin-bottom:12px;font-size:12px}.dsh-persona-room-discussion-editor :is(input,select){min-width:0;width:100%;box-sizing:border-box}.dsh-persona-room-discussion-editor p{font-size:12px;margin:7px 0}.dsh-persona-room-discussion-editor button{font-size:12px}.dsh-persona-room-discussion-counts{display:flex;gap:7px;flex-wrap:wrap;font-size:11px;color:var(--dsh-persona-muted);margin:8px 0}.dsh-persona-room-discussion-counts span{padding:2px 6px;background:var(--dsh-persona-soft);border-radius:5px}`),
-        h('details',null,h('summary',null,'房间讨论 · '+board.entries.length),h('div',{className:'dsh-persona-room-discussion-body'},
+        h('details',{open:inline?true:undefined},h('summary',null,'房间讨论 · '+board.entries.length),h('div',{className:'dsh-persona-room-discussion-body'},
           h('p',{style:hintStyle},'从本房间原话整理话题与决定。只用于这里的讨论，不写入长期记忆，也不代表工作已经完成。'),
+          seed&&!initial?h('p',{role:'status'},'这句话已不在当前可选范围，请重新选择原话。'):null,
+          existing&&editor?h('p',{style:hintStyle},'这句已经整理过，可以直接更正。'):null,
           board.entries.length?h('div',{className:'dsh-persona-room-discussion-counts','aria-label':'房间讨论状态概览'},...Object.entries(discussionLabels).map(([state,text])=>{
             const count=board.entries.filter(e=>e.status===state).length;return count?h('span',{key:state},text+' '+count):null;})):h('p',{style:hintStyle},'还没有整理过的话题。可以选一句原话，留作本房间的讨论依据。'),
           h('div',{className:'dsh-persona-room-discussion-toolbar'},h('button',{type:'button',style:toggleStyle,disabled:locked||!!editor||!choices.length||board.entries.length>=16,onClick:openAdd},'新增讨论条目'),
@@ -56,7 +65,7 @@
           h('p',{style:hintStyle},'保存、更正或撤销会停止本房间尚未完成的旧回复。其他房间不受影响；最多 16 项，最近 10 次修改可撤销。'))));
     }
 
-    function RoomReferencesPanel({visible}){
+    function RoomReferencesPanel({visible,inline,onClose,onSaved}){
       const [expanded,setExpanded]=React.useState(false),[data,setData]=React.useState(null),[busy,setBusy]=React.useState(false),[saving,setSaving]=React.useState(false);
       const [info,setInfo]=React.useState(''),[roomId,setRoomId]=React.useState(''),[recordId,setRecordId]=React.useState('');
       const [retracting,setRetracting]=React.useState(null);
@@ -77,7 +86,7 @@
         finally{if(token===own.token)setBusy(false);}
       };
       React.useEffect(()=>{
-        if(visible&&expanded)void load();
+        if(visible&&(expanded||inline))void load(inline?.roomId);
         return()=>{current.current.token++;current.current.abort?.abort();current.current.writing=0;setBusy(false);setSaving(false);};
       },[visible,expanded]);
       const change=async(ref,excluded)=>{
@@ -105,9 +114,9 @@
         if(busy||saving||current.current.writing||!data?.room)return false;const own=current.current,token=++own.token,abort=new AbortController();own.abort?.abort();own.abort=abort;own.writing=token;
         setSaving(true);setInfo('');
         try{const response=await fetch(ROUTE+'/chat-discussion',{method:'POST',headers:{'content-type':'application/json'},signal:abort.signal,
-          body:JSON.stringify({...body,roomId:data.room.id,epoch:data.epoch,discussionRevision:data.discussion?.revision??0})});
+          body:JSON.stringify({...body,roomId:data.room.id,epoch:data.epoch,scopeKey:data.scopeKey,referenceRevision:data.referenceRevision,discussionRevision:data.discussion?.revision??0})});
           const value=await response.json();if(!response.ok)throw Object.assign(Error(value.error),{status:response.status});
-          if(token===own.token&&!abort.signal.aborted){accept(value);setInfo(body.action==='undo'?'已撤销最近一次讨论状态修改。':'房间讨论已保存，原聊天与长期记忆保持各自范围。');return true;}
+          if(token===own.token&&!abort.signal.aborted){accept(value);onSaved?.();setInfo(body.action==='undo'?'已撤销最近一次讨论状态修改。':'房间讨论已保存，原聊天与长期记忆保持各自范围。');return true;}
         }catch(error){if(token===own.token&&!abort.signal.aborted)setInfo(error.status===409?'房间讨论已变化，请刷新核对后再保存。编辑草稿仍保留。'
           :error.message==='chat-discussion-evidence-required'?'请选能够支持这项状态的用户原话；角色方案需要之后的用户确认。编辑仍保留。'
           :error.message==='chat-quote-unavailable'?'原话依据已经改变，请刷新核对或取消后重新选择。编辑仍保留。'
@@ -116,6 +125,15 @@
           :'暂时无法确认保存结果，请刷新核对后重试。编辑草稿仍保留。');}
         finally{if(own.writing===token)own.writing=0;if(token===own.token)setSaving(false);}return false;
       };
+      if(inline){
+        const matches=data?.room?.id===inline.roomId&&data.scopeKey===inline.scopeKey;
+        return h('section',{className:'dsh-chat-discussion','aria-label':'整理房间讨论'},
+          h('div',{className:'dsh-chat-discussion-head'},
+            h('strong',null,'讨论'),h('button',{type:'button',disabled:busy||saving,onClick:()=>void load(inline.roomId)},'刷新依据'),
+            h('button',{type:'button',disabled:saving,onClick:onClose},'收起讨论')),
+          busy||info||data&&!matches?h('p',{role:'status'},busy?'正在读取原话…':info||'房间或来源已变化，请重新打开讨论。'):null,
+          matches?h(RoomDiscussionPanel,{data,busy,saving,change:changeDiscussion,inline:true,seed:inline.ref}):null);
+      }
       const record=data?.records?.find(r=>r.id===recordId),sent=record?.sentAt!==null&&record?.sentAt!==undefined;
       const selection=record?.coordination&&typeof record.coordination==='object'?record.coordination:null;
       const workChoice={required:'按需参考工作', 'not-needed':'这轮不带工作参考',unclear:'暂不判断为工作请求'};

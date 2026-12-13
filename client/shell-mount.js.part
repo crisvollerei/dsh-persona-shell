@@ -102,15 +102,15 @@
         // Keep the official entry (and its child declarations) live. Our entry
         // borrows its inject/locale contract, not its exclusive child ownership.
         let releaseChat = undefined;
+        let releaseTranslation;
         let chatComponent;
         let chatDelegate;
         let rendererFailed = false;
         const rendererSubscriptions = [];
         const releaseChatSlot = () => {
-          const release = releaseChat;
-          releaseChat = undefined;
-          chatDelegate = undefined;
-          if (release !== undefined) release();
+          const release = releaseChat, withdraw = releaseTranslation;
+          releaseChat = releaseTranslation = chatDelegate = undefined;
+          try { withdraw?.(); } finally { release?.(); }
         };
         refreshChatTakeover = (recover = false) => {
           if (stopped) return;
@@ -133,16 +133,21 @@
               setChatRendererState('incompatible', delegate.reason);
               return;
             }
-            if (chatDelegate?.entry === delegate.entry
+            if (chatDelegate?.entry === delegate.entry && chatDelegate.translation === delegate.translation
               && chatDelegate.children.every((entry, index) => entry === delegate.children[index])) return;
             releaseChatSlot();
             chatComponent = function PersonaDelegate(props) { return h(PersonaStep, { ...props, delegate }); };
             releaseChat = ctx.slots.register({
               name: CHAT_SLOT, key: 'assistant-step', priority: -1,
               locale: delegate.entry.locale, inject: delegate.entry.inject,
+              ...(delegate.translation ? { children: { [TRANSLATION_OUTLET]: { kind: 'single', scope: 'session' } } } : {}),
             }, chatComponent);
+            if (delegate.translation) {
+              const { locale, inject, component } = delegate.translation;
+              releaseTranslation = ctx.slots.register({ name: TRANSLATION_OUTLET, locale, inject }, component);
+            }
             chatDelegate = delegate;
-            setChatRendererState('delegated');
+            setChatRendererState('delegated', '', !!delegate.translation);
           } catch {
             releaseChatSlot();
             rendererFailed = true;
@@ -177,7 +182,8 @@
             const ownCrash = key === CHAT_SLOT && entry.component === chatComponent;
             const factoryCrash = releaseChat !== undefined && Object.values(CHILD_FACTORIES)
               .some((name) => key === `factory:${name}`);
-            if (!ownCrash && !factoryCrash) return;
+            const translationCrash = key === TRANSLATION_OUTLET && releaseTranslation !== undefined;
+            if (!ownCrash && !factoryCrash && !translationCrash) return;
             rendererFailed = true;
             // Leave the failing render/commit before releasing its entry. Do
             // not repeatedly reinstall a component the host just abdicated.
@@ -337,7 +343,7 @@
         if (typeof ctx.inject === 'function') ctx.inject(['remote', 'remote.account'], (owner) => {
           const remote = owner.get('remote');
           if (typeof remote?.account?.getProfile !== 'function' || typeof remote?.account?.getState !== 'function') return;
-          const release = accountAvatarSource.bind(remote, () => ({ version: 'dsh-persona-shell/0.5.7',
+          const release = accountAvatarSource.bind(remote, () => ({ version: 'dsh-persona-shell/0.5.8',
             locale: typeof navigator !== 'undefined' ? navigator.language : 'zh-CN', timezoneOffsetSeconds: -new Date().getTimezoneOffset() * 60 }));
           owner.effect(() => release);
           if (typeof owner.on === 'function') owner.on('connection/reset', () => { void accountAvatarSource.refresh(); });

@@ -408,6 +408,9 @@
     // --- official assistant adapter -----------------------------------------
 
     const CHAT_SLOT = 'conversation.chat.node';
+    const REASONING_SLOT = 'conversation.chat.reasoning.body';
+    const TRANSLATION_OUTLET = 'persona-shell.reasoning.body';
+    const TRANSLATION_MODULE = '@deepseek-ai/dsh-experimental-client-ui-cot-translation';
     const CHILD_FACTORIES = {
       'conversation.chat.reasoning.body': 'conversation.chat.reasoning.content',
       'conversation.chat.message.images': 'conversation.images.content',
@@ -415,10 +418,10 @@
     let chatRendererState = { status: 'disabled', reason: '' };
     const rendererListeners = new Set();
 
-    function setChatRendererState(status, reason = '') {
-      if (chatRendererState.status === status && chatRendererState.reason === reason) return;
-      chatRendererState = { status, reason };
-      reportDiagnostics({ chatRenderer: status, chatRendererReason: reason });
+    function setChatRendererState(status, reason = '', translated = false) {
+      if (chatRendererState.status === status && chatRendererState.reason === reason && chatRendererState.translated === translated) return;
+      chatRendererState = { status, reason, translated };
+      reportDiagnostics({ chatRenderer: status, chatRendererReason: reason, officialTranslation: translated });
       for (const listener of rendererListeners) listener();
     }
 
@@ -448,12 +451,24 @@
         return reject('unsupported-assistant-children');
       }
       const children = [];
+      let translation;
       for (const key of childKeys) {
         const expectedName = key.endsWith('.images') ? 'MessageImages' : 'DefaultReasoningBody';
         const candidates = slots.entries(key);
         const winners = slots.entriesOfSlot(key);
-        const child = winners[0];
-        if (candidates.length !== 1 || winners.length !== 1 || child !== candidates[0]
+        if (winners.length !== 1 || winners[0] !== candidates[0]) return reject('child-slot-conflict');
+        // 0.3 installs a session-scoped translation UI ahead of the default.
+        // Keep all other overrides and ambiguous registries on the native path.
+        const winner = winners[0];
+        if (key === REASONING_SLOT && candidates.length === 2
+          && winner.module === TRANSLATION_MODULE && componentName(winner.component) === 'TranslationBody'
+          && isElementType(winner.component) && winner.locale === 'cotTranslation'
+          && (winner.options?.priority ?? 0) === 0 && typeof winner.inject === 'function'
+          && winner.children === undefined && winner.store === undefined && winner.select === undefined) {
+          translation = winner;
+        } else if (candidates.length !== 1) return reject('child-slot-conflict');
+        const child = candidates.at(-1);
+        if (!child
           || child.options?.priority !== 100
           || componentName(child.component) !== expectedName
           || child.inject !== undefined || child.children !== undefined || child.store !== undefined
@@ -464,7 +479,7 @@
           || factory.children?.length > 0) return reject('official-factory-unavailable');
         children.push(child);
       }
-      return { ok: true, entry, children };
+      return { ok: true, entry, children, translation };
     }
 
     /** Only a display copy changes; the durable finalNode and other blocks stay shared. */
@@ -479,21 +494,30 @@
     const childRendererCache = new WeakMap();
     const childAnchorStyle = { display: 'contents' };
 
-    /** Equivalent to the two official default adapters, without claiming their children. */
+    // Only the original AssistantNodeView owns the public child slots.
+    // For the official translation UI the registry assembles its own hooks,
+    // locale and peer-scoped request callback on a private session outlet.
     function renderOfficial(delegate, props, node = props.node) {
       if (typeof props.renderFactorySlot !== 'function') throw new Error('persona-shell: Factory renderer unavailable');
-      let renderSlot = childRendererCache.get(props.renderFactorySlot);
-      if (renderSlot === undefined) {
-        const renderFactorySlot = props.renderFactorySlot;
-        renderSlot = (key, owner) => {
+      const outlet = delegate.translation ? props.renderSlot : undefined;
+      if (delegate.translation && typeof outlet !== 'function') throw new Error('persona-shell: missing translation outlet');
+      const renderFactorySlot = props.renderFactorySlot;
+      const binding = outlet ?? renderFactorySlot;
+      let cached = childRendererCache.get(binding);
+      if (cached?.factory !== renderFactorySlot || cached.outlet !== outlet) {
+        const renderSlot = (key, owner) => {
           if (!Object.hasOwn(CHILD_FACTORIES, key)) throw new Error('persona-shell: unsupported official child');
           // Preserve the default outlet's addressable, layout-neutral anchor;
           // themes may select it even though we cannot borrow its authorization.
-          return h('div', { 'data-slot': key, style: childAnchorStyle }, renderFactorySlot(CHILD_FACTORIES[key], owner));
+          const content = outlet && key === REASONING_SLOT
+            ? outlet(TRANSLATION_OUTLET, owner)
+            : renderFactorySlot(CHILD_FACTORIES[key], owner);
+          return h('div', { 'data-slot': key, style: childAnchorStyle }, content);
         };
-        childRendererCache.set(renderFactorySlot, renderSlot);
+        cached = { factory: renderFactorySlot, outlet, renderSlot };
+        childRendererCache.set(binding, cached);
       }
-      return h(delegate.entry.component, { ...props, node, renderSlot });
+      return h(delegate.entry.component, { ...props, node, renderSlot: cached.renderSlot });
     }
 
     /** Chat owns its own locale seat; missing shell copy must not display a key. */
@@ -696,7 +720,13 @@
     }
 
     /** Read-only snapshots in a body portal; the live assistant is never moved. */
-    function ComparisonDialog({ original, persona, onClose, t }) {
+    function ComparisonDialog({ original, persona, location, onClose, t }) {
+      const renderSide = (side, text) => {
+        if (!location) return renderMarkdown(text);
+        const [start, end] = location[side];
+        return h('div', { style: { whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' } },
+          text.slice(0, start), h('mark', null, text.slice(start, end)), text.slice(end));
+      };
       const [active, setActive] = React.useState('original');
       const [narrow, setNarrow] = React.useState(false);
       const surfaceRef = React.useRef(null);
@@ -705,7 +735,7 @@
       const personaRef = React.useRef(null);
       const originalTabRef = React.useRef(null);
       const personaTabRef = React.useRef(null);
-      const positions = React.useRef({ original: 0, persona: 0 });
+      const positions = React.useRef({});
       const idRef = React.useRef(null);
       if (idRef.current === null) idRef.current = `persona-shell-comparison-${++nextComparisonId}`;
       const id = idRef.current;
@@ -725,7 +755,10 @@
       }, []);
       useLayoutEffect(() => {
         for (const [side, ref] of [['original', originalRef], ['persona', personaRef]]) {
-          if (!narrow || active === side) ref.current.scrollTop = positions.current[side];
+          if (narrow && active !== side) continue;
+          const pane = ref.current, mark = location && pane.querySelector('mark');
+          const top = mark ? mark.getBoundingClientRect().top - pane.getBoundingClientRect().top + pane.scrollTop - pane.clientHeight / 3 : 0;
+          pane.scrollTop = positions.current[side] ?? Math.max(0, top);
         }
       }, [active, narrow]);
       const title = t?.('shell.compareTitle') ?? '原文对照';
@@ -763,7 +796,7 @@
             h('div', { ref, className: 'persona-shell-comparison-scroll', 'data-comparison-side': side,
               tabIndex: 0, role: 'region', 'aria-label': labels[side],
               onScroll: (event) => { if (!narrow || active === side) positions.current[side] = event.currentTarget.scrollTop; },
-            }, renderMarkdown(text)),
+            }, renderSide(side, text)),
             )),
           ),
           h(FloatingWindowHandles,{controls:floating,label:title}),
@@ -881,13 +914,17 @@
         h('span', { className: 'dsh-persona-precision-verdict' }, label),
         h('button', {
           type: 'button', className: 'dsh-persona-precision-compare',
-          onClick: onCompare,
+          onClick: () => onCompare(),
         }, '对照原文')),
       h('details', { className: 'dsh-persona-precision-details', open: precision.verdict === 'mismatch' ? true : undefined },
         h('summary', null, precision.issues.length > 0 ? `查看审查明细（${precision.issues.length} 项提示）` : '查看审查明细'),
         h('p', { className: 'dsh-persona-precision-summary' }, precision.summary),
         precision.issues.length > 0
-          ? h('ul', { className: 'dsh-persona-precision-issues' }, ...precision.issues.map((item, index) => h('li', { key: index }, item)))
+          ? h('ul', { className: 'dsh-persona-precision-issues' }, ...precision.issues.map((item, index) => {
+            const location = precision.locations?.find?.(row => row.index === index);
+            return h('li', { key: index }, item, ' ', h('button', { type: 'button', style: toggleStyle,
+              onClick: () => onCompare(location) }, location ? '定位差异' : '查看整段对照'));
+          }))
           : null,
         precision.selfReference
           ? h('p', { className: 'dsh-persona-precision-note' }, '严格转述提示：转述者可能使用了自称，建议核对原文归属。')
@@ -1397,11 +1434,16 @@
             onDismiss: dismissPrecision,
           }) : null,
         readingError?h('small',{role:'status',style:{display:'block',color:'var(--dsw-alias-label-secondary)'}},readingError):null,
+        hasPrecisionReview && row.precision.verdict === 'mismatch'
+          ? h('button', { type: 'button', style: { ...toggleStyle, marginBlock: '6px', whiteSpace: 'normal',
+            color: 'var(--dsw-alias-label-warning,inherit)', fontWeight: 600 },
+            onClick: () => setComparison({ key, original: textBlocks[0].text, persona: row.text, location: row.precision.locations?.[0] }) },
+          '语义审查发现差异，点此核对') : null,
         report,
         hasPrecisionReview
           ? h(PrecisionReviewCard, {
             precision: row.precision,
-            onCompare: () => setComparison({ key, original: textBlocks[0].text, persona: row.text }),
+            onCompare: location => setComparison({ key, original: textBlocks[0].text, persona: row.text, location }),
           }) : null,
         ready && row.final !== true && state?.settings?.processToolUsage === true
           && state?.settings?.includeToolSteps !== false && typeof row.processNote === 'string'
@@ -1417,7 +1459,7 @@
           ? h(ReviewHint, { key: `${key}:${row.review.sourceHash}:${row.review.targetHash}`, original, review: row.review, t, renderOriginal })
           : null,
         showHeader && ready && comparisonOpen ? h(ComparisonDialog, { original: comparison.original,
-          persona: comparison.persona, t, onClose: () => setComparison(undefined) }) : null,
+          persona: comparison.persona, location: comparison.location, t, onClose: () => setComparison(undefined) }) : null,
         eligible && feedbackOpen?.key===key ? h(ReportFeedback, { key, sessionId,showResult:!allowed,
           row:row??{...feedbackOpen.row,canRetry:false,retryUnavailableReason:'source-unavailable'},onClose: () => setFeedbackOpen(false) }) : null,
         showHeader && row.feedbackError && !showPrecisionBanner ? h('small', { role: 'status', style: { display: 'block', color: 'var(--dsw-alias-label-secondary)' } }, row.feedbackError) : null,

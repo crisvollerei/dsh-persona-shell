@@ -9,17 +9,20 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
-const { values } = parseArgs({ options: { executable: { type: 'string' }, 'browser-deps': { type: 'string' } } });
+const { values } = parseArgs({ options: { executable: { type: 'string' }, 'browser-deps': { type: 'string' },
+  translation: { type: 'boolean' }, 'package-root': { type: 'string' } } });
 assert.ok(values.executable && values['browser-deps'], 'Pass --executable <installed Desktop.exe> --browser-deps <playwright package.json>');
 const { chromium } = createRequire(path.resolve(values['browser-deps']))('playwright');
 const output = mkdtempSync(path.join(os.tmpdir(), 'persona-shell-desktop-'));
 const home = path.join(output, 'home');
 const profile = path.join(home, 'profiles', 'desktop');
 mkdirSync(path.join(profile, 'node_modules'), { recursive: true });
-symlinkSync(fileURLToPath(new URL('../../', import.meta.url)), path.join(profile, 'node_modules', 'dsh-persona-shell'), 'junction');
+const packageRoot = values['package-root'] ? path.resolve(values['package-root']) : fileURLToPath(new URL('../../', import.meta.url));
+const translationBundle = '@deepseek-ai/dsh-experimental-cot-translation-bundle';
+symlinkSync(packageRoot, path.join(profile, 'node_modules', 'dsh-persona-shell'), 'junction');
 writeFileSync(path.join(profile, 'package.json'), JSON.stringify({ name: 'persona-shell-desktop-test', private: true,
-  dsh: { profile: { bundles: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app', 'dsh-persona-shell'] } },
-  dependencies: { 'dsh-persona-shell': `link:${fileURLToPath(new URL('../../', import.meta.url)).replaceAll('\\', '/')}` },
+  dsh: { profile: { bundles: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app', ...(values.translation ? [translationBundle] : []), 'dsh-persona-shell'] } },
+  dependencies: { 'dsh-persona-shell': `link:${packageRoot.replaceAll('\\', '/')}` },
 }));
 writeFileSync(path.join(profile, 'cordis.yml'), '[]\n');
 writeFileSync(path.join(profile, 'cordis.patch.yml'), `
@@ -85,6 +88,18 @@ try {
   observations.push({ phase: 'boot', ping });
   assert.equal(ping?.stateSync?.client, 'ready', 'installed Desktop uses the official push stream');
   assert.equal(ping.hostBuild, ping.clientBuild);
+  const renderer = async phase => {
+    let state;
+    for (let i = 0; i < 40; i++) {
+      state = (await request('diagnostics')).value;
+      if (state.chatRenderer === 'delegated' && state.officialTranslation === !!values.translation) break;
+      await pause(150);
+    }
+    observations.push({ phase, renderer: state.chatRenderer, reason: state.chatRendererReason, translation: state.officialTranslation });
+    assert.equal(state.chatRenderer, 'delegated', 'official assistant adapter: ' + state.chatRendererReason);
+    assert.equal(state.officialTranslation, !!values.translation, 'official translation follows the installed bundle');
+  };
+  await renderer('official-assistant');
   const nativeWindow=await page.evaluate(()=>({bridgeKeys:Object.keys(globalThis.dshDesktop??{}),
     popupBlocked:window.open('about:blank','persona-window-probe','width=320,height=240')===null,
     documentPictureInPicture:typeof globalThis.documentPictureInPicture?.requestWindow==='function'}));
@@ -152,6 +167,7 @@ try {
   assert.equal(ping.stateSync.active, 1);
   assert.equal(ping.stateSync.client, 'ready');
   observations.push({ phase: 'page-reload-and-carrier-reconnect', ping });
+  await renderer('official-assistant-after-reload');
   await page.screenshot({ path: path.join(output, 'desktop.png') });
   writeFileSync(path.join(output, 'result.json'), JSON.stringify({ result: 'passed', observations,
     limitations: 'No real model or user transcript; native reasoning/image delegation has a separate renderer integration.' }, null, 2));

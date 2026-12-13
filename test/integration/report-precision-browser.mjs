@@ -73,6 +73,7 @@ const entry = `
     const record = ${JSON.stringify(precision)};
     if (verdict === 'mismatch') Object.assign(record, {
       verdict, confidence: 58, summary: '批准条件有语义偏差，建议对照原文。', issues: ['批准后执行被表述成可以立即执行。'],
+      locations: [{ index:0, original:[${original.indexOf('only after approval')},${original.indexOf('only after approval')+19}], persona:[${candidate.indexOf('获得批准后')},${candidate.indexOf('获得批准后')+5}] }],
     });
     Object.assign(host.row, { status: 'ready', version: host.row.version + 1, text: candidate,
       retrying: false, precision: record,
@@ -230,6 +231,18 @@ try {
       assert.ok(geometry.left >= 0 && geometry.right <= width);
       assert.equal(geometry.background, theme === 'dark' ? 'rgb(34, 45, 62)' : 'rgb(245, 247, 250)');
       await screenshot(page, `review-${theme}-${width}.png`);
+      if (verdict === 'mismatch') {
+        await button(page, '语义审查发现差异，点此核对').click();
+        const quotes = page.locator('.persona-shell-comparison mark');
+        await quotes.first().waitFor();
+        assert.deepEqual(await quotes.allTextContents(), ['only after approval','获得批准后']);
+        await page.keyboard.press('Escape');
+        await quotes.first().waitFor({state:'detached'});
+        await button(page,'定位差异').click();
+        await quotes.first().waitFor();
+        await page.keyboard.press('Escape');
+        await quotes.first().waitFor({state:'detached'});
+      }
       await button(page, '对照原文').click();
       const comparison = page.getByRole('dialog', { name: '原文对照', exact: true });
       await comparison.waitFor();

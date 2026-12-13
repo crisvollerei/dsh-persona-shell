@@ -181,3 +181,23 @@ test('pruning removed rooms and trimmed bubbles keeps forgotten sources that can
   assert.equal(m.chatSourceUsed(removed.id,1,id),false);
   assert.throws(()=>m.rememberChat(source(room),'candidate'),/chat-memory-source/);
 });
+
+test('self-directed drink orders promote old preferences without expanding unrelated topics', () => {
+  for (const content of ['我平时喝无糖乌龙','我平常点热拿铁，不放糖','我早餐想喝冰豆浆']) {
+    let now=1000;
+    const m=createStructuredMemory({now:()=>++now});
+    const add=content=>m.mutate({action:'add',entry:{kind:'user-fact',scope:'shared',content}});
+    const drink=add(content);
+    for (let i=0;i<12;i++) add('猫咪的玩具编号是'+i);
+    for (const text of ['我口渴了，照旧点吧','来杯老样子','平常来杯什么好','我想喝东西，按老规矩吧']) {
+      const selected=m.select({...direct,text});
+      assert.equal(selected.length,10);
+      assert.equal(selected[0].id,drink.id,text);
+    }
+    for (const text of ['给同事来杯他喜欢的吧','你一紧张也会口渴吗','这次只给她买杯常温的','照旧给小陈点一杯','闹了个乌龙','帮我擦个奖杯']) {
+      assert.equal(m.select({...direct,text}).some(i=>i.id===drink.id),false,text);
+    }
+    apply(m,drink,'retract');
+    assert.ok(!m.select({...direct,text:'来杯老样子'}).some(i=>i.id===drink.id));
+  }
+});

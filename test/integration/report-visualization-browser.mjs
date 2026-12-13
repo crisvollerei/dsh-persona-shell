@@ -86,7 +86,7 @@ window.fetch=async(url,options)=>{const parsed=new URL(url,'https://local.invali
   if(host.cancelledIds?.includes(body.requestId))return reply({error:'report-cancelled'},409);
   if(host.thinkingUnavailable&&['readable','explanation'].includes(body.presentation)&&body.thinking!==false)return reply({error:'report-thinking-unavailable'},503);
   if(host.failSave){host.failSave=false;return reply({error:'report-save-failed'},503)}
-  if(host.fail){const issue=host.fail==='all-original'?{code:'readable-all-fallback',path:'$.blocks'}:{code:'unknown-evidence',path:'$.annotations[0]',raw:'RAW_MODEL_SECRET'};host.fail=false;return reply({error:'report-invalid-output',issue},422)}
+  if(host.fail){const issue=host.fail==='conflict'?{code:'explanation-status-change',path:'$.summary',refs:['b2','b404']}:host.fail==='all-original'?{code:'readable-all-fallback',path:'$.blocks'}:{code:'unknown-evidence',path:'$.annotations[0]',raw:'RAW_MODEL_SECRET'};host.fail=false;return reply({error:'report-invalid-output',issue},422)}
   if(body.presentation==='explanation'){
    const scoped=body.focusRef||body.question;
    const answer=body.focusRef==='b2'?'重启客户端后，之前没发出去的草稿还在，可以接着写。报告没说换一台设备后能否找回。'
@@ -358,6 +358,7 @@ async function checkExplanation(width) {
   assert.ok(await fit());
   if(values.output)await reader.screenshot({path:path.join(values.output,'explanation-focused-'+width+'.png'),animations:'disabled'});
   await page.evaluate(()=>window.visualMock.fail=true);
+  await reader.locator('.rr-ex-ask summary').click();
   await question.fill('换个例子');
   await button('按关注点生成').click();
   await reader.getByText('查看原因',{exact:true}).waitFor();
@@ -400,6 +401,45 @@ async function checkExplanation(width) {
   await button('回到整篇解释').click();
   await reader.getByText('重启后还能接着写草稿。').waitFor();
   assert.equal(await count(),7);
+  const history=reader.getByLabel('临时回看',{exact:true});
+  await history.selectOption({index:1});
+  await button('展开讲讲（调用一次模型）').click();
+  await button('回到简答（已生成）').waitFor();
+  assert.equal(await page.evaluate(()=>window.visualMock.posts.at(-1).detail),true);
+  await button('回到简答（已生成）').click();
+  await button('展开讲讲（已生成）').click();
+  assert.equal(await count(),8);
+  await button('接着这句问').click();
+  await question.fill('那什么时候呢？');
+  await button('发送追问').click();
+  await reader.locator('.rr-ex-question').filter({hasText:'那什么时候呢？'}).first().waitFor();
+  assert.equal(await page.evaluate(()=>window.visualMock.posts.at(-1).previousQuestion),'谁来决定发布？');
+  assert.ok(await fit());
+  if(values.output)await reader.screenshot({path:path.join(values.output,'history-'+width+'.png'),animations:'disabled'});
+  await history.selectOption({index:3});
+  assert.equal(await question.inputValue(),'谁来决定发布？');
+  assert.equal(await count(),9);
+  await scope.selectOption('b2');
+  for(let i=1;i<=9;i++){
+    const text='同一段的第 '+i+' 个问题';
+    await reader.locator('.rr-ex-ask summary').click();
+    await question.fill(text);
+    await button('按关注点生成').click();
+    await reader.locator('.rr-ex-question').filter({hasText:text}).waitFor();
+    assert.equal(await page.evaluate(()=>window.visualMock.posts.at(-1).previousQuestion),undefined);
+  }
+  assert.equal(await history.locator('option:not([disabled])').count(),8);
+  await history.selectOption({index:8});
+  assert.equal(await question.inputValue(),'同一段的第 2 个问题');
+  assert.equal(await count(),18);
+  await page.evaluate(()=>window.visualMock.fail='conflict');
+  await button('重新回答').click();
+  const conflict=reader.locator('.rr-ex-item').filter({hasText:'本次结论未通过核对'});
+  await conflict.locator('summary').click();
+  assert.equal(await conflict.locator('.rr-ex-quote').count(),1);
+  assert.equal(await history.locator('option:not([disabled])').count(),8);
+  assert.equal(await question.inputValue(),'同一段的第 2 个问题');
+  await button('回到整篇解释').click();
   await reader.locator('.rr-ex-evidence').first().locator('summary').click();
   const changed=makeReportSource({sessionId:'work',seq:10,text:'全新的报告。'});
   await page.evaluate(updated=>{window.visualMock.source=updated;window.visualMock.full=undefined;},changed);
@@ -408,7 +448,8 @@ async function checkExplanation(width) {
   await button('通俗解释').click();
   await button('生成通俗解释').waitFor();
   assert.doesNotMatch(await reader.innerText(),/重启后还能接着写草稿|是否发布仍由你来决定/);
-  assert.equal(await count(),7);
+  assert.equal(await count(),19);
+  assert.equal(await history.count(),0);
  } finally { await page.close(); }
 }
 try{

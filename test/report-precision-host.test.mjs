@@ -240,7 +240,8 @@ test('precision rewrite delivers mismatch review transparently below translated 
           verdict: 'mismatch',
           confidence: 58,
           summary: '候选稿中对某项限制条件的表述比原文更弱，建议核对原文。',
-          issues: ['“仅在批准后才可运行”的语气略显模糊'],
+          issues: [{ text: '“仅在批准后才可运行”的语气略显模糊', original: 'only after approval' },
+            { text: '需核对执行前提', original: null, candidate: '仅在批准后才可运行' }],
         }));
       }
       throw Error('unexpected call ' + n);
@@ -259,7 +260,9 @@ test('precision rewrite delivers mismatch review transparently below translated 
   assert.equal(after.status, 'ready');
   assert.equal(after.precision.verdict, 'mismatch');
   assert.equal(after.precision.confidence, 58);
-  assert.deepEqual(after.precision.issues, ['“仅在批准后才可运行”的语气略显模糊']);
+  assert.deepEqual(after.precision.issues, ['“仅在批准后才可运行”的语气略显模糊', '需核对执行前提']);
+  assert.equal(after.precision.locations, undefined);
+  assert.equal(f.calls.length, 3, 'a missing excerpt does not cause another thinking call');
 
   // A subsequent manual feedback edit clears the stale precision review.
   const fb = await f.request('feedback', {

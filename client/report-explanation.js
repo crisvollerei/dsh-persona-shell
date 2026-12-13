@@ -65,19 +65,26 @@
         && value.terms.every(item => text(item.term)) && value.questions.every(item => text(item.question));
     }
 
+    const answerKey = ({ hash, focusRef, question, previousQuestion, detail }) =>
+      JSON.stringify([hash, focusRef || '', question || '', previousQuestion || '', !!detail]);
+
     function useReportExplanation(source, active, blocked, minimized) {
       const [saved, setFull] = React.useState(null), [answers, setAnswers] = React.useState(new Map());
       const drafts = React.useRef(new Map());
+      const [selectedKey, setSelectedKey] = React.useState(''), [previous, setPrevious] = React.useState('');
       const [ref, setRef] = React.useState(''), [draft, setDraft] = React.useState('');
       const [notice, setNotice] = React.useState(null), [retry, setRetry] = React.useState(null);
       const [info, setInfo] = React.useState(''), [issue, setIssue] = React.useState(null);
+      const [following, setFollowing] = React.useState(false);
       const [phase, setPhase] = React.useState('');
       const pending = React.useRef(null), loadedHash = React.useRef(null);
       const busy = phase === 'generate' || phase === 'stopping';
       // Never render a previous report's answer, even during the render before
       // the source-change effect runs. Block IDs are reused across reports.
       const full = saved?.hash === source?.hash ? saved : null;
-      const temporary = answers.get(ref)?.hash === source?.hash ? answers.get(ref) : null;
+      const history = [...answers.values()].reverse().filter(answer => answer.hash === source?.hash);
+      const temporary = history.find(answer => answer.key === selectedKey && answer.focusRef === ref);
+      const alternate = temporary && answers.get(answerKey({ ...temporary, detail: !temporary.detail }));
       const current = temporary ?? (!ref ? full : null);
       const disabled = !!phase || blocked;
 
@@ -87,21 +94,24 @@
         setInfo('');
         setIssue(null);
       }
-      function select(blockId) {
+      function select(blockId, answer) {
         if (pending.current?.requestId) return;
         clearStatus();
+        const latest = answer ?? history.find(item => item.focusRef === blockId);
         setRef(blockId);
-        setDraft(drafts.current.get(blockId) ?? answers.get(blockId)?.question ?? '');
+        setSelectedKey(latest?.key ?? '');
+        if (answer) drafts.current.delete(blockId);
+        setPrevious(drafts.current.has(blockId) ? '' : latest?.previousQuestion ?? '');
+        setFollowing(false);
+        setDraft(drafts.current.get(blockId) ?? latest?.question ?? '');
       }
       function resetFull() {
         drafts.current.delete('');
         setRef('');
         setDraft('');
-        setAnswers(old => {
-          const next = new Map(old);
-          next.delete('');
-          return next;
-        });
+        setSelectedKey('');
+        setPrevious('');
+        setFollowing(false);
         clearStatus();
       }
       function cancelRequest(job) {
@@ -116,6 +126,9 @@
       useLayoutEffect(() => {
         loadedHash.current = null;
         drafts.current.clear();
+        setFollowing(false);
+        setSelectedKey('');
+        setPrevious('');
         clearStatus();
         setPhase('');
         setFull(null);
@@ -159,6 +172,8 @@
             body: JSON.stringify({ ...ids, action: 'generate', requestId: job.requestId,
               ...(options.focusRef ? { focusRef: options.focusRef } : {}),
               ...(options.question ? { question: options.question } : {}),
+              ...(options.previousQuestion ? { previousQuestion: options.previousQuestion } : {}),
+              ...(options.detail ? { detail: true } : {}),
               ...(options.regenerate ? { regenerate: true } : {}), ...(options.withoutThinking ? { thinking: false } : {}) }),
           }) : await fetch(url + '?session=' + encodeURIComponent(ids.sessionId) + '&seq=' + ids.seq + '&presentation=explanation',
             { signal: job.abort.signal });
@@ -173,10 +188,17 @@
             persistence: value.persistence, cached: value.cached, focusRef: value.focusRef, revision: job.requestId ?? value.generatedAt };
           if (scoped) {
             if (value.persistence !== 'temporary' || (value.focusRef ?? '') !== options.focusRef) throw Error('report-source-changed');
+            const key = answerKey(options);
+            setSelectedKey(key);
+            setFollowing(false);
+            setPrevious(options.previousQuestion ?? '');
+            drafts.current.delete(options.focusRef);
+            setDraft(options.question);
             setAnswers(old => {
               const next = new Map(old);
-              next.delete(options.focusRef);
-              next.set(options.focusRef, { ...answer, question: options.question });
+              next.delete(key);
+              next.set(key, { ...answer, key, focusRef: options.focusRef, question: options.question,
+                previousQuestion: options.previousQuestion, detail: options.detail });
               if (next.size > 8) next.delete(next.keys().next().value);
               return next;
             });
@@ -206,7 +228,9 @@
       }, [active, source?.hash]);
       function request(options) {
         if (disabled || !source || !active || notice || pending.current) return;
-        const next = options ?? { hash: source.hash, focusRef: ref, question: draft.trim(),
+        if (!options && previous && !draft.trim()) return;
+        const next = options ?? { hash: source.hash, focusRef: ref, question: draft.trim(), previousQuestion: previous,
+          detail: temporary?.detail && temporary.question === draft.trim() && (temporary.previousQuestion ?? '') === previous,
           regenerate: !ref && !draft.trim() && !!full };
         try {
           if (localStorage.getItem(EXPLANATION_NOTICE_KEY) === readableLocalDate()) { void run(next); return; }
@@ -219,14 +243,27 @@
         if (today) try { localStorage.setItem(EXPLANATION_NOTICE_KEY, readableLocalDate()); } catch { /* Ask again next time. */ }
         void run(notice);
       }
-      function edit(value) {
+      function edit(value, continuing = following) {
+        if (!continuing) setPrevious('');
         drafts.current.delete(ref);
         drafts.current.set(ref, value);
         if (drafts.current.size > 8) drafts.current.delete(drafts.current.keys().next().value);
         setDraft(value);
         clearStatus();
       }
+      function switchDetail() {
+        if (alternate) select(ref, alternate);
+        else if (temporary) request({ hash: source.hash, focusRef: ref, question: temporary.question,
+          previousQuestion: temporary.previousQuestion, detail: !temporary.detail });
+      }
+      function follow(up) {
+        if (!up) { select(ref, temporary); return; }
+        setPrevious(temporary.question);
+        setFollowing(true);
+        edit('', true);
+      }
       return { ref, select, resetFull, full, current, temporary, draft, setDraft: edit,
+        previous, following, follow, history, alternate, switchDetail,
         busy, phase, disabled, info, issue, retry, setInfo, notice, dismiss: () => setNotice(null), confirm, request,
         stop, dispose, refresh: () => run() };
     }
@@ -259,10 +296,12 @@
       const passage = item => [explanationLabel(item), item.text, item.example && '举个例子　' + item.example,
         '依据　' + item.refs.map(id => '第 ' + id.slice(1) + ' 段').join('、')].filter(Boolean).join('\n');
       return ['通俗解释（模型生成，请对照原报告）', value.focusRef && '关注原文第 ' + value.focusRef.slice(1) + ' 段',
+        value.previousQuestion && '上一问　' + value.previousQuestion,
         value.question && '关注点　' + value.question, passage(result.summary),
         result.limits.length && '限制与风险', ...result.limits.map(passage),
         ...result.actions.map(passage), result.terms.length && '背景知识', ...result.terms.map(passage),
         result.questions.length && '再讲讲', ...result.questions.map(passage),
+        value.warnings?.some(note => note.code === 'explanation-uncertain') && '有些状态缺少明确依据，请核对原文。',
         removed && '部分说明未通过原文核对，已略过。',
         omitted.length && '还需核对原文　' + omitted.map(id => '第 ' + id.slice(1) + ' 段').join('、'),
       ].filter(Boolean).join('\n\n');
@@ -285,6 +324,11 @@
       const blocks = React.useMemo(() => new Map(source.blocks.map(block => [block.id, block])), [source]);
       const selected = blocks.get(c.ref), result = c.current?.result, custom = !!c.draft.trim();
       const size = [...c.draft].length;
+      React.useEffect(() => {
+        if (!c.temporary) return;
+        const ask = root.current?.querySelector('.rr-ex-ask');
+        if (ask) ask.open = false;
+      }, [c.temporary?.revision]);
       const pick = id => {
         c.select(id);
         const content = root.current?.closest('.rr-content');
@@ -302,7 +346,9 @@
         }
       }
       const removed = c.current?.warnings?.some(note => note.code === 'ungrounded-item-omitted');
-      const label = c.busy ? '正在解释…' : custom ? (c.current?.question === c.draft.trim() ? '重新回答' : '按关注点生成')
+      const changed = c.draft.trim() !== (c.current?.question ?? '') || c.previous !== (c.current?.previousQuestion ?? '');
+      const evidence = c.issue?.refs?.filter(id => blocks.has(id));
+      const label = c.busy ? '正在解释…' : c.following ? '发送追问' : !changed && c.temporary?.detail ? '重新生成详解' : custom ? (!changed ? '重新回答' : '按关注点生成')
         : selected ? (result ? '重新解释这段' : '生成本段解释') : c.full ? '重新生成通俗解释' : '生成通俗解释';
       const copy = async () => {
         try {
@@ -318,36 +364,66 @@
               ...source.blocks.map((block, index) => h('option', { key: block.id, value: block.id }, explanationBlockLabel(block, index))))),
           selected || c.temporary || custom ? h('button', { type: 'button', disabled: c.busy,
             onClick: c.resetFull }, '回到整篇解释') : null),
+        c.history.length ? h('div', { className: 'rr-ex-row' },
+          h('label', { className: 'rr-ex-scope' }, '临时回看',
+            h('select', { 'aria-label': '临时回看', disabled: c.busy, value: c.temporary?.key ?? '',
+              onChange: event => {
+                const item = c.history.find(answer => answer.key === event.target.value);
+                if (item) c.select(item.focusRef, item);
+              } },
+              h('option', { value: '', disabled: true }, '选择最近的解读'),
+              ...c.history.map((item, i) => h('option', { key: item.key, value: item.key },
+                (i + 1) + ' · ' + (item.focusRef ? '第 ' + item.focusRef.slice(1) + ' 段' : '整篇')
+                + (item.detail ? ' · 详解' : ' · 简答') + (item.question ? ' · ' + item.question : '')
+                + (item.previousQuestion ? '（接着问 ' + item.previousQuestion + '）' : ''))))),
+          h('span', { className: 'rr-ex-muted' }, '最近 8 条，回看不调用模型')) : null,
         selected ? h('details', { key: c.ref, className: 'rr-ex-selected' },
           h('summary', null, '查看选中的原文 · 第 ' + c.ref.slice(1) + ' 段'),
           h('div', { className: 'rr-ex-text' }, selected.text.trim())) : null,
         h('details', { key: 'ask-' + c.ref, className: 'rr-ex-ask' },
           h('summary', null, '我更关心…', custom ? '（已填写）' : '（选填）'),
+          c.following ? h('div', { className: 'rr-ex-row' }, h('span', null, '只带上问题「' + c.previous + '」，不带回答。'),
+            h('button', { type: 'button', disabled: c.busy, onClick: () => c.follow(false) }, '取消追问')) : null,
           h('textarea', { 'aria-label': '解释关注点', rows: 2, value: c.draft, disabled: c.busy, 'aria-invalid': size > 400,
             placeholder: '例如，旧存档能直接用吗？请用日常例子讲讲。',
             onChange: event => c.setDraft(event.target.value) }),
           h('span', { className: 'rr-ex-muted' }, size > 400 ? '关注点超过 400 字，请缩短后生成。' : size + ' / 400 字')),
         h('div', { className: 'rr-ex-row rr-ex-generate' },
           h('span', { className: 'rr-ex-muted' }, c.phase === 'read' ? '正在读取已有解释…'
-            : selected || custom ? '将发送完整原文和已填关注点。临时解读仅在当前窗口保留。'
+            : selected || custom || c.previous ? '发送完整原文和关注点。默认独立简答，仅在当前窗口保留。'
               : result ? '展开无需再次调用模型。重新生成会替换整篇解释。'
                 : '用日常语言讲清结果、限制和你需要做的事。生成会调用一次报告阅读模型。'),
-          h('button', { type: 'button', 'data-primary': result ? undefined : '', disabled: c.disabled || size > 400, onClick: () => c.request() }, label)),
+          h('button', { type: 'button', 'data-primary': result ? undefined : '', disabled: c.disabled || size > 400 || (!!c.previous && !custom), onClick: () => c.request() }, label)),
+        evidence?.length ? h('section', { className: 'rr-ex-item', 'data-tone': 'limit' },
+          h('h3', null, '本次结论未通过核对，已略过。' + reportIssueExplanation(c.issue) + '请查看原文。'),
+          h(ExplanationEvidence, { refs: evidence, context })) : null,
         related.length ? h('section', { className: 'rr-ex-related' },
           h('h3', null, '整篇解释中已提到这段'), ...related.map((item, i) => h(ExplanationItem, {
             key: i, item, context, label: c.full.result.limits.includes(item) ? '需要留意' : undefined,
           }))) : null,
         result ? h('section', { key: c.ref + ':' + c.current.revision, 'aria-label': '本次解释' },
           h('div', { className: 'rr-ex-row rr-ex-result' },
-            h('h2', null, c.current.question ? '关于你的问题' : selected ? '这段在说什么' : '先说结果'),
+            h('h2', null, c.temporary?.detail ? '展开讲解' : c.current.question ? '关于你的问题' : selected ? '这段在说什么' : '先说结果'),
             h('button', { type: 'button', onClick: copy }, '复制解释')),
           c.current.question ? h('p', { className: 'rr-ex-question' }, c.current.question) : null,
-          c.draft.trim() !== (c.current.question ?? '') ? h('p', { className: 'rr-ex-muted' }, '关注点已修改，下方仍是上次的解释。') : null,
+          c.temporary?.previousQuestion ? h('p', { className: 'rr-ex-muted' }, '接着问「' + c.temporary.previousQuestion + '」') : null,
+          changed ? h('p', { className: 'rr-ex-muted' }, '关注点已修改，下方仍是上次的解释。') : null,
           h(ExplanationItem, { item: result.summary, context }),
+          c.temporary && !changed ? h('div', { className: 'rr-ex-row' },
+            h('button', { type: 'button', disabled: c.disabled, onClick: c.switchDetail },
+              (c.temporary.detail ? '回到简答' : '展开讲讲') + (c.alternate ? '（已生成）' : '（调用一次模型）')),
+            c.temporary.question ? h('button', { type: 'button', disabled: c.disabled, onClick: () => {
+              c.follow(true);
+              const ask = root.current.querySelector('.rr-ex-ask');
+              ask.open = true;
+              ask.querySelector('textarea').focus();
+            } }, '接着这句问') : null) : null,
           ...result.limits.map((item, i) => h(ExplanationItem, { key: 'limit' + i, item, context, label: '需要留意' })),
           ...result.actions.map((item, i) => h(ExplanationItem, { key: 'action' + i, item, context })),
           !result.actions.length && !removed && !omitted.length && !c.temporary
             ? h('p', { className: 'rr-ex-muted' }, '这次解释没有列出需要你操作的事项。') : null,
+          c.current.warnings?.some(note => note.code === 'explanation-uncertain')
+            ? h('p', { className:'rr-ex-item', 'data-tone':'limit' }, '有些状态缺少明确依据，请核对原文。') : null,
           removed ? h('p', { className: 'rr-ex-muted' }, '部分说明未通过原文核对，已略过。请查看完整原文。') : null,
           omitted.length ? h('details', { className: 'rr-ex-item', 'data-tone': 'limit' },
             h('summary', null, '另有 ' + omitted.length + ' 段可能包含条件、风险或待确认事项'),

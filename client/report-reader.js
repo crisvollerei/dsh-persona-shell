@@ -222,6 +222,7 @@
       if(/(?:refs?|reference|citation|evidence)/i.test(code))return'有内容缺少有效的原文依据，无法安全整理。请先查看原文，或手动重新生成一次。';
       if(/(?:number|literal|command|path|version|ground)/i.test(code))return'有数字、路径或命令无法与引用的原文对应。为避免改错技术内容，这次没有采用该结果。';
       if(/(?:length|long|limit|budget)/i.test(code))return'返回的内容超过阅读页的长度限制。原文没有被截断；可以尝试使用输出更简洁的模型。';
+      if(code==='explanation-status-change')return'这次解释中的数量、对象或结果和引用的原文不一致，保留了已有内容。';
       if(/(?:state|badge|status)/i.test(code))return'返回的验证状态无法从原文确认，这次没有把它当成已验证的结果。';
       if(/(?:unsafe|execut|script|html)/i.test(code))return'返回内容含有阅读页不支持的代码或界面指令，因此没有显示。原文仍可查看。';
       if(/(?:json|schema|format|field|type|duplicate|structure|template)/i.test(code))return'模型返回的结构没有完整匹配阅读页格式。这通常是输出格式问题，原文和已有结果没有改变。';
@@ -379,7 +380,7 @@
         dialog.addEventListener('keydown',trap,true);return()=>dialog.removeEventListener('keydown',trap,true);},[]);
       return h(ActionDialog,{title:'生成前请留意',onClose},h('div',{ref:content},
         explanation?h(React.Fragment,null,
-          h('p',null,'本次会将完整原始报告'+(explanation.question?'和你填写的关注点':'')+'发给报告阅读模型，预计调用一次。'+(explanation.focusRef?'将重点解释第 '+explanation.focusRef.slice(1)+' 段，同时参考前后条件。':'')),
+          h('p',null,'本次会将完整原始报告'+(explanation.previousQuestion?'、上一问和当前问题':explanation.question?'和你填写的关注点':'')+'发给报告阅读模型，预计调用一次。'+(explanation.focusRef?'将重点解释第 '+explanation.focusRef.slice(1)+' 段，同时参考前后条件。':'')),
           h('p',null,explanation.focusRef||explanation.question?'本次解读只在当前阅读窗口保留。':'成功后将保存为本报告的整篇解释。','模型可能遗漏或误解信息，请对照原文核对。')):
           h('p',null,'顺畅稿由模型润色，不保证信息准确，也可能遗漏内容或改变原意。重要结论和操作条件，请对照原文核对。'),
         h('label',{style:{display:'flex',alignItems:'center',gap:8}},h('input',{type:'checkbox',checked:today,onChange:event=>setToday(event.target.checked)}),'今日不再提醒'),

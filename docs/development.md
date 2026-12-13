@@ -45,15 +45,14 @@ JavaScript 使用两个空格缩进、单引号和显式分号。独立语句各
 可选集成脚本位于 `test/integration/`，不属于默认离线测试，也不安装项目运行时依赖：
 
 - `remote-runtime.mjs --deps <测试依赖目录/package.json>`：使用脚本锁定的 `0.2.1-rc.3` Cordis、Typert Registry、Gateway、Connection 和流监督器，验证开关推送、重连、Host 独立重载、注入作用域、卸载及 owner-only 边界；模型为禁止调用的替身。
-- `desktop-runtime.mjs --executable <已安装客户端.exe> --browser-deps <playwright/package.json>`：使用临时 `DSH_HOME` 和临时 Electron 用户目录运行官方 Desktop，检查推送、开关、空闲请求、页面重载和连接恢复；不读取现有密钥或会话，不调用真实模型。
-- `process-runtime.mjs --deps <SDK 测试依赖目录/package.json>` 使用已发布的 `0.2.1-rc.3` 或 `0.2.2-rc.1` LLM SDK，核对单次请求中的统计快照、增量文本和完整内容块。加 `--baseline 525316b` 可在同机比较旧版与当前版的调用数和首字耗时，两版使用相同的受控模型延迟。
+- `desktop-runtime.mjs --executable <已安装客户端.exe> --browser-deps <playwright/package.json>`：使用临时 `DSH_HOME` 和临时 Electron 用户目录运行官方 Desktop，检查推送、开关、空闲请求、未认证请求拒绝、页面重载和聊天渲染。DSH 0.3 可加 `--translation` 启用官方思考翻译并检查委托状态，加 `--package-root <已安装插件目录>` 可验证安装产物。该测试不读取现有密钥或会话，不调用真实模型或翻译服务。
+- `process-runtime.mjs --deps <SDK 测试依赖目录/package.json>` 使用已发布的 `0.2.1-rc.3` 或 `0.2.2-rc.1` LLM SDK，核对单次请求中的统计快照、增量文本和完整内容块。加 `--baseline <提交号>` 可在相同的模拟延迟下比较两个版本的调用次数和首字耗时。
 - `official-renderer.mjs`、`review-browser.mjs`、`comparison-browser.mjs`、`progress-runtime.mjs`：官方渲染、布局和播报生命周期的独立回归；具体依赖参数见各脚本开头。
 - `memory-browser.mjs --deps <React/esbuild 依赖目录/package.json> --browser-deps <Playwright 依赖目录/package.json>`：运行真实 React 和实际记忆状态模块，检查原话核对、更正、撤销、采用、失败重试、角色隔离与键盘、深浅色及手机布局；不调用外部模型，可通过 `--executable` 指定浏览器。
 - `settings-browser.mjs`：沿用上述依赖参数检查完整设置页的默认折叠、草稿保留、生成预设重试、键盘展开、模型选择及深浅色/窄屏布局；使用本地模拟 Host，不调用模型。
 - `node test/integration/chat-latency-runtime.mjs` 使用 300 ms 判断和 500 ms 角色首字延迟核对真实 Host 调度顺序。真实模型对照使用 `node test/integration/chat-latency-runtime.mjs --live --rounds 10 --deps <SDK 依赖目录/package.json>`。该目录须能加载 `@deepseek-ai/cordis`、`@deepseek-ai/dsh-llm` 和 `@deepseek-ai/dsh-llm-deepseek`。脚本从环境读取 `DEEPSEEK_API_KEY`，可用 `DSH_TEST_MODEL` 选择模型，每条路径只输出数值摘要。
 - `node test/integration/chat-conversation-runtime.mjs` 用独立测试房间复跑双人闲聊和三人定向提问，列出发言人、判断与辅助调用次数、精简后续拍和署名泄漏数。加 `--live --deps <SDK 依赖目录/package.json>` 使用已配置的官方 DeepSeek 模型服务，依赖目录需包含 Cordis、LLM 和对应的凭据及模型插件。加 `--transcript` 可逐句核对本次合成对话和判断失败时的返回。
 - `node test/integration/report-eval-runtime.mjs` 评测 18 组固定汇报。`--live --deps <SDK 依赖目录/package.json>` 可改用真实模型生成候选，并汇总首字分位数、回落原因、软提示率与实际返回的 token 用量。
-- `node test/integration/process-runtime.mjs --deps <SDK 依赖目录/package.json> --baseline 525316b` 使用 100 ms 受控模型等待比较新旧过程转述，验证计数快照、单轮调用与 SDK 流式块协议。
 - 「筛选工作参考」涵盖本轮交给 Director 判断已接入来源的情况，包括最终无需读取来源的判断。`directorDone` 记录首次判断返回，`contextDone` 记录首次筛选结束，选中来源时包含刷新和读取耗时。选择未完成的轮次保留空值。一次联合判断只计入 `calls.director`，当前没有独立筛选请求，`calls.context` 为零。显式拒绝工作参考的轮次跳过筛选。有辅助任务时按辅助路径统计。轮数包含失败与取消，延迟和平均调用只取成功轮次。
 - `expression-runtime.mjs --deps <SDK 依赖目录/package.json>`：使用正式发布的 LLM SDK 与本地适配器，检查汇报默认关闭、聊天室的模型默认与自定义思考档、未知能力、准备后配置一致性和单次参数降级；不请求真实模型。
 - `conversations-browser.mjs`：同样使用本地模拟 Host 和真实 React，检查会话选择冲突、接力取消、逐条反馈、关闭保留草稿、迟到响应、键盘焦点及深浅色/窄屏布局。
@@ -151,8 +150,6 @@ test/                 离线与可选集成测试
 `personaChats` 仍以一个聚合记录保存在 `persona_shell` 存储域。DSH Desktop 的默认 JSON 布局会在每次提交时原子替换整个域文件。评估磁盘写放大时，应观察宿主实际替换的文件和字节数。
 
 ## 本地插件联动
-
-在 Windows、Node 24.14 上，对 240 行连续生成 150 次增量，每行含重复 220 次的「报告正文 」，仅更新最后一行，计时排除首个快照。七次取中位数，v0.5.4 为 54.3 ms，`4a33004` 为 16.2 ms，行版本缓存为 3.6 ms。此前前两版测得约 101 ms、36 ms，绝对耗时随机器和输入变化。这些数字只覆盖状态流编码与增量比较。
 
 其他 Host 插件可注入 `personaShell` 服务。`apiVersion === 1` 时，`getActivePersona(sessionId)` 返回 `{ id, name, mode, avatar, enabled }`。`enabled` 合并全局开关和该会话的开关。服务正在恢复或已卸载时返回 `null`。头像字段是插件资源地址或 `null`。
 

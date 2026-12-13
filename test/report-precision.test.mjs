@@ -178,7 +178,7 @@ test('semantic reviews reject lost differences and contradictory verdicts on par
     { verdict: 'consistent', confidence: 96, summary: '存在差异。', issues: ['未授权被写成已授权。'] },
     { verdict: 'minor-diff', confidence: 96, summary: '存在差异。', issues: ['少了一句。'] },
     { verdict: 'minor-diff', confidence: 80, summary: '存在差异。', issues: [] },
-    { verdict: 'consistent', confidence: 95, summary: '一致。', issues: [{ text: '遗漏许可边界' }] },
+    { verdict: 'consistent', confidence: 95, summary: '一致。', issues: [{ text: '遗漏许可边界', candidate: 1 }] },
     { verdict: 'consistent', confidence: 95, summary: '一致。', issues: [''] },
     { verdict: 'consistent', confidence: 95, summary: '一致。', issues: null },
     { verdict: 'consistent', confidence: 95, summary: '一致。' },
@@ -240,7 +240,7 @@ test('semantic review rejects scores outside their allowed boundaries and incomp
     { verdict: 'mismatch', confidence: 30, issues: [] },
     { verdict: undefined }, { confidence: undefined }, { summary: undefined }, { issues: undefined },
     { confidence: -0.01 }, { confidence: 100.01 }, { confidence: null },
-    { issues: [1] }, { issues: ['  '] }, { issues: ['差异', { text: '差异' }] },
+    { issues: [1] }, { issues: ['  '] }, { issues: ['差异', { text: null }] },
     { issues: Array.from({ length: 7 }, (_, index) => `差异${index}`) },
   ];
   for (const invalidFields of invalid) {
@@ -250,5 +250,47 @@ test('semantic review rejects scores outside their allowed boundaries and incomp
   }
   for (const confidence of [NaN, Infinity, -Infinity]) {
     assert.equal(restoreSemanticReview({ ...accepted, confidence }), undefined);
+  }
+});
+
+test('missing or null excerpts keep a valid review without manufacturing a location', () => {
+  const original = 'Not tested in production.', candidate = '已经测试。';
+  const parse = issues => parseSemanticReview(JSON.stringify({verdict:'mismatch', confidence:25,
+    summary:'漏了生产环境限制。', issues}), {original,candidate});
+  for (const item of [{original}, {candidate}, {original, candidate:null}, {original:null, candidate},
+    {original:null, candidate:null}, {}, {original:'',candidate:''}]) {
+    const review = parse([{text:'缺少限定条件', ...item}]);
+    assert.deepEqual(review.issues, ['缺少限定条件']);
+    assert.equal(review.locations, undefined);
+    assert.deepEqual(restoreSemanticReview(review), review);
+  }
+  const mixed = parse(['原有提示', {text:'缺少限定条件'}, {text:'结论反转',original,candidate}]);
+  assert.deepEqual(mixed.locations,[{index:2, original:[0,original.length], persona:[0,candidate.length]}]);
+  assert.deepEqual(parse(['差异', {text:'差异'}]).issues, ['差异']);
+  const normalized = parseSemanticReview(JSON.stringify({verdict:'consistent', confidence:95, summary:'待核对。',
+    issues:[{text:'遗漏许可边界'}]}), {original,candidate});
+  assert.equal(normalized.verdict, 'minor-diff');
+  assert.deepEqual(restoreSemanticReview(normalized), normalized);
+  assert.equal(restoreSemanticReview({...normalized,issues:[{text:'遗漏许可边界'}]}), undefined);
+  for (const bad of [null, 1, [], {}, {text:' '}, {text:123}, {text:'问题', original:{}}, {text:'问题', candidate:false}]) {
+    assert.equal(parse([bad]), null);
+  }
+});
+
+test('semantic excerpts must be unique on both sides and only offsets survive', () => {
+  const original = 'Start. Not deployed. End. End.', candidate = '开始。已经部署。结束。';
+  const review = parseSemanticReview(JSON.stringify({verdict:'mismatch',confidence:25,summary:'部署状态发生变化。',
+    issues:[{text:'状态反转',original:'Not deployed',candidate:'已经部署'},
+      {text:'重复',original:'End.',candidate:'结束。'},
+      {text:'找不到引用',original:'Start.',candidate:'FAKE_QUOTE'},
+      {text:'原文漏译',original:'Start.',candidate:''},'旧版提示']}), {original,candidate});
+  assert.deepEqual(review.issues, ['状态反转','重复','找不到引用','原文漏译','旧版提示']);
+  assert.deepEqual(review.locations,[{index:0,original:[7,19],persona:[3,7]}]);
+  assert.equal(original.slice(...review.locations[0].original),'Not deployed');
+  assert.equal(candidate.slice(...review.locations[0].persona),'已经部署');
+  assert.doesNotMatch(JSON.stringify(review),/FAKE_QUOTE|Not deployed/);
+  assert.deepEqual(restoreSemanticReview(review),review);
+  for (const invalid of [[-1,10],[0,201],[3,3],[2.5,4]]) {
+    assert.equal(restoreSemanticReview({...review,locations:[{index:0,original:invalid,persona:[3,7]}]}).locations,undefined);
   }
 });

@@ -56,7 +56,9 @@
 
 ## 路由认证
 
-`allowUnauthenticatedRoutes` 默认为 `false`，没有 Connection 服务时拒绝开放 HTTP 路由。仅在明确接受未认证访问风险的特殊部署中考虑开启；它不绕过已存在的 Connection 拒绝，也不放宽 Remote 的 owner 检查。`/ping` 是不含敏感详情的公开例外。
+DSH 0.3 由 WebServer 认证整个路由前缀，包括 `/ping`。设置、报告等接口只接受宿主提供的有效 owner 身份，旧版配置不能跳过此检查。
+
+在 DSH 0.2，`allowUnauthenticatedRoutes` 默认为 `false`，没有 Connection 服务时拒绝开放 HTTP 路由。仅在明确接受未认证访问风险的特殊部署中考虑开启；它不绕过已存在的 Connection 拒绝，也不放宽 Remote 的 owner 检查。`/ping` 是不含敏感详情的公开例外。
 
 ## 生效顺序与参数约束
 

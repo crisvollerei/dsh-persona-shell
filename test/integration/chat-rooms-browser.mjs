@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { createServer } from 'node:http';
 import { apply } from '../../index.js';
 const { values } = parseArgs({ options: { deps: { type: 'string' }, 'browser-deps': { type: 'string' },
-  'daily-memory-only': {type:'boolean'},
+  'daily-memory-only': {type:'boolean'}, 'discussion-only': {type:'boolean'},
   executable: { type: 'string' }, output: { type: 'string' }, 'ui-only': { type: 'boolean' }, 'settings-panel-only': { type: 'boolean' } } });
 const deps = createRequire(path.resolve(values.deps));
 const browserDeps = createRequire(path.resolve(values['browser-deps'] ?? values.deps));
@@ -495,7 +495,43 @@ try {
     if(values.output){mkdirSync(values.output,{recursive:true});const {writeFileSync}=await import('node:fs');writeFileSync(path.join(values.output,'checks.json'),JSON.stringify(result,null,2));}
     console.log(JSON.stringify({result:result.result,calls:0,judgements:0,pageErrors:errors,geometryChecks:geometry.length}));
   };
-  if(values['daily-memory-only']){
+  if(values['discussion-only']){
+    finishOpening();for(let i=0;i<20;i++)await new Promise(setImmediate);
+    await owner('settings',{enabled:true,memory:true});await open();
+    await send('给我一个备选方案');await settled();
+    await send('这个方案先搁置吧');await settled();
+    const countBefore=calls.length;
+    const bubble=page.locator('[data-chat-bubble]').first();
+    await bubble.hover();
+    await bubble.getByRole('button',{name:/记为候选/}).click();
+    const board=page.getByRole('region',{name:'整理房间讨论'});
+    const title=board.getByLabel('讨论条目标题');
+    await title.waitFor();
+    assert.ok(await title.inputValue());
+    assert.equal(await board.getByLabel('讨论条目状态').inputValue(),'proposal');
+    await title.fill('第一版提议');
+    const save=board.getByRole('button',{name:'保存讨论条目'});
+    await save.click();
+    await board.getByRole('article').waitFor();
+    await board.getByRole('button',{name:'更正'}).click();
+    await board.getByLabel('讨论条目状态').selectOption('deferred');
+    assert.ok(await save.isDisabled());
+    const evidence=board.getByLabel('讨论状态用户依据');
+    const option=evidence.locator('option').filter({hasText:'先搁置'});
+    await evidence.selectOption({value:await option.getAttribute('value')});
+    await save.click();
+    await board.getByRole('article').getByText('已搁置',{exact:true}).waitFor();
+    await capture('discussion',1100);
+    await capture('discussion-small',340,true);
+    assert.ok(await board.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+    await board.getByRole('button',{name:'收起讨论'}).click();
+    await page.getByRole('button',{name:'房间讨论',exact:true}).click();
+    await board.getByRole('button',{name:'撤销最近修改'}).click();
+    await board.getByRole('article').getByText('候选方案',{exact:true}).waitFor();
+    assert.equal(calls.length,countBefore);
+    assert.deepEqual(errors,[]);assert.deepEqual(external,[]);
+    console.log('Discussion passed');
+  }else if(values['daily-memory-only']){
     finishOpening();for(let i=0;i<20;i++)await new Promise(setImmediate);
     await owner('settings',{enabled:true,memory:true});await open();
     await page.emulateMedia({reducedMotion:'no-preference'});
@@ -1148,7 +1184,8 @@ try {
   const rememberButton=longUser.getByRole('button',{name:'记住我的这句'});
   await page.setViewportSize({width:320,height:640});
   const actions=await longUser.locator('.dsh-persona-chat-quote-action').evaluateAll(nodes=>nodes.map(n=>({text:n.textContent,icon:n.querySelector('svg')?.getBoundingClientRect().width,target:n.getBoundingClientRect().width})));
-  assert.equal(actions.length,2);assert.ok(actions.every(a=>!a.text&&a.icon===16&&a.target>=24));
+  assert.equal(await longUser.getByRole('button',{name:'记为候选 · 我的消息'}).count(),1);
+  assert.equal(actions.length,3);assert.ok(actions.every(a=>!a.text&&a.icon===16&&a.target>=24));
   await page.setViewportSize({width:390,height:620});
   await rememberButton.focus();await page.keyboard.press('Enter');
   const rememberForm=page.getByRole('dialog',{name:'记住这句',exact:true});

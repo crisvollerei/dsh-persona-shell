@@ -79,7 +79,7 @@ function routeOf(webServer) {
  * @param {ReturnType<typeof routeOf>} route
  * @param {{ url: string, method?: string, body?: unknown, headers?: object }} request
  */
-async function call(route, { url, method = 'GET', body, headers = {} }) {
+async function call(route, { url, method = 'GET', body, headers = {}, peer }) {
   const request = {
     url,
     method,
@@ -98,7 +98,7 @@ async function call(route, { url, method = 'GET', body, headers = {} }) {
       this.body = chunk === undefined ? '' : String(chunk);
     },
   };
-  await route.handler(request, response);
+  await route.handler(request, response, peer);
   return response;
 }
 
@@ -115,6 +115,20 @@ function mount() {
 
 /** The exact key names the public probe is allowed to publish. */
 const PUBLIC_KEYS = ['applied', 'authCounts', 'authStatus', 'clientBuild', 'heartbeat', 'shippedMarkdown'];
+
+test('0.3 accepts only a live owner supplied by WebServer, independently of the legacy header check', async () => {
+  const { webServer, connection } = mount(), route = routeOf(webServer);
+  assert.equal(route.auth, 'required');
+  const url = '/persona-shell/diagnostics';
+  for (const peer of [null, {}, { principal: { kind: 'guest' } }, { principal: { kind: 'owner' }, signal: AbortSignal.abort() }]) {
+    assert.equal((await call(route, { url, peer, headers: { authorization: 'owner' } })).statusCode, 403);
+  }
+  delete connection.requestRejection;
+  assert.equal((await call(route, { url, headers: { authorization: 'owner' } })).statusCode, 403);
+  const peer = { principal: { kind: 'owner' }, signal: new AbortController().signal };
+  assert.equal((await call(route, { url, peer })).statusCode, 200);
+  assert.equal((await ping(route)).auth, 'ok');
+});
 
 test('client telemetry updates client fields while host counters keep their own values', async () => {
   const route = routeOf(mount().webServer);

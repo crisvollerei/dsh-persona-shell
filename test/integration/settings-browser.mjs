@@ -100,7 +100,9 @@ const entry = [
   'if(active.builtin){active={id:"edited",name:active.name+" · 我的版本",builtin:false,pack:patch.pack};host.presets.push(active);host.settings.presetName=active.name}',
   'else active.pack=patch.pack}}else{host.settingsReads++;if(host.settingsGetFailures.length){const code=host.settingsGetFailures.shift();if(code==="network")throw Error("PRIVATE_NETWORK_ERROR");return{ok:false,status:code,json:async()=>({})}}}return reply(snapshot())}',
   'if(route.endsWith("/presets")){if(options){const body=JSON.parse(options.body);host.presetPosts.push(body);',
-  'if(body.action==="preview"){if(host.holdPreview)await new Promise(resolve=>host.resumePreview=resolve);return reply({original:body.original??"试说样板",text:body.pack.identity,...(body.mode==="strict"?{fallback:"dropped-marker",reasons:[]}:{reasons:["self-reference","quantity-change"]})})}',
+  'if(body.action==="preview"){if(host.holdPreview)await new Promise(resolve=>host.resumePreview=resolve);',
+  'if(body.original==="https://example.com/help")return reply({original:body.original,text:body.original,fallback:"no-prose",reasons:[]});',
+  'return reply({original:body.original??"试说样板",text:body.pack.identity,...(body.mode==="strict"?{fallback:"dropped-marker",reasons:[]}:{reasons:["self-reference","quantity-change"]})})}',
   'if(host.failPreset){host.failPreset=false;return reply({error:"storage-not-ready"},false)}',
   'if(body.action==="generate"){if(host.holdGenerate)await new Promise(r=>host.resumeGenerate=r);if(host.failGenerate){host.failGenerate=false;return reply({ok:false,reason:"generation-invalid-jsonl"})}return reply(parseFixtureGenerated(generationWire(host.generatedPreset),body.prompt))}',
   'if(body.action==="save"){const pack=normalizeFixturePack(body.pack),existing=host.presets.find(p=>!p.builtin&&p.name===body.name),entry={id:existing?.id||"generated",name:body.name,pack,builtin:false};if(existing)host.presets=host.presets.map(p=>p.id===existing.id?entry:p);else host.presets.push(entry);host.settings.pack=pack;host.settings.presetName=body.name}',
@@ -1001,23 +1003,52 @@ try {
   assert.equal(await trial.locator('blockquote').count(),0);
   await tryOriginal.click(); await trial.locator('blockquote').waitFor();
   assert.equal(Object.hasOwn((await previewPosts()).at(-1),'original'),false);
+  await trial.getByLabel('自填聊天消息').check();
+  const messageField = trial.getByLabel('试说消息');
+  await messageField.fill(' \n '); assert.equal(await tryOriginal.isDisabled(),true);
+  await trial.getByText('请输入试说消息，不能只有空白。',{exact:true}).waitFor();
+  await messageField.fill('🍵'.repeat(6001)); assert.equal(await tryOriginal.isDisabled(),true);
+  await trial.getByText(/试说消息超过 6000 字/).waitFor();
+  await messageField.fill('https://example.com/help');
+  await tryOriginal.click();
+  await trial.getByText(/补一句想聊的话/).waitFor();
+  const preview = trial.getByRole('region',{name:'本次试说'});
+  assert.equal(await preview.getByText('https://example.com/help',{exact:true}).count(),1);
+  assert.equal(await trial.getByText(/这份汇报/).count(),0);
+  assert.equal(await trial.getByRole('button',{name:'保留作对照'}).count(),0);
+  const message = '今天就想吐槽，先别给建议';
+  await messageField.fill(message);
+  await tryOriginal.click();
+  await trial.getByRole('button',{name:'保留作对照'}).click();
+  const pinnedCount = (await previewPosts()).length;
+  assert.equal((await previewPosts()).at(-1).original,message);
+  await messageField.fill('改了问题');
+  await trial.getByRole('button',{name:'恢复对照原句'}).click();
+  assert.equal(await messageField.inputValue(),message);
+  assert.equal((await previewPosts()).length,pinnedCount);
+  await tryOriginal.click();
+  await trial.getByRole('region',{name:'本次试说'}).waitFor();
+  assert.deepEqual(await trial.locator('blockquote').allTextContents(),[message,message]);
+  if(values.output){mkdirSync(values.output,{recursive:true});await trial.screenshot({path:path.join(values.output,'trial-compare.png'),animations:'disabled'});}
+  await trial.getByRole('button',{name:'清除对照'}).click();
   await chooseSample.selectOption('strict');
   assert.equal(await originalField.inputValue(),'The next trial has a different source.');
   await tryOriginal.click(); await trial.getByText(/没有完整保留受保护的技术内容/).waitFor();
   await useOriginal.uncheck(); await tryOriginal.click(); await trial.locator('blockquote').waitFor();
   assert.equal(Object.hasOwn((await previewPosts()).at(-1),'original'),false);
   await selectPreset('Gemini');
-  await chooseSample.selectOption('strict');
+  await chooseSample.selectOption('report');
   await useOriginal.check();
   await originalField.fill(pasted);
   await tryOriginal.click(); await trial.locator('blockquote').waitFor();
+  await trial.getByRole('button',{name:'保留作对照'}).click();
   await draftIdentity.fill('内置卡片调整后的试说身份');
   await draftIdentity.press('Tab');
   await page.locator('.dsh-persona-preset[data-active="true"]').filter({hasText:'Gemini · 我的版本'}).waitFor();
-  assert.equal(await chooseSample.inputValue(),'strict','automatic fork keeps the trial mode');
+  assert.equal(await chooseSample.inputValue(),'report','automatic fork keeps the trial mode');
   assert.equal(await useOriginal.isChecked(),true);
   assert.equal(await originalField.inputValue(),pasted,'automatic fork keeps the pasted source');
-  assert.equal(await trial.locator('blockquote').count(),0,'the old result is invalid after the edit');
+  assert.equal(await trial.locator('blockquote').count(),1,'only the explicitly pinned trial survives the edit');
   await page.evaluate(() => { window.settingsMock.holdPreview = true; window.settingsMock.resumePreview = null; });
   await tryOriginal.click(); await page.waitForFunction(() => typeof window.settingsMock.resumePreview === 'function');
   assert.equal((await previewPosts()).at(-1).personaId,'edited','the next trial uses the forked card');

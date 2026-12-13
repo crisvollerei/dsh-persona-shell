@@ -92,7 +92,7 @@ const MAX_SESSION_SWITCHES = 500;
  * loaded" are indistinguishable from the transcript alone; the public probe
  * publishes both ids so a restart can be verified with one request.
  */
-const HOST_BUILD = 2026121201;
+const HOST_BUILD = 2026121303;
 const DIRECTOR_REASONS = new Set(['wire-type','wire-size','control','json','duplicate-key','shape','choice','goal','contribution','actor','event','evidence',
   'stale-event','author','normal-ineligible','peer-ineligible','peer-call','non-stop','tool-call','too-long','scene','support']);
 const DIRECTOR_FINISHES = new Set(['stop','max-tokens','tool-calls','error','aborted']);
@@ -187,26 +187,13 @@ export function apply(ctx, rawConfig, runtime = {}) {
   if (getLlm() === undefined) warn('llm service is absent; rewrites are disabled');
 
   /**
-   * Apply the host's Host/Origin and browser-authentication checks to a request.
-   *
-   * `webServer` owns no auth of its own by design; every route mounted on it is
-   * responsible for calling this. When the `connection` service is absent there is
-   * nothing to check against, so the request is refused rather than allowed: an
-   * unauthenticated fallback here would silently undo the protection.
-   * @param {import('node:http').IncomingMessage} req
-   * @returns {401 | 403 | undefined}
+   * DSH 0.3 authenticates before dispatch and supplies a server-owned Peer.
+   * DSH 0.2 instead asks individual handlers to check the request headers.
+   * Never fall back to headers or the legacy opt-out for a non-owner Peer.
    */
-  const requestRejection = (req) => {
-    const connection = getConnection();
-    if (connection === undefined || typeof connection.requestRejection !== 'function') {
-      // Deny by default.
-      //
-      // An earlier version allowed the request and only recorded the absence,
-      // which kept the plugin usable in a composition without Connection but left
-      // the routes open — the security hole this was meant to close, merely
-      // logged. `webServer` owns no authentication of its own, so "cannot check"
-      // has to mean "do not serve". `allowUnauthenticatedRoutes` is the explicit
-      // opt-out for a deployment that knowingly runs without that service.
+  const requestRejection = (req, peer) => {
+    const connection = peer === undefined ? getConnection() : undefined;
+    if (peer === undefined && typeof connection?.requestRejection !== 'function') {
       if (cfg.allowUnauthenticatedRoutes === true) {
         diagnostics.authStatus = 'unavailable';
         diagnostics.auth = 'connection-service-absent-allowed-by-config';
@@ -217,7 +204,9 @@ export function apply(ctx, rawConfig, runtime = {}) {
       return 403;
     }
     try {
-      const rejection = connection.requestRejection({ headers: req.headers });
+      const rejection = peer === undefined
+        ? connection.requestRejection({ headers: req.headers })
+        : peer?.principal?.kind === 'owner' && !peer.signal?.aborted ? undefined : 403;
       // Counters, not a single last value: an unauthenticated probe would
       // otherwise overwrite the evidence that the page itself is working.
       const counters = diagnostics.authCounts ?? { ok: 0, rejected: 0 };
@@ -1525,7 +1514,7 @@ export function apply(ctx, rawConfig, runtime = {}) {
   // actually arrives and re-runs if it is replaced.
   const registerRoutes = (server, owner) => {
     owner.effect(
-      () => server.register({ kind: 'prefix', path: ROUTE, handler: handle }),
+      () => server.register({ kind: 'prefix', path: ROUTE, auth: 'required', handler: handle }),
       'persona-shell.route',
     );
   };
@@ -1767,13 +1756,12 @@ export function apply(ctx, rawConfig, runtime = {}) {
     getStoreState: () => storeState, toolUsage, touch, turnState, waitForStateChange,
   });
 
-  async function handle(req, res) {
+  async function handle(req, res, peer) {
     const url = new URL(req.url ?? '/', 'http://localhost');
     const path = url.pathname;
 
-    // Authenticate before anything else.
-    //
-    // Unauthenticated liveness probe, answered before the auth check.
+    // Keep the probe safe for legacy hosts where it is public. On 0.3 the
+    // web server already authenticates the whole prefix before dispatch.
     //
     // This is a PUBLIC response, so it is built from a fixed shape rather than by
     // forwarding diagnostic values. An earlier version passed `diagnostics.auth`
@@ -1805,7 +1793,7 @@ export function apply(ctx, rawConfig, runtime = {}) {
       return;
     }
 
-    const rejection = requestRejection(req);
+    const rejection = requestRejection(req, peer);
     if (rejection !== undefined) {
       sendJson(res, rejection, { error: rejection === 401 ? 'unauthorized' : 'forbidden' });
       return;

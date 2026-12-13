@@ -300,3 +300,136 @@ test('a changed persisted source discards an otherwise valid whole explanation b
   assert.equal(opened.source.text,record.text);
   assert.equal(next.calls.length,0);
 });
+
+test('partial claims keep platform, object, count and result on one cited observation', () => {
+  const originals = [
+    'Two checks failed on Windows. Three checks passed on Linux.',
+    'Windows 上有 2 项检查失败，Linux 上有 3 项检查通过。',
+  ];
+  for (const original of originals) {
+    const report = makeReportSource({sessionId:'qa', seq:1, text:original});
+    for (const platform of ['Windows','Linux']) for (const n of [2,3]) for (const status of ['通过','失败']) {
+      const valid = platform === 'Windows' ? n === 2 && status === '失败' : n === 3 && status === '通过';
+      const claim = entry(platform + ' 上有 ' + n + ' 项检查' + status + '。','b1');
+      const summary = validateReportExplanation({schemaVersion:4,summary:claim},report);
+      assert.equal(summary.ok,valid,claim.text);
+      if (!valid) assert.deepEqual(summary.issue.refs,['b1']);
+      const answer = validateReportExplanation({schemaVersion:4,summary:entry('这是检查结果。','b1'),
+        questions:[{question:'检查都通过了吗？',...claim}]},report);
+      assert.equal(answer.value.questions.length,Number(valid));
+    }
+  }
+});
+
+test('abbreviations, repeated observations, unknowns and negated status stay distinct', () => {
+  const check = (original,text) => validateReportExplanation({schemaVersion:4,summary:entry(text,'b1')},
+    makeReportSource({sessionId:'qa',seq:1,text:original}));
+  const ci = 'Two checks failed on Windows. Three checks passed on Linux.';
+  for(const [source,claim] of [
+    [ci,'Windows 上有 2 项检查失败，Linux 上有 3 项通过。'],
+    [ci,'Linux 上有三项检查通过，Windows 上有两项检查失败。'],
+    ['Windows tests passed. Linux was not tested.','Linux 还没测。'],
+    ['Two tests failed on Linux. Two tests passed on Linux.','Linux 上有两项测试通过。'],
+    ['No older saves were tested.','旧存档没有测试，是否兼容还不能确定。'],
+    ['No release was published.','尚未发布。'],
+    ['A button says “Not tested”. Tests passed.','测试通过。'],
+    ['`No release was published.` A release was published.','已发布。'],
+    ['Windows tests passed. Linux was not tested.','Windows 测试通过，Linux 还没有测试。'],
+  ]) assert.equal(check(source,claim).ok,true,claim);
+  for(const [source,claim] of [
+    [ci,'Linux 上有 2 项失败。'],
+    ['12 checks failed on Windows. 3 tests passed on Linux.','Linux 上有 3 项检查通过。'],
+    ['Windows tests passed. Linux was not tested.','Linux 已经测试通过。'],
+    ['Windows tests passed. Linux was not tested.','Linux 测试失败。'],
+    ['No older saves were tested.','旧存档已经测试。'],
+    ['No release was published.','已经发布。'],
+    ['The app was not deployed.','已经部署。'],
+    ['12 tests passed on Windows. 19 tests failed on Linux.','Linux 上有 12 项测试通过。'],
+    ['Windows 上有 12 项测试通过，Linux 上有 10 项测试失败。','Windows 上有 10 项测试失败。'],
+    ['单元测试通过。旧存档未验证。','旧存档已经验证。'],
+    ['Staging was deployed. Production was not deployed.','生产环境已经部署。'],
+  ]) assert.equal(check(source,claim).ok,false,claim);
+  const uncertain = check('Only a draft is available.','已经发布。');
+  assert.ok(uncertain.warnings.some(note => note.code === 'explanation-uncertain'));
+});
+
+test('negative passives, unrun tests and failed tests retain their polarity in both directions', () => {
+  const check = (original, text) => validateReportExplanation({schemaVersion:4, summary:entry(text,'b1')},
+    makeReportSource({sessionId:'qa',seq:1,text:original}));
+  for (const [source, faithful, reversed] of [
+    ['The app has not been deployed yet.', '应用还没有部署。', '应用已经部署了。'],
+    ['The package has not been published yet.', '这个包还没有发布。', '这个包已经发布了。'],
+    ['Version 1.0 has not been released yet.', '版本 1.0 还没有发布。', '版本 1.0 已经发布了。'],
+    ['Old saves have not been tested yet.', '旧存档还没有测试。', '旧存档已经测试了。'],
+    ['The backup has not been verified.', '备份还没有验证。', '备份已经验证了。'],
+    ["The service hasn't been deployed.", '服务还没有部署。', '服务已经部署了。'],
+    ['It has not yet been deployed to production.', '还没有部署到生产环境。', '已经部署到生产环境了。'],
+    ['Old saves haven’t yet been verified.', '尚未验证旧存档。', '已经验证旧存档。'],
+    ['The build has never been released.', '还没发布。', '已经发布。'],
+    ['Integration tests were not run.', '集成测试没有运行。', '集成测试已经测试通过。'],
+    ['The test has not yet been run.', '测试尚未执行。', '测试已经运行。'],
+    ['No tests were run.', '没有运行测试。', '测试失败。'],
+    ['Tests did not pass.', '测试没有通过。', '测试通过。'],
+    ["Tests didn't pass.", '测试未通过。', '测试没有运行。'],
+    ['Checks didn’t pass.', '检查失败。', '检查通过。'],
+    ['尚未在生产环境部署。', '生产环境还没部署。', '已在生产环境部署。'],
+    ['目前未对外正式发布。', '还没有发布。', '已经对外正式发布。'],
+    ['The app has been deployed to production.', '已在生产环境部署。', '尚未在生产环境部署。'],
+    ['The package has been published.', '已经发布。', '目前未对外正式发布。'],
+    ['Old saves have been tested.', '旧存档已经测试。', '旧存档还没有测试。'],
+    ['Integration tests were run.', '集成测试已经运行。', '集成测试没有运行。'],
+    ['Tests passed.', '测试通过。', '测试没有通过。'],
+    ['Windows tests passed. Linux tests have not been run.', 'Linux 没有运行测试。', 'Linux 测试通过。'],
+    ['Staging was deployed. Production hasn’t been deployed yet.', '生产环境还没部署。', '生产环境已部署。'],
+    ['尚未在测试环境部署。', '测试环境还没部署。', '已在测试环境部署。'],
+    ['尚未在预发布环境部署。', '预发布环境还没部署。', '预发布环境已经部署。'],
+    ['Old saves have not been tested.', '尚未对旧存档进行测试。', '已经对旧存档进行了测试。'],
+    ['I have not run the tests.', '没有跑测试。', '已经测试通过。'],
+    ['Tests have not passed.', '测试没有通过。', '测试通过。'],
+    ['The package has not been built or published.', '还没有发布。', '已发布。'],
+    ['It has not yet been tested or deployed.', '没有测试，也没部署。', '已经部署。'],
+    ['The app was tested but has not been deployed.', '已测试，尚未部署。', '已测试并部署成功。'],
+    ['Unit tests passed. Integration tests were not run.', '集成测试没有运行。', '集成测试通过。'],
+    ['Unit tests passed. Integration tests were not run.', '单元测试通过。', '单元测试没有运行。'],
+    ['The module has not yet been tested on Linux.', 'Linux 还没有做过测试。', 'Linux 已经做过测试。'],
+    ['The service has not been deployed yet.', '服务还没有上线。', '服务已经上线。'],
+  ]) {
+    const good = check(source, faithful);
+    assert.equal(good.ok, true, source + ' → ' + faithful);
+    assert.deepEqual(good.warnings, [], source + ' → ' + faithful);
+    assert.deepEqual(check(source, reversed).issue, { code:'explanation-status-change', path:'$.summary', refs:['b1'] },
+      source + ' → ' + reversed);
+  }
+  assert.equal(check('The installer was not run.', '测试已经通过。').warnings[0].code, 'explanation-uncertain');
+});
+
+test('explicit question context and detail are isolated and never replace full answers',async t=>{
+  const f=await setup(t);
+  for(const extra of [{detail:true},{detail:false,question:'x'},{previousQuestion:'上一问'},
+    {previousQuestion:[],question:'x'},{question:'x',previousQuestion:'字'.repeat(401)},
+    {detail:true,question:'x',presentation:'readable'},{previousQuestion:'x',action:'cancel'}]){
+    assert.equal((await generate(f,'bad-scope',extra)).status,400);
+  }
+  assert.equal(f.calls.length,0);
+  const focus={focusRef:'b2',question:'它呢？',previousQuestion:'旧存档测过了吗？'};
+  const initial=await generate(f,'brief',focus);
+  assert.equal(initial.value.persistence,'temporary');
+  assert.deepEqual(inputOf(f.calls.at(-1)).focus,focus);
+  assert.match(f.calls.at(-1).system,/只回答所问/);
+  assert.equal((await generate(f,'brief',{...focus,detail:true})).status,409);
+  assert.equal((await generate(f,'brief',{...focus,previousQuestion:'换问题'})).status,409);
+  const detailed=await generate(f,'detail',{...focus,detail:true});
+  assert.equal(detailed.value.persistence,'temporary');
+  assert.equal(inputOf(f.calls.at(-1)).focus.detail,true);
+  assert.match(f.calls.at(-1).system,/展开讲解/);
+  assert.equal((await read(f)).value.cached,false);
+  assert.equal(f.calls.length,2);
+});
+
+test('rejected answers return only safe metadata and canonical references',async t=>{
+  const f=await setup(t,{script:()=>jsonReply({schemaVersion:4,summary:entry('已经发布。模型附加的私密内容','b5')})});
+  const reply=await generate(f,'changed',{focusRef:'b5'});
+  assert.equal(reply.status,422);
+  assert.deepEqual(reply.value.issue,{code:'explanation-status-change',path:'$.summary',refs:['b5']});
+  assert.doesNotMatch(JSON.stringify(reply.value),/模型附加的私密内容/);
+});

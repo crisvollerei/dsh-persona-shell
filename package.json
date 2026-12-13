@@ -1,6 +1,6 @@
 {
   "name": "dsh-persona-shell",
-  "version": "0.5.7",
+  "version": "0.5.8",
   "description": "在工作提示词之外，为 DeepSeek Harness 的助手汇报提供人格化转述，原文随时可查。",
   "type": "module",
   "main": "index.js",
@@ -12,7 +12,7 @@
     "pack:check": "node scripts/check-package.mjs"
   },
   "engines": {
-    "dsh": ">=0.2.1-rc.3 <0.3.0-0"
+    "dsh": ">=0.2.1-rc.3 <0.3.0-0 || >=0.3.0-rc.1 <0.5.0-0"
   },
   "license": "MIT",
   "author": "crisvollerei",

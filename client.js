@@ -541,7 +541,7 @@ window.__ModuleLoader__.load({
 }
     // END GENERATED CHAT PALETTE
 
-const CLIENT_BUILD = 2026121201;
+const CLIENT_BUILD = 2026121303;
 
     // --- host data -----------------------------------------------------------
 
@@ -1691,6 +1691,13 @@ const CLIENT_BUILD = 2026121201;
       .dsh-persona-chat .dsh-persona-chat-quote-action:is(:hover,:focus-visible){background:var(--chat-soft);color:var(--chat-text)}
       .dsh-persona-chat-message:has(>.dsh-persona-chat-quote-action)>.dsh-persona-chat-bubble{max-width:calc(100% - 70px)}
       .dsh-persona-chat-message:has(>.dsh-persona-chat-quote-action~.dsh-persona-chat-quote-action)>.dsh-persona-chat-bubble{max-width:calc(100% - 108px)}
+      .dsh-persona-chat-message:has(>.dsh-persona-chat-quote-action~.dsh-persona-chat-quote-action~.dsh-persona-chat-quote-action)>.dsh-persona-chat-bubble{max-width:calc(100% - 144px)}
+      .dsh-chat-discussion{flex:none;min-width:0;max-height:48%;overflow:auto;scroll-padding-top:50px;overscroll-behavior:contain;background:var(--chat-bg);border-block:1px solid var(--chat-border);padding:0 10px 8px;font-size:12px;line-height:1.6;overflow-wrap:anywhere;--dsh-persona-border:var(--chat-border);--dsh-persona-soft:var(--chat-soft);--dsh-persona-muted:var(--chat-muted);--dsh-persona-accent:var(--chat-brand-ink)}
+      .dsh-chat-discussion-head{position:sticky;z-index:1;top:0;background:var(--chat-bg);display:flex;align-items:center;gap:6px;padding-block:6px}
+      .dsh-chat-discussion-head strong{margin-right:auto}
+      .dsh-chat-discussion .dsh-persona-room-discussion{margin:0}
+      .dsh-chat-discussion :is(input,select,blockquote){min-width:0;max-width:100%;box-sizing:border-box;margin-inline:0}
+      .dsh-chat-discussion summary{cursor:pointer}
       .dsh-persona-chat-message:hover>.dsh-persona-chat-quote-action,.dsh-persona-chat-message:focus-within>.dsh-persona-chat-quote-action{opacity:1;pointer-events:auto}
       .dsh-persona-chat .dsh-persona-chat-quote-action[data-bookmarked=true]{opacity:1;pointer-events:auto;color:var(--chat-brand)}
       .dsh-persona-chat-bookmarks,.dsh-persona-chat-bookmarks form,.dsh-persona-chat-bookmarks label{display:grid;gap:6px;min-width:0;overflow-wrap:anywhere}
@@ -1775,9 +1782,13 @@ const CLIENT_BUILD = 2026121201;
       .dsh-persona-chat-top[data-room=true]{grid-template-columns:44px minmax(0,1fr) auto}.dsh-persona-chat-room-heading{grid-column:2;grid-row:1;min-width:0;display:flex;flex-direction:column;gap:2px}.dsh-persona-chat-room-title{display:flex;align-items:center;gap:5px;min-width:0;min-height:20px!important;border:0!important;background:transparent!important;padding:0!important;text-align:left;font-weight:600;font-size:13px!important;line-height:20px}.dsh-persona-chat-room-title>span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.dsh-persona-chat-room-title>span:last-child{font-size:10px;color:var(--chat-muted)}.dsh-persona-room-avatar-display{grid-column:1;grid-row:1;align-self:center}.dsh-persona-chat-room-tools{display:flex;align-items:center;gap:10px;min-width:0}.dsh-persona-chat-room-tools button{border:0;min-height:20px;padding:0;font-size:10px;background:transparent;white-space:nowrap;color:var(--chat-muted)}.dsh-persona-chat-room-tools button:is(:hover,[aria-expanded=true]){color:var(--chat-brand-ink)}.dsh-persona-chat-room-heading+.dsh-persona-chat-actions{align-self:start}
       .dsh-persona-room-avatar{--room-avatar-letter:9px;position:relative;display:block;width:44px;height:44px;flex:none;isolation:isolate}.dsh-persona-room-avatar-tile{position:absolute;display:block;border:1px solid var(--chat-bg);border-radius:24%;background:var(--chat-bg);transform:translate(-50%,-50%) rotate(var(--tile-angle,0deg));transform-origin:center;box-shadow:0 1px 0 var(--chat-border),0 2px 4px #0002}.dsh-persona-room-avatar-tile::after{content:'';position:absolute;inset:0;border-radius:inherit;background:linear-gradient(135deg,#ffffff0c,transparent 55%);pointer-events:none}.dsh-persona-room-avatar[data-count='1']{--room-avatar-letter:12px}.dsh-persona-room-avatar[data-count='2']{--room-avatar-letter:10px}.dsh-persona-room-avatar-more{display:grid;place-items:center;color:var(--chat-muted);background:var(--chat-soft);font-size:var(--room-avatar-letter);line-height:1;font-weight:600}.dsh-persona-chat-empty>.dsh-persona-room-avatar{--room-avatar-letter:12px;width:64px;height:64px;margin-bottom:5px}.dsh-persona-chat-mentions{display:block;font-size:9px;line-height:1.4;opacity:.72;margin-bottom:3px;font-weight:400}
       .dsh-persona-chat-participants{min-width:0;flex:none;container:chat-participants / inline-size}
-      .dsh-persona-chat-room-tools{container:chat-room-tools / inline-size}
+      .dsh-persona-chat-room-tools{container:chat-room-tools / inline-size;column-gap:clamp(3px,1.3cqi,8px);flex-wrap:nowrap}
       .dsh-persona-chat-source-short{display:none}
       @container chat-room-tools (max-width:145px){.dsh-persona-chat-source-full{display:none}.dsh-persona-chat-source-short{display:inline}}
+      @container chat-room-tools (max-width:180px){
+        .dsh-persona-chat-room-tools button[aria-label='整理工作指令']{font-size:0}
+        .dsh-persona-chat-room-tools button[aria-label='整理工作指令']::after{content:'指令';font-size:10px}
+      }
       .dsh-persona-chat-recipient{display:flex;align-items:center;gap:2px 5px;min-width:0;padding:2px}
       .dsh-persona-chat-recipient-broadcast{flex:none;font-size:11px;color:var(--chat-muted);white-space:nowrap}
       .dsh-persona-chat-recipient-broadcast-short{display:none}
@@ -2142,15 +2153,15 @@ const CLIENT_BUILD = 2026121201;
         h('div',{className:'dsh-persona-chat-quote-actions'},onJump?h('button',{type:'button',disabled:!available,'aria-label':'查看引用原消息',title:available?'定位到原消息':'原消息暂不可用',onClick:onJump},'↗'):null,
           draft?h('button',{type:'button','aria-label':'取消引用',title:'取消引用 · Esc',onClick:onCancel},'×'):null));
     }
-    function ChatMessageAction({remember=false,saved=false,label,title,onClick,expanded}) {
+    function ChatMessageAction({discussion=false,remember=false,saved=false,label,title,onClick,expanded}) {
       // Lucide bookmark and reply, bundled locally; see LICENSE.
       return h('button',{type:'button',className:'dsh-persona-chat-quote-action','data-bookmarked':saved||undefined,'aria-label':label,'aria-expanded':expanded,title,onClick},
         h('svg',{width:16,height:16,viewBox:'0 0 24 24',fill:saved?'currentColor':'none',stroke:'currentColor',strokeWidth:1.8,
           strokeLinecap:'round',strokeLinejoin:'round','aria-hidden':true,focusable:false},
-          !remember && h('polyline',{points:'9 17 4 12 9 7'}),
-          h('path',{d:remember?'m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z':'M20 18v-2a4 4 0 0 0-4-4H4'})));
+          !remember && !discussion && h('polyline',{points:'9 17 4 12 9 7'}),
+          h('path',{d:discussion?'M4 4h16v12H9l-5 4z M8 10h8 M12 6v8':remember?'m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z':'M20 18v-2a4 4 0 0 0-4-4H4'})));
     }
-    function ChatReplyBubbles({turn,frame,avatar,colorStyle,onPresented,latest=true,running=false,showSpeaker=false,showTyping=true,onQuote,onMemory,memoryOpen}) {
+    function ChatReplyBubbles({turn,frame,avatar,colorStyle,onPresented,latest=true,running=false,showSpeaker=false,showTyping=true,onQuote,onDiscuss,onMemory,memoryOpen}) {
       const animate=latest&&(chatAnimatedAttempts.has(turn.attemptId)||turn.status==='pending');
       const [entrance]=React.useState(()=>animate&&!chatSurfaceMotion);
       const messages=turn.status==='ready'?turn.assistant.map(text=>({text,complete:true}))
@@ -2177,6 +2188,7 @@ const CLIENT_BUILD = 2026121201;
           showSpeaker&&position===0?h('small',{className:'dsh-persona-chat-speaker'},turn.speakerName):null,
           h('div',{className:'dsh-persona-chat-body'},renderMarkdown(message.text,turn.status==='pending'&&!message.complete,{margin:0}))),
           onQuote&&turn.status==='ready'?h(ChatMessageAction,{label:'引用'+turn.speakerName+'的第'+(index+1)+'条消息',title:'引用这句；回复对象仍按 @ 选择',onClick:()=>onQuote(turn,index,message.text)}):null,
+          onDiscuss&&onQuote&&turn.status==='ready'?h(ChatMessageAction,{discussion:true,label:'记为候选 · '+turn.speakerName+'的第'+(index+1)+'条消息',title:'记为候选',onClick:()=>onDiscuss(turn,index)}):null,
           onMemory&&position===0?h(ChatMessageAction,{remember:true,expanded:memoryOpen,label:'查看这次回复的记忆背景',title:'这次回复的记忆背景',onClick:onMemory}):null)),
         typing&&showTyping ? h('div', { key:visible.length, className:'dsh-persona-chat-message dsh-persona-chat-typing', 'data-user':'false',
           'data-chat-persona':turn.recipientId,style:colorStyle,
@@ -3006,6 +3018,8 @@ const CLIENT_BUILD = 2026121201;
       const [retryConfirm, setRetryConfirm] = React.useState(null);
       const [appearance, setAppearance] = React.useState(false);
       const { theme, choose:chooseTheme, notice:themeNotice } = useChatTheme();
+      const [discussion,setDiscussion]=React.useState(null),discussionButton=React.useRef(null);
+      const closeDiscussion=()=>{setDiscussion(null);discussionButton.current?.focus({preventScroll:true});};
       const [workOpen,setWorkOpen]=React.useState(false);
       const [remember,setRemember]=React.useState(null);
       const rememberDismiss=React.useRef(null);
@@ -3112,7 +3126,7 @@ const CLIENT_BUILD = 2026121201;
       const closeWorkDraft = () => {setWorkOpen(false);workButton.current?.focus({preventScroll:true});};
       const openHeaderPanel=open=>{
         if(roomPanel)onDismissPanel?.(false);
-        setAppearance(false);setWorkOpen(false);setSourcesOpen(false);setClearConfirm(false);setRetryConfirm(null);
+        setDiscussion(null);setAppearance(false);setWorkOpen(false);setSourcesOpen(false);setClearConfirm(false);setRetryConfirm(null);
         open();
       };
       const focusOnce = React.useRef(true);
@@ -3164,6 +3178,11 @@ const CLIENT_BUILD = 2026121201;
       const summaryScope = data?.scopeKey ?? null;
       const summaryAvailable = !!summaryScope && data?.supportCapabilities?.workReferences === true;
       const quoteScope=context?.scopeKey??data?.scopeKey??null;
+      const discussionOpen=discussion&&discussion.roomId===explicitRoomId&&discussion.scopeKey===quoteScope
+        &&discussion.generation===data?.room?.generation&&discussion.instanceId===data?.instanceId;
+      React.useEffect(()=>{setDiscussion(null);},[explicitRoomId,quoteScope,data?.room?.generation,data?.instanceId]);
+      const openDiscussion=ref=>openHeaderPanel(()=>setDiscussion({roomId:explicitRoomId,scopeKey:quoteScope,
+        generation:data.room.generation,instanceId:data.instanceId,ref,nonce:chatNonce()}));
       const showMemoryReceipt=(part,message)=>{
         setMemoryReceipt({roomId:explicitRoomId,generation:data.room.generation,scopeKey:quoteScope,partId:part.id,message});
       };
@@ -3373,10 +3392,11 @@ const CLIENT_BUILD = 2026121201;
         resetSuggestions();const next={...current,text,requestId:chatNonce()};saveChatDraft(draftScope,next);setDraft(next);setSupportOpen(false);
         setInfo('已填入'+(template==='research'?'调查':'推演')+'请求，可修改后发送。');input.current?.focus();
       };
+      const messageRef=(turn,index,partId)=>({roomId:explicitRoomId,generation:data.room.generation??0,...(index===null?{kind:'user',messageId:partId??turn.messageId}
+          :{kind:'assistant',turnId:turn.id,attemptId:turn.attemptId,index})});
       const chooseQuote=(turn,index,text,partId)=>{
         resetSuggestions();
-        const ref={roomId:explicitRoomId,generation:data.room.generation??0,...(index===null?{kind:'user',messageId:partId??turn.messageId}
-          :{kind:'assistant',turnId:turn.id,attemptId:turn.attemptId,index})};
+        const ref=messageRef(turn,index,partId);
         const author=index===null?{role:'user',name:'我'}:{role:'assistant',id:turn.recipientId,name:turn.speakerName};
         const next={...draft,requestId:chatNonce(),quote:{ref,author,text}};saveChatDraft(draftScope,next);setDraft(next);input.current?.focus();
       };
@@ -3530,6 +3550,7 @@ const CLIENT_BUILD = 2026121201;
         'aria-label': '聊天室', onKeyDown: (event) => { if (event.key === 'Escape' && !event.nativeEvent?.isComposing) {
           event.stopPropagation();event.preventDefault();
           if(roomPanel)onEscapePanel?.();
+          else if(discussionOpen)closeDiscussion();
           else if(workOpen)closeWorkDraft();
           else if(appearance)closeAppearance();
           else if(rememberDismiss.current)rememberDismiss.current.click();
@@ -3554,6 +3575,8 @@ const CLIENT_BUILD = 2026121201;
                 title:sourceHint.title,'data-source-different':sourceHint.different,'data-source-count':context?.initialized?context.sources?.length??0:undefined,style:{flex:'0 1 auto',minWidth:0,maxWidth:180,overflow:'hidden',textOverflow:'ellipsis'},
                 onClick:()=>openHeaderPanel(()=>setSourcesOpen(!sourcesOpen))},
                 h('span',{className:'dsh-persona-chat-source-full'},sourceHint.text),h('span',{className:'dsh-persona-chat-source-short'},sourceHint.different?'固定':'来源')),
+              h('button',{type:'button',ref:discussionButton,'aria-label':'房间讨论','aria-expanded':!!discussionOpen,disabled:roomBusy||!ready,
+                onClick:()=>discussionOpen?closeDiscussion():openDiscussion()},'讨论'),
               h('button',{type:'button',ref:workButton,'aria-label':'整理工作指令','aria-expanded':workOpen,disabled:roomBusy||!ready,
                 onClick:()=>openHeaderPanel(()=>setWorkOpen(!workOpen))},'整理指令'))):h('strong', { className:'dsh-persona-chat-title' }, '聊天室'),
           h('div', { className:'dsh-persona-chat-actions' },
@@ -3611,6 +3634,8 @@ const CLIENT_BUILD = 2026121201;
               themeNotice?h('small',{role:'status'},themeNotice):null),
             h(ChatThinkingControls,{visible:!minimized,roomId:explicitRoomId,routeKey:context?.primarySessionId??fixedSessionId}),
             h('div',{className:'dsh-persona-chat-settings-appearance'},h(ChatUserSettings)))) : null,
+        discussionOpen&&ready?h(RoomReferencesPanel,{key:discussion.nonce,visible:true,inline:discussion,
+          onClose:closeDiscussion,onSaved:()=>void load(undefined,true)}):null,
         workOpen&&explicitRoomId?h(WorkDraftPanel,{key:explicitRoomId,roomId:explicitRoomId,scopeKey:quoteScope,generation:data?.room?.generation,
           referenceRevision:data?.room?.referenceRevision??0,discussionRevision:data?.room?.discussion?.revision??0,onClose:closeWorkDraft,onMinimize:minimize}):null,
         roomPanel,
@@ -3645,6 +3670,7 @@ const CLIENT_BUILD = 2026121201;
                 h(ChatImages,{images:part.images,roomId:data.room?.id,generation:data.room?.generation??0})),
               inScope?h(React.Fragment,null,
                 h(ChatMessageAction,{label:'引用我的消息',title:'引用这句',onClick:()=>chooseQuote(group.head,null,part.text,part.id)}),
+                part.text?h(ChatMessageAction,{discussion:true,label:'记为候选 · 我的消息',title:'记为候选',onClick:()=>openDiscussion(messageRef(group.head,null,part.id))}):null,
                 part.text&&data.memoryEnabled?h(ChatMessageAction,{remember:true,saved:data.bookmarkCounts?.[part.id]>0,
                   label:data.bookmarkCounts?.[part.id]>0?'查看这句的记忆':'记住我的这句',title:data.bookmarkCounts?.[part.id]>0?'查看这句保存的 '+data.bookmarkCounts[part.id]+' 条记忆':'记住这句',
                   onClick:e=>{setMemoryReceipt(null);setRemember({part,head:group.head,saved:data.bookmarkCounts?.[part.id]>0,roomId:explicitRoomId,scopeKey:quoteScope,generation:data.room.generation,referenceRevision:data.room.referenceRevision??0,button:e.currentTarget});}}):null):null),
@@ -3658,6 +3684,7 @@ const CLIENT_BUILD = 2026121201;
               started:data.activeAttemptIds?.includes(turn.attemptId),
               onFinish:()=>{if(live.current&&!busyRef.current&&document.visibilityState!=='hidden')void load(undefined,true);},
               showSpeaker:!!explicitRoomId&&(data.room.memberIds.length>1||turn.recipientId!==persona),
+              onDiscuss:(turn,index)=>openDiscussion(messageRef(turn,index)),
               onQuote:explicitRoomId&&(turn.scopeKey??turn.contextKey??null)===quoteScope?chooseQuote:undefined,
               openScope:replyScope,setOpenScope:setReplyScope,replyDismiss,
               memoryRoom:explicitRoomId&&turn.status==='ready'&&data.personalCounts?.[turn.attemptId]&&(turn.scopeKey??turn.contextKey??null)===quoteScope?data.room:null,memoryRevision:data.memoryRevision,
@@ -3818,19 +3845,26 @@ const CLIENT_BUILD = 2026121201;
         && value.terms.every(item => text(item.term)) && value.questions.every(item => text(item.question));
     }
 
+    const answerKey = ({ hash, focusRef, question, previousQuestion, detail }) =>
+      JSON.stringify([hash, focusRef || '', question || '', previousQuestion || '', !!detail]);
+
     function useReportExplanation(source, active, blocked, minimized) {
       const [saved, setFull] = React.useState(null), [answers, setAnswers] = React.useState(new Map());
       const drafts = React.useRef(new Map());
+      const [selectedKey, setSelectedKey] = React.useState(''), [previous, setPrevious] = React.useState('');
       const [ref, setRef] = React.useState(''), [draft, setDraft] = React.useState('');
       const [notice, setNotice] = React.useState(null), [retry, setRetry] = React.useState(null);
       const [info, setInfo] = React.useState(''), [issue, setIssue] = React.useState(null);
+      const [following, setFollowing] = React.useState(false);
       const [phase, setPhase] = React.useState('');
       const pending = React.useRef(null), loadedHash = React.useRef(null);
       const busy = phase === 'generate' || phase === 'stopping';
       // Never render a previous report's answer, even during the render before
       // the source-change effect runs. Block IDs are reused across reports.
       const full = saved?.hash === source?.hash ? saved : null;
-      const temporary = answers.get(ref)?.hash === source?.hash ? answers.get(ref) : null;
+      const history = [...answers.values()].reverse().filter(answer => answer.hash === source?.hash);
+      const temporary = history.find(answer => answer.key === selectedKey && answer.focusRef === ref);
+      const alternate = temporary && answers.get(answerKey({ ...temporary, detail: !temporary.detail }));
       const current = temporary ?? (!ref ? full : null);
       const disabled = !!phase || blocked;
 
@@ -3840,21 +3874,24 @@ const CLIENT_BUILD = 2026121201;
         setInfo('');
         setIssue(null);
       }
-      function select(blockId) {
+      function select(blockId, answer) {
         if (pending.current?.requestId) return;
         clearStatus();
+        const latest = answer ?? history.find(item => item.focusRef === blockId);
         setRef(blockId);
-        setDraft(drafts.current.get(blockId) ?? answers.get(blockId)?.question ?? '');
+        setSelectedKey(latest?.key ?? '');
+        if (answer) drafts.current.delete(blockId);
+        setPrevious(drafts.current.has(blockId) ? '' : latest?.previousQuestion ?? '');
+        setFollowing(false);
+        setDraft(drafts.current.get(blockId) ?? latest?.question ?? '');
       }
       function resetFull() {
         drafts.current.delete('');
         setRef('');
         setDraft('');
-        setAnswers(old => {
-          const next = new Map(old);
-          next.delete('');
-          return next;
-        });
+        setSelectedKey('');
+        setPrevious('');
+        setFollowing(false);
         clearStatus();
       }
       function cancelRequest(job) {
@@ -3869,6 +3906,9 @@ const CLIENT_BUILD = 2026121201;
       useLayoutEffect(() => {
         loadedHash.current = null;
         drafts.current.clear();
+        setFollowing(false);
+        setSelectedKey('');
+        setPrevious('');
         clearStatus();
         setPhase('');
         setFull(null);
@@ -3912,6 +3952,8 @@ const CLIENT_BUILD = 2026121201;
             body: JSON.stringify({ ...ids, action: 'generate', requestId: job.requestId,
               ...(options.focusRef ? { focusRef: options.focusRef } : {}),
               ...(options.question ? { question: options.question } : {}),
+              ...(options.previousQuestion ? { previousQuestion: options.previousQuestion } : {}),
+              ...(options.detail ? { detail: true } : {}),
               ...(options.regenerate ? { regenerate: true } : {}), ...(options.withoutThinking ? { thinking: false } : {}) }),
           }) : await fetch(url + '?session=' + encodeURIComponent(ids.sessionId) + '&seq=' + ids.seq + '&presentation=explanation',
             { signal: job.abort.signal });
@@ -3926,10 +3968,17 @@ const CLIENT_BUILD = 2026121201;
             persistence: value.persistence, cached: value.cached, focusRef: value.focusRef, revision: job.requestId ?? value.generatedAt };
           if (scoped) {
             if (value.persistence !== 'temporary' || (value.focusRef ?? '') !== options.focusRef) throw Error('report-source-changed');
+            const key = answerKey(options);
+            setSelectedKey(key);
+            setFollowing(false);
+            setPrevious(options.previousQuestion ?? '');
+            drafts.current.delete(options.focusRef);
+            setDraft(options.question);
             setAnswers(old => {
               const next = new Map(old);
-              next.delete(options.focusRef);
-              next.set(options.focusRef, { ...answer, question: options.question });
+              next.delete(key);
+              next.set(key, { ...answer, key, focusRef: options.focusRef, question: options.question,
+                previousQuestion: options.previousQuestion, detail: options.detail });
               if (next.size > 8) next.delete(next.keys().next().value);
               return next;
             });
@@ -3959,7 +4008,9 @@ const CLIENT_BUILD = 2026121201;
       }, [active, source?.hash]);
       function request(options) {
         if (disabled || !source || !active || notice || pending.current) return;
-        const next = options ?? { hash: source.hash, focusRef: ref, question: draft.trim(),
+        if (!options && previous && !draft.trim()) return;
+        const next = options ?? { hash: source.hash, focusRef: ref, question: draft.trim(), previousQuestion: previous,
+          detail: temporary?.detail && temporary.question === draft.trim() && (temporary.previousQuestion ?? '') === previous,
           regenerate: !ref && !draft.trim() && !!full };
         try {
           if (localStorage.getItem(EXPLANATION_NOTICE_KEY) === readableLocalDate()) { void run(next); return; }
@@ -3972,14 +4023,27 @@ const CLIENT_BUILD = 2026121201;
         if (today) try { localStorage.setItem(EXPLANATION_NOTICE_KEY, readableLocalDate()); } catch { /* Ask again next time. */ }
         void run(notice);
       }
-      function edit(value) {
+      function edit(value, continuing = following) {
+        if (!continuing) setPrevious('');
         drafts.current.delete(ref);
         drafts.current.set(ref, value);
         if (drafts.current.size > 8) drafts.current.delete(drafts.current.keys().next().value);
         setDraft(value);
         clearStatus();
       }
+      function switchDetail() {
+        if (alternate) select(ref, alternate);
+        else if (temporary) request({ hash: source.hash, focusRef: ref, question: temporary.question,
+          previousQuestion: temporary.previousQuestion, detail: !temporary.detail });
+      }
+      function follow(up) {
+        if (!up) { select(ref, temporary); return; }
+        setPrevious(temporary.question);
+        setFollowing(true);
+        edit('', true);
+      }
       return { ref, select, resetFull, full, current, temporary, draft, setDraft: edit,
+        previous, following, follow, history, alternate, switchDetail,
         busy, phase, disabled, info, issue, retry, setInfo, notice, dismiss: () => setNotice(null), confirm, request,
         stop, dispose, refresh: () => run() };
     }
@@ -4012,10 +4076,12 @@ const CLIENT_BUILD = 2026121201;
       const passage = item => [explanationLabel(item), item.text, item.example && '举个例子　' + item.example,
         '依据　' + item.refs.map(id => '第 ' + id.slice(1) + ' 段').join('、')].filter(Boolean).join('\n');
       return ['通俗解释（模型生成，请对照原报告）', value.focusRef && '关注原文第 ' + value.focusRef.slice(1) + ' 段',
+        value.previousQuestion && '上一问　' + value.previousQuestion,
         value.question && '关注点　' + value.question, passage(result.summary),
         result.limits.length && '限制与风险', ...result.limits.map(passage),
         ...result.actions.map(passage), result.terms.length && '背景知识', ...result.terms.map(passage),
         result.questions.length && '再讲讲', ...result.questions.map(passage),
+        value.warnings?.some(note => note.code === 'explanation-uncertain') && '有些状态缺少明确依据，请核对原文。',
         removed && '部分说明未通过原文核对，已略过。',
         omitted.length && '还需核对原文　' + omitted.map(id => '第 ' + id.slice(1) + ' 段').join('、'),
       ].filter(Boolean).join('\n\n');
@@ -4038,6 +4104,11 @@ const CLIENT_BUILD = 2026121201;
       const blocks = React.useMemo(() => new Map(source.blocks.map(block => [block.id, block])), [source]);
       const selected = blocks.get(c.ref), result = c.current?.result, custom = !!c.draft.trim();
       const size = [...c.draft].length;
+      React.useEffect(() => {
+        if (!c.temporary) return;
+        const ask = root.current?.querySelector('.rr-ex-ask');
+        if (ask) ask.open = false;
+      }, [c.temporary?.revision]);
       const pick = id => {
         c.select(id);
         const content = root.current?.closest('.rr-content');
@@ -4055,7 +4126,9 @@ const CLIENT_BUILD = 2026121201;
         }
       }
       const removed = c.current?.warnings?.some(note => note.code === 'ungrounded-item-omitted');
-      const label = c.busy ? '正在解释…' : custom ? (c.current?.question === c.draft.trim() ? '重新回答' : '按关注点生成')
+      const changed = c.draft.trim() !== (c.current?.question ?? '') || c.previous !== (c.current?.previousQuestion ?? '');
+      const evidence = c.issue?.refs?.filter(id => blocks.has(id));
+      const label = c.busy ? '正在解释…' : c.following ? '发送追问' : !changed && c.temporary?.detail ? '重新生成详解' : custom ? (!changed ? '重新回答' : '按关注点生成')
         : selected ? (result ? '重新解释这段' : '生成本段解释') : c.full ? '重新生成通俗解释' : '生成通俗解释';
       const copy = async () => {
         try {
@@ -4071,36 +4144,66 @@ const CLIENT_BUILD = 2026121201;
               ...source.blocks.map((block, index) => h('option', { key: block.id, value: block.id }, explanationBlockLabel(block, index))))),
           selected || c.temporary || custom ? h('button', { type: 'button', disabled: c.busy,
             onClick: c.resetFull }, '回到整篇解释') : null),
+        c.history.length ? h('div', { className: 'rr-ex-row' },
+          h('label', { className: 'rr-ex-scope' }, '临时回看',
+            h('select', { 'aria-label': '临时回看', disabled: c.busy, value: c.temporary?.key ?? '',
+              onChange: event => {
+                const item = c.history.find(answer => answer.key === event.target.value);
+                if (item) c.select(item.focusRef, item);
+              } },
+              h('option', { value: '', disabled: true }, '选择最近的解读'),
+              ...c.history.map((item, i) => h('option', { key: item.key, value: item.key },
+                (i + 1) + ' · ' + (item.focusRef ? '第 ' + item.focusRef.slice(1) + ' 段' : '整篇')
+                + (item.detail ? ' · 详解' : ' · 简答') + (item.question ? ' · ' + item.question : '')
+                + (item.previousQuestion ? '（接着问 ' + item.previousQuestion + '）' : ''))))),
+          h('span', { className: 'rr-ex-muted' }, '最近 8 条，回看不调用模型')) : null,
         selected ? h('details', { key: c.ref, className: 'rr-ex-selected' },
           h('summary', null, '查看选中的原文 · 第 ' + c.ref.slice(1) + ' 段'),
           h('div', { className: 'rr-ex-text' }, selected.text.trim())) : null,
         h('details', { key: 'ask-' + c.ref, className: 'rr-ex-ask' },
           h('summary', null, '我更关心…', custom ? '（已填写）' : '（选填）'),
+          c.following ? h('div', { className: 'rr-ex-row' }, h('span', null, '只带上问题「' + c.previous + '」，不带回答。'),
+            h('button', { type: 'button', disabled: c.busy, onClick: () => c.follow(false) }, '取消追问')) : null,
           h('textarea', { 'aria-label': '解释关注点', rows: 2, value: c.draft, disabled: c.busy, 'aria-invalid': size > 400,
             placeholder: '例如，旧存档能直接用吗？请用日常例子讲讲。',
             onChange: event => c.setDraft(event.target.value) }),
           h('span', { className: 'rr-ex-muted' }, size > 400 ? '关注点超过 400 字，请缩短后生成。' : size + ' / 400 字')),
         h('div', { className: 'rr-ex-row rr-ex-generate' },
           h('span', { className: 'rr-ex-muted' }, c.phase === 'read' ? '正在读取已有解释…'
-            : selected || custom ? '将发送完整原文和已填关注点。临时解读仅在当前窗口保留。'
+            : selected || custom || c.previous ? '发送完整原文和关注点。默认独立简答，仅在当前窗口保留。'
               : result ? '展开无需再次调用模型。重新生成会替换整篇解释。'
                 : '用日常语言讲清结果、限制和你需要做的事。生成会调用一次报告阅读模型。'),
-          h('button', { type: 'button', 'data-primary': result ? undefined : '', disabled: c.disabled || size > 400, onClick: () => c.request() }, label)),
+          h('button', { type: 'button', 'data-primary': result ? undefined : '', disabled: c.disabled || size > 400 || (!!c.previous && !custom), onClick: () => c.request() }, label)),
+        evidence?.length ? h('section', { className: 'rr-ex-item', 'data-tone': 'limit' },
+          h('h3', null, '本次结论未通过核对，已略过。' + reportIssueExplanation(c.issue) + '请查看原文。'),
+          h(ExplanationEvidence, { refs: evidence, context })) : null,
         related.length ? h('section', { className: 'rr-ex-related' },
           h('h3', null, '整篇解释中已提到这段'), ...related.map((item, i) => h(ExplanationItem, {
             key: i, item, context, label: c.full.result.limits.includes(item) ? '需要留意' : undefined,
           }))) : null,
         result ? h('section', { key: c.ref + ':' + c.current.revision, 'aria-label': '本次解释' },
           h('div', { className: 'rr-ex-row rr-ex-result' },
-            h('h2', null, c.current.question ? '关于你的问题' : selected ? '这段在说什么' : '先说结果'),
+            h('h2', null, c.temporary?.detail ? '展开讲解' : c.current.question ? '关于你的问题' : selected ? '这段在说什么' : '先说结果'),
             h('button', { type: 'button', onClick: copy }, '复制解释')),
           c.current.question ? h('p', { className: 'rr-ex-question' }, c.current.question) : null,
-          c.draft.trim() !== (c.current.question ?? '') ? h('p', { className: 'rr-ex-muted' }, '关注点已修改，下方仍是上次的解释。') : null,
+          c.temporary?.previousQuestion ? h('p', { className: 'rr-ex-muted' }, '接着问「' + c.temporary.previousQuestion + '」') : null,
+          changed ? h('p', { className: 'rr-ex-muted' }, '关注点已修改，下方仍是上次的解释。') : null,
           h(ExplanationItem, { item: result.summary, context }),
+          c.temporary && !changed ? h('div', { className: 'rr-ex-row' },
+            h('button', { type: 'button', disabled: c.disabled, onClick: c.switchDetail },
+              (c.temporary.detail ? '回到简答' : '展开讲讲') + (c.alternate ? '（已生成）' : '（调用一次模型）')),
+            c.temporary.question ? h('button', { type: 'button', disabled: c.disabled, onClick: () => {
+              c.follow(true);
+              const ask = root.current.querySelector('.rr-ex-ask');
+              ask.open = true;
+              ask.querySelector('textarea').focus();
+            } }, '接着这句问') : null) : null,
           ...result.limits.map((item, i) => h(ExplanationItem, { key: 'limit' + i, item, context, label: '需要留意' })),
           ...result.actions.map((item, i) => h(ExplanationItem, { key: 'action' + i, item, context })),
           !result.actions.length && !removed && !omitted.length && !c.temporary
             ? h('p', { className: 'rr-ex-muted' }, '这次解释没有列出需要你操作的事项。') : null,
+          c.current.warnings?.some(note => note.code === 'explanation-uncertain')
+            ? h('p', { className:'rr-ex-item', 'data-tone':'limit' }, '有些状态缺少明确依据，请核对原文。') : null,
           removed ? h('p', { className: 'rr-ex-muted' }, '部分说明未通过原文核对，已略过。请查看完整原文。') : null,
           omitted.length ? h('details', { className: 'rr-ex-item', 'data-tone': 'limit' },
             h('summary', null, '另有 ' + omitted.length + ' 段可能包含条件、风险或待确认事项'),
@@ -4332,6 +4435,7 @@ const CLIENT_BUILD = 2026121201;
       if(/(?:refs?|reference|citation|evidence)/i.test(code))return'有内容缺少有效的原文依据，无法安全整理。请先查看原文，或手动重新生成一次。';
       if(/(?:number|literal|command|path|version|ground)/i.test(code))return'有数字、路径或命令无法与引用的原文对应。为避免改错技术内容，这次没有采用该结果。';
       if(/(?:length|long|limit|budget)/i.test(code))return'返回的内容超过阅读页的长度限制。原文没有被截断；可以尝试使用输出更简洁的模型。';
+      if(code==='explanation-status-change')return'这次解释中的数量、对象或结果和引用的原文不一致，保留了已有内容。';
       if(/(?:state|badge|status)/i.test(code))return'返回的验证状态无法从原文确认，这次没有把它当成已验证的结果。';
       if(/(?:unsafe|execut|script|html)/i.test(code))return'返回内容含有阅读页不支持的代码或界面指令，因此没有显示。原文仍可查看。';
       if(/(?:json|schema|format|field|type|duplicate|structure|template)/i.test(code))return'模型返回的结构没有完整匹配阅读页格式。这通常是输出格式问题，原文和已有结果没有改变。';
@@ -4489,7 +4593,7 @@ const CLIENT_BUILD = 2026121201;
         dialog.addEventListener('keydown',trap,true);return()=>dialog.removeEventListener('keydown',trap,true);},[]);
       return h(ActionDialog,{title:'生成前请留意',onClose},h('div',{ref:content},
         explanation?h(React.Fragment,null,
-          h('p',null,'本次会将完整原始报告'+(explanation.question?'和你填写的关注点':'')+'发给报告阅读模型，预计调用一次。'+(explanation.focusRef?'将重点解释第 '+explanation.focusRef.slice(1)+' 段，同时参考前后条件。':'')),
+          h('p',null,'本次会将完整原始报告'+(explanation.previousQuestion?'、上一问和当前问题':explanation.question?'和你填写的关注点':'')+'发给报告阅读模型，预计调用一次。'+(explanation.focusRef?'将重点解释第 '+explanation.focusRef.slice(1)+' 段，同时参考前后条件。':'')),
           h('p',null,explanation.focusRef||explanation.question?'本次解读只在当前阅读窗口保留。':'成功后将保存为本报告的整篇解释。','模型可能遗漏或误解信息，请对照原文核对。')):
           h('p',null,'顺畅稿由模型润色，不保证信息准确，也可能遗漏内容或改变原意。重要结论和操作条件，请对照原文核对。'),
         h('label',{style:{display:'flex',alignItems:'center',gap:8}},h('input',{type:'checkbox',checked:today,onChange:event=>setToday(event.target.checked)}),'今日不再提醒'),
@@ -5099,6 +5203,9 @@ const CLIENT_BUILD = 2026121201;
     // --- official assistant adapter -----------------------------------------
 
     const CHAT_SLOT = 'conversation.chat.node';
+    const REASONING_SLOT = 'conversation.chat.reasoning.body';
+    const TRANSLATION_OUTLET = 'persona-shell.reasoning.body';
+    const TRANSLATION_MODULE = '@deepseek-ai/dsh-experimental-client-ui-cot-translation';
     const CHILD_FACTORIES = {
       'conversation.chat.reasoning.body': 'conversation.chat.reasoning.content',
       'conversation.chat.message.images': 'conversation.images.content',
@@ -5106,10 +5213,10 @@ const CLIENT_BUILD = 2026121201;
     let chatRendererState = { status: 'disabled', reason: '' };
     const rendererListeners = new Set();
 
-    function setChatRendererState(status, reason = '') {
-      if (chatRendererState.status === status && chatRendererState.reason === reason) return;
-      chatRendererState = { status, reason };
-      reportDiagnostics({ chatRenderer: status, chatRendererReason: reason });
+    function setChatRendererState(status, reason = '', translated = false) {
+      if (chatRendererState.status === status && chatRendererState.reason === reason && chatRendererState.translated === translated) return;
+      chatRendererState = { status, reason, translated };
+      reportDiagnostics({ chatRenderer: status, chatRendererReason: reason, officialTranslation: translated });
       for (const listener of rendererListeners) listener();
     }
 
@@ -5139,12 +5246,24 @@ const CLIENT_BUILD = 2026121201;
         return reject('unsupported-assistant-children');
       }
       const children = [];
+      let translation;
       for (const key of childKeys) {
         const expectedName = key.endsWith('.images') ? 'MessageImages' : 'DefaultReasoningBody';
         const candidates = slots.entries(key);
         const winners = slots.entriesOfSlot(key);
-        const child = winners[0];
-        if (candidates.length !== 1 || winners.length !== 1 || child !== candidates[0]
+        if (winners.length !== 1 || winners[0] !== candidates[0]) return reject('child-slot-conflict');
+        // 0.3 installs a session-scoped translation UI ahead of the default.
+        // Keep all other overrides and ambiguous registries on the native path.
+        const winner = winners[0];
+        if (key === REASONING_SLOT && candidates.length === 2
+          && winner.module === TRANSLATION_MODULE && componentName(winner.component) === 'TranslationBody'
+          && isElementType(winner.component) && winner.locale === 'cotTranslation'
+          && (winner.options?.priority ?? 0) === 0 && typeof winner.inject === 'function'
+          && winner.children === undefined && winner.store === undefined && winner.select === undefined) {
+          translation = winner;
+        } else if (candidates.length !== 1) return reject('child-slot-conflict');
+        const child = candidates.at(-1);
+        if (!child
           || child.options?.priority !== 100
           || componentName(child.component) !== expectedName
           || child.inject !== undefined || child.children !== undefined || child.store !== undefined
@@ -5155,7 +5274,7 @@ const CLIENT_BUILD = 2026121201;
           || factory.children?.length > 0) return reject('official-factory-unavailable');
         children.push(child);
       }
-      return { ok: true, entry, children };
+      return { ok: true, entry, children, translation };
     }
 
     /** Only a display copy changes; the durable finalNode and other blocks stay shared. */
@@ -5170,21 +5289,30 @@ const CLIENT_BUILD = 2026121201;
     const childRendererCache = new WeakMap();
     const childAnchorStyle = { display: 'contents' };
 
-    /** Equivalent to the two official default adapters, without claiming their children. */
+    // Only the original AssistantNodeView owns the public child slots.
+    // For the official translation UI the registry assembles its own hooks,
+    // locale and peer-scoped request callback on a private session outlet.
     function renderOfficial(delegate, props, node = props.node) {
       if (typeof props.renderFactorySlot !== 'function') throw new Error('persona-shell: Factory renderer unavailable');
-      let renderSlot = childRendererCache.get(props.renderFactorySlot);
-      if (renderSlot === undefined) {
-        const renderFactorySlot = props.renderFactorySlot;
-        renderSlot = (key, owner) => {
+      const outlet = delegate.translation ? props.renderSlot : undefined;
+      if (delegate.translation && typeof outlet !== 'function') throw new Error('persona-shell: missing translation outlet');
+      const renderFactorySlot = props.renderFactorySlot;
+      const binding = outlet ?? renderFactorySlot;
+      let cached = childRendererCache.get(binding);
+      if (cached?.factory !== renderFactorySlot || cached.outlet !== outlet) {
+        const renderSlot = (key, owner) => {
           if (!Object.hasOwn(CHILD_FACTORIES, key)) throw new Error('persona-shell: unsupported official child');
           // Preserve the default outlet's addressable, layout-neutral anchor;
           // themes may select it even though we cannot borrow its authorization.
-          return h('div', { 'data-slot': key, style: childAnchorStyle }, renderFactorySlot(CHILD_FACTORIES[key], owner));
+          const content = outlet && key === REASONING_SLOT
+            ? outlet(TRANSLATION_OUTLET, owner)
+            : renderFactorySlot(CHILD_FACTORIES[key], owner);
+          return h('div', { 'data-slot': key, style: childAnchorStyle }, content);
         };
-        childRendererCache.set(renderFactorySlot, renderSlot);
+        cached = { factory: renderFactorySlot, outlet, renderSlot };
+        childRendererCache.set(binding, cached);
       }
-      return h(delegate.entry.component, { ...props, node, renderSlot });
+      return h(delegate.entry.component, { ...props, node, renderSlot: cached.renderSlot });
     }
 
     /** Chat owns its own locale seat; missing shell copy must not display a key. */
@@ -5387,7 +5515,13 @@ const CLIENT_BUILD = 2026121201;
     }
 
     /** Read-only snapshots in a body portal; the live assistant is never moved. */
-    function ComparisonDialog({ original, persona, onClose, t }) {
+    function ComparisonDialog({ original, persona, location, onClose, t }) {
+      const renderSide = (side, text) => {
+        if (!location) return renderMarkdown(text);
+        const [start, end] = location[side];
+        return h('div', { style: { whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' } },
+          text.slice(0, start), h('mark', null, text.slice(start, end)), text.slice(end));
+      };
       const [active, setActive] = React.useState('original');
       const [narrow, setNarrow] = React.useState(false);
       const surfaceRef = React.useRef(null);
@@ -5396,7 +5530,7 @@ const CLIENT_BUILD = 2026121201;
       const personaRef = React.useRef(null);
       const originalTabRef = React.useRef(null);
       const personaTabRef = React.useRef(null);
-      const positions = React.useRef({ original: 0, persona: 0 });
+      const positions = React.useRef({});
       const idRef = React.useRef(null);
       if (idRef.current === null) idRef.current = `persona-shell-comparison-${++nextComparisonId}`;
       const id = idRef.current;
@@ -5416,7 +5550,10 @@ const CLIENT_BUILD = 2026121201;
       }, []);
       useLayoutEffect(() => {
         for (const [side, ref] of [['original', originalRef], ['persona', personaRef]]) {
-          if (!narrow || active === side) ref.current.scrollTop = positions.current[side];
+          if (narrow && active !== side) continue;
+          const pane = ref.current, mark = location && pane.querySelector('mark');
+          const top = mark ? mark.getBoundingClientRect().top - pane.getBoundingClientRect().top + pane.scrollTop - pane.clientHeight / 3 : 0;
+          pane.scrollTop = positions.current[side] ?? Math.max(0, top);
         }
       }, [active, narrow]);
       const title = t?.('shell.compareTitle') ?? '原文对照';
@@ -5454,7 +5591,7 @@ const CLIENT_BUILD = 2026121201;
             h('div', { ref, className: 'persona-shell-comparison-scroll', 'data-comparison-side': side,
               tabIndex: 0, role: 'region', 'aria-label': labels[side],
               onScroll: (event) => { if (!narrow || active === side) positions.current[side] = event.currentTarget.scrollTop; },
-            }, renderMarkdown(text)),
+            }, renderSide(side, text)),
             )),
           ),
           h(FloatingWindowHandles,{controls:floating,label:title}),
@@ -5572,13 +5709,17 @@ const CLIENT_BUILD = 2026121201;
         h('span', { className: 'dsh-persona-precision-verdict' }, label),
         h('button', {
           type: 'button', className: 'dsh-persona-precision-compare',
-          onClick: onCompare,
+          onClick: () => onCompare(),
         }, '对照原文')),
       h('details', { className: 'dsh-persona-precision-details', open: precision.verdict === 'mismatch' ? true : undefined },
         h('summary', null, precision.issues.length > 0 ? `查看审查明细（${precision.issues.length} 项提示）` : '查看审查明细'),
         h('p', { className: 'dsh-persona-precision-summary' }, precision.summary),
         precision.issues.length > 0
-          ? h('ul', { className: 'dsh-persona-precision-issues' }, ...precision.issues.map((item, index) => h('li', { key: index }, item)))
+          ? h('ul', { className: 'dsh-persona-precision-issues' }, ...precision.issues.map((item, index) => {
+            const location = precision.locations?.find?.(row => row.index === index);
+            return h('li', { key: index }, item, ' ', h('button', { type: 'button', style: toggleStyle,
+              onClick: () => onCompare(location) }, location ? '定位差异' : '查看整段对照'));
+          }))
           : null,
         precision.selfReference
           ? h('p', { className: 'dsh-persona-precision-note' }, '严格转述提示：转述者可能使用了自称，建议核对原文归属。')
@@ -6088,11 +6229,16 @@ const CLIENT_BUILD = 2026121201;
             onDismiss: dismissPrecision,
           }) : null,
         readingError?h('small',{role:'status',style:{display:'block',color:'var(--dsw-alias-label-secondary)'}},readingError):null,
+        hasPrecisionReview && row.precision.verdict === 'mismatch'
+          ? h('button', { type: 'button', style: { ...toggleStyle, marginBlock: '6px', whiteSpace: 'normal',
+            color: 'var(--dsw-alias-label-warning,inherit)', fontWeight: 600 },
+            onClick: () => setComparison({ key, original: textBlocks[0].text, persona: row.text, location: row.precision.locations?.[0] }) },
+          '语义审查发现差异，点此核对') : null,
         report,
         hasPrecisionReview
           ? h(PrecisionReviewCard, {
             precision: row.precision,
-            onCompare: () => setComparison({ key, original: textBlocks[0].text, persona: row.text }),
+            onCompare: location => setComparison({ key, original: textBlocks[0].text, persona: row.text, location }),
           }) : null,
         ready && row.final !== true && state?.settings?.processToolUsage === true
           && state?.settings?.includeToolSteps !== false && typeof row.processNote === 'string'
@@ -6108,7 +6254,7 @@ const CLIENT_BUILD = 2026121201;
           ? h(ReviewHint, { key: `${key}:${row.review.sourceHash}:${row.review.targetHash}`, original, review: row.review, t, renderOriginal })
           : null,
         showHeader && ready && comparisonOpen ? h(ComparisonDialog, { original: comparison.original,
-          persona: comparison.persona, t, onClose: () => setComparison(undefined) }) : null,
+          persona: comparison.persona, location: comparison.location, t, onClose: () => setComparison(undefined) }) : null,
         eligible && feedbackOpen?.key===key ? h(ReportFeedback, { key, sessionId,showResult:!allowed,
           row:row??{...feedbackOpen.row,canRetry:false,retryUnavailableReason:'source-unavailable'},onClose: () => setFeedbackOpen(false) }) : null,
         showHeader && row.feedbackError && !showPrecisionBanner ? h('small', { role: 'status', style: { display: 'block', color: 'var(--dsw-alias-label-secondary)' } }, row.feedbackError) : null,
@@ -6662,7 +6808,7 @@ const CLIENT_BUILD = 2026121201;
 
     const discussionLabels={discussing:'讨论中',proposal:'候选方案',confirmed:'已确定',deferred:'已搁置',rejected:'已否定'};
     const assignmentLabels={respond:'先回应用户',complement:'承接并补充',contribute:'旁听补充', 'answer-peer':'回应同伴'};
-    function RoomDiscussionPanel({data,busy,saving,change}){
+    function RoomDiscussionPanel({data,busy,saving,change,inline=false,seed}){
       const [editor,setEditor]=React.useState(null),[removeId,setRemoveId]=React.useState(null);
       const board=data.discussion??{revision:0,entries:[],canUndo:false},choices=data.discussionChoices??[],locked=busy||saving;
       const key=ref=>ref?JSON.stringify(ref):'';
@@ -6677,6 +6823,13 @@ const CLIENT_BUILD = 2026121201;
         setRemoveId(null);setEditor({action:'add',requestId:chatNonce(),title:quote?short(quote.text,80):'',status:quote?.author.role==='assistant'?'proposal':'discussing',source:quote?.ref??null,evidence:null});};
       const edit=item=>{setRemoveId(null);setEditor({action:'update',id:item.id,version:item.version,title:item.title,status:item.status,
         source:item.source.ref,evidence:item.available?item.evidence?.ref??null:null});};
+      const initial=choices.find(q=>key(q.ref)===key(seed));
+      const existing=seed&&board.entries.find(item=>item.inScope&&key(item.source?.ref)===key(seed));
+      React.useEffect(()=>{
+        if(!seed||!initial)return;
+        if(existing)edit(existing);
+        else setEditor({action:'add',requestId:chatNonce(),title:short(initial.text,80),status:'proposal',source:initial.ref,evidence:null});
+      },[seed]);
       const update=value=>setEditor(old=>({...old,...value}));
       const submit=async event=>{event.preventDefault();if(locked||!editor||!source||!editor.title.trim()||(terminal&&!evidence))return;
         const saved=await change(editor);if(saved)setEditor(null);};
@@ -6684,8 +6837,10 @@ const CLIENT_BUILD = 2026121201;
         :h('p',{style:hintStyle},'原话已更改、超出保留范围或来源已变，不恢复旧内容。'));
       return h('section',{'aria-label':'房间讨论状态',className:'dsh-persona-room-discussion'},
         h('style',null,`.dsh-persona-room-discussion{margin:14px 0;min-width:0}.dsh-persona-room-discussion>details{border:1px solid var(--dsh-persona-border);border-radius:10px;overflow:hidden}.dsh-persona-room-discussion>details>summary{padding:11px 12px;font-weight:600}.dsh-persona-room-discussion-body{padding:0 12px 12px}.dsh-persona-room-discussion-toolbar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:10px 0}.dsh-persona-room-discussion-toolbar button{font-size:12px}.dsh-persona-room-discussion-row{border-top:1px solid var(--dsh-persona-border);padding:11px 0;min-width:0}.dsh-persona-room-discussion-heading{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}.dsh-persona-room-discussion-heading strong{font-size:13px;overflow-wrap:anywhere}.dsh-persona-discussion-badge{font-size:11px;white-space:nowrap;border-radius:5px;padding:2px 6px;background:var(--dsh-persona-soft);color:var(--dsh-persona-muted)}.dsh-persona-discussion-badge[data-state=confirmed]{color:var(--dsh-persona-accent)}.dsh-persona-room-discussion-editor{padding:12px;border:1px solid var(--dsh-persona-border);border-radius:8px;background:var(--dsh-persona-soft);margin:10px 0}.dsh-persona-room-discussion-editor label{display:flex;flex-direction:column;gap:5px;margin-bottom:12px;font-size:12px}.dsh-persona-room-discussion-editor :is(input,select){min-width:0;width:100%;box-sizing:border-box}.dsh-persona-room-discussion-editor p{font-size:12px;margin:7px 0}.dsh-persona-room-discussion-editor button{font-size:12px}.dsh-persona-room-discussion-counts{display:flex;gap:7px;flex-wrap:wrap;font-size:11px;color:var(--dsh-persona-muted);margin:8px 0}.dsh-persona-room-discussion-counts span{padding:2px 6px;background:var(--dsh-persona-soft);border-radius:5px}`),
-        h('details',null,h('summary',null,'房间讨论 · '+board.entries.length),h('div',{className:'dsh-persona-room-discussion-body'},
+        h('details',{open:inline?true:undefined},h('summary',null,'房间讨论 · '+board.entries.length),h('div',{className:'dsh-persona-room-discussion-body'},
           h('p',{style:hintStyle},'从本房间原话整理话题与决定。只用于这里的讨论，不写入长期记忆，也不代表工作已经完成。'),
+          seed&&!initial?h('p',{role:'status'},'这句话已不在当前可选范围，请重新选择原话。'):null,
+          existing&&editor?h('p',{style:hintStyle},'这句已经整理过，可以直接更正。'):null,
           board.entries.length?h('div',{className:'dsh-persona-room-discussion-counts','aria-label':'房间讨论状态概览'},...Object.entries(discussionLabels).map(([state,text])=>{
             const count=board.entries.filter(e=>e.status===state).length;return count?h('span',{key:state},text+' '+count):null;})):h('p',{style:hintStyle},'还没有整理过的话题。可以选一句原话，留作本房间的讨论依据。'),
           h('div',{className:'dsh-persona-room-discussion-toolbar'},h('button',{type:'button',style:toggleStyle,disabled:locked||!!editor||!choices.length||board.entries.length>=16,onClick:openAdd},'新增讨论条目'),
@@ -6717,7 +6872,7 @@ const CLIENT_BUILD = 2026121201;
           h('p',{style:hintStyle},'保存、更正或撤销会停止本房间尚未完成的旧回复。其他房间不受影响；最多 16 项，最近 10 次修改可撤销。'))));
     }
 
-    function RoomReferencesPanel({visible}){
+    function RoomReferencesPanel({visible,inline,onClose,onSaved}){
       const [expanded,setExpanded]=React.useState(false),[data,setData]=React.useState(null),[busy,setBusy]=React.useState(false),[saving,setSaving]=React.useState(false);
       const [info,setInfo]=React.useState(''),[roomId,setRoomId]=React.useState(''),[recordId,setRecordId]=React.useState('');
       const [retracting,setRetracting]=React.useState(null);
@@ -6738,7 +6893,7 @@ const CLIENT_BUILD = 2026121201;
         finally{if(token===own.token)setBusy(false);}
       };
       React.useEffect(()=>{
-        if(visible&&expanded)void load();
+        if(visible&&(expanded||inline))void load(inline?.roomId);
         return()=>{current.current.token++;current.current.abort?.abort();current.current.writing=0;setBusy(false);setSaving(false);};
       },[visible,expanded]);
       const change=async(ref,excluded)=>{
@@ -6766,9 +6921,9 @@ const CLIENT_BUILD = 2026121201;
         if(busy||saving||current.current.writing||!data?.room)return false;const own=current.current,token=++own.token,abort=new AbortController();own.abort?.abort();own.abort=abort;own.writing=token;
         setSaving(true);setInfo('');
         try{const response=await fetch(ROUTE+'/chat-discussion',{method:'POST',headers:{'content-type':'application/json'},signal:abort.signal,
-          body:JSON.stringify({...body,roomId:data.room.id,epoch:data.epoch,discussionRevision:data.discussion?.revision??0})});
+          body:JSON.stringify({...body,roomId:data.room.id,epoch:data.epoch,scopeKey:data.scopeKey,referenceRevision:data.referenceRevision,discussionRevision:data.discussion?.revision??0})});
           const value=await response.json();if(!response.ok)throw Object.assign(Error(value.error),{status:response.status});
-          if(token===own.token&&!abort.signal.aborted){accept(value);setInfo(body.action==='undo'?'已撤销最近一次讨论状态修改。':'房间讨论已保存，原聊天与长期记忆保持各自范围。');return true;}
+          if(token===own.token&&!abort.signal.aborted){accept(value);onSaved?.();setInfo(body.action==='undo'?'已撤销最近一次讨论状态修改。':'房间讨论已保存，原聊天与长期记忆保持各自范围。');return true;}
         }catch(error){if(token===own.token&&!abort.signal.aborted)setInfo(error.status===409?'房间讨论已变化，请刷新核对后再保存。编辑草稿仍保留。'
           :error.message==='chat-discussion-evidence-required'?'请选能够支持这项状态的用户原话；角色方案需要之后的用户确认。编辑仍保留。'
           :error.message==='chat-quote-unavailable'?'原话依据已经改变，请刷新核对或取消后重新选择。编辑仍保留。'
@@ -6777,6 +6932,15 @@ const CLIENT_BUILD = 2026121201;
           :'暂时无法确认保存结果，请刷新核对后重试。编辑草稿仍保留。');}
         finally{if(own.writing===token)own.writing=0;if(token===own.token)setSaving(false);}return false;
       };
+      if(inline){
+        const matches=data?.room?.id===inline.roomId&&data.scopeKey===inline.scopeKey;
+        return h('section',{className:'dsh-chat-discussion','aria-label':'整理房间讨论'},
+          h('div',{className:'dsh-chat-discussion-head'},
+            h('strong',null,'讨论'),h('button',{type:'button',disabled:busy||saving,onClick:()=>void load(inline.roomId)},'刷新依据'),
+            h('button',{type:'button',disabled:saving,onClick:onClose},'收起讨论')),
+          busy||info||data&&!matches?h('p',{role:'status'},busy?'正在读取原话…':info||'房间或来源已变化，请重新打开讨论。'):null,
+          matches?h(RoomDiscussionPanel,{data,busy,saving,change:changeDiscussion,inline:true,seed:inline.ref}):null);
+      }
       const record=data?.records?.find(r=>r.id===recordId),sent=record?.sentAt!==null&&record?.sentAt!==undefined;
       const selection=record?.coordination&&typeof record.coordination==='object'?record.coordination:null;
       const workChoice={required:'按需参考工作', 'not-needed':'这轮不带工作参考',unclear:'暂不判断为工作请求'};
@@ -7345,8 +7509,12 @@ const CLIENT_BUILD = 2026121201;
       const [sourceDraft, setSourceDraft] = React.useState(null), [result, setResult] = React.useState(null);
       const [busy, setBusy] = React.useState(false), [error, setError] = React.useState('');
       const pending = React.useRef(null), { samples, maxChars } = personaTrialDefaults();
-      const useCustom = mode !== 'chat' && custom;
-      const original = sourceDraft ?? samples[mode], length = [...original].length;
+      const [pinned, setPinned] = React.useState(null);
+      const [chatDraft, setChatDraft] = React.useState(null), [chatCustom, setChatCustom] = React.useState(false);
+      const chat = mode === 'chat', useCustom = chat ? chatCustom : custom;
+      const inputLabel = chat ? '试说消息' : '试说原文';
+      const original = (useCustom ? (chat ? chatDraft : sourceDraft) : null) ?? samples[mode], length = [...original].length;
+      const sameInput = pinned?.mode === mode && pinned.original === original;
       const invalid = useCustom && (!original.trim() || length > maxChars);
       React.useEffect(() => () => pending.current?.abort(), []);
       function clearTrial() {
@@ -7367,7 +7535,7 @@ const CLIENT_BUILD = 2026121201;
             body: JSON.stringify({ action: 'preview', personaId, mode, pack: draft.pack, ...(useCustom ? {original} : {}) }) });
           if (!res.ok) throw Error();
           const value = await res.json();
-          if (!abort.signal.aborted) setResult(value);
+          if (!abort.signal.aborted) setResult({ ...value, mode });
         } catch {
           if (!abort.signal.aborted) setError('试说未完成，请核对草稿和模型后重试。');
         } finally {
@@ -7375,17 +7543,40 @@ const CLIENT_BUILD = 2026121201;
         }
       }
       const proseStyle = { whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' };
+      function display(value, label) {
+        const noChatText = value.mode === 'chat' && value.fallback === 'no-prose';
+        return h('section', { 'aria-label': label, style: { minWidth: 0, padding: '10px', border: '1px solid var(--dsh-persona-border)', borderRadius: '8px' } },
+          h('strong', null, label),
+          h('div', { style: hintStyle }, ({ report: '工作汇报', strict: '严格转述', chat: '日常闲聊' })[value.mode],
+            typeof value.model === 'string' ? ' · ' + value.model : ''),
+          h('blockquote', { style: { ...proseStyle, margin: '8px 0', color: 'var(--dsh-persona-muted)' } }, value.original),
+          noChatText ? h('p', { role: 'status' }, '请在链接或代码之外补一句想聊的话。这次没有调用模型。')
+            : h('p', { style: proseStyle }, value.text),
+          value.fallback && !noChatText ? h('p', null, reportFallbackReason({ status: 'skipped', reason: value.fallback })) : null,
+          value.reasons?.length ? h('p', null, '建议核对措辞 · ' + value.reasons.map(reason => REVIEW_REASON_LABELS[reason] ?? '表达有变化').join('、')) : null);
+      }
       return h('fieldset',null,h('legend',null,'试说一句'),h('label',{style:fieldStyle},'样板',h('select',{style:inputStyle,value:mode,onChange:e=>{clearTrial();setMode(e.target.value);}},
         h('option',{value:'report'},'工作汇报'),h('option',{value:'strict'},'严格转述'),h('option',{value:'chat'},'日常闲聊'))),
-        mode !== 'chat' ? h('label', {style:toggleRowStyle, onMouseDown:e=>e.preventDefault()}, h('input', {type:'checkbox', checked:custom,
-          onChange:e=>{clearTrial();setCustom(e.target.checked);}}), '使用自定义原文') : null,
-        useCustom ? h('label', {style:fieldStyle}, '试说原文', h('textarea', {style:inputStyle, rows:5, value:original,
-          'aria-label':'试说原文', 'aria-invalid':invalid, onChange:e=>{clearTrial();setSourceDraft(e.target.value);}}),
-        h('small', {style:hintStyle}, !original.trim() ? '请输入试说原文，不能只有空白。' : length > maxChars ? `原文超过 ${maxChars} 字，请缩短后试说。` : `${length} / ${maxChars} 字`)) : null,
+        h('label', {style:toggleRowStyle, onMouseDown:e=>e.preventDefault()}, h('input', {type:'checkbox', checked:useCustom,
+          onChange:e=>{clearTrial();(chat ? setChatCustom : setCustom)(e.target.checked);}}), chat ? '自填聊天消息' : '使用自定义原文'),
+        chat ? h('small', {style:hintStyle}, '仅使用这张卡和本句消息，不读取真实聊天与记忆。') : null,
+        useCustom ? h('label', {style:fieldStyle}, inputLabel, h('textarea', {style:inputStyle, rows:chat?2:5, value:original,
+          'aria-label':inputLabel, 'aria-invalid':invalid, onChange:e=>{clearTrial();(chat ? setChatDraft : setSourceDraft)(e.target.value);}}),
+        h('small', {style:hintStyle}, !original.trim() ? `请输入${inputLabel}，不能只有空白。` : length > maxChars ? `${inputLabel}超过 ${maxChars} 字，请缩短后试说。` : `${length} / ${maxChars} 字`)) : null,
         h('button',{type:'button',style:toggleStyle,disabled:busy || invalid,onMouseDown:e=>e.preventDefault(),onClick:run},busy?'正在试说…':'试说一句'),
-        result?h('div',{'aria-live':'polite'},h('blockquote',{style:proseStyle},result.original),h('p',{style:proseStyle},result.text),
-          result.fallback?h('p',null,reportFallbackReason({status:'skipped',reason:result.fallback})):null,
-          result.reasons?.length?h('p',null,'建议核对措辞 · '+result.reasons.map(reason=>REVIEW_REASON_LABELS[reason]??'表达有变化').join('、')):null):null,
+        result && !result.fallback && result !== pinned ? h('button', { type:'button', style:toggleStyle, onClick:()=>setPinned(result) },
+          pinned ? '用本次替换对照' : '保留作对照') : null,
+        pinned ? h('button', { type:'button', style:toggleStyle, onClick:()=>setPinned(null) }, '清除对照') : null,
+        pinned ? h('p', { style:hintStyle }, sameInput ? '已保留对照。修改人格后再试说同一句，切卡或关闭后清空。' : '样板或输入已更改，两次结果使用的条件不同。') : null,
+        pinned && !sameInput ? h('button', { type:'button', style:toggleStyle, onClick:()=>{
+          clearTrial(); setMode(pinned.mode);
+          (pinned.mode === 'chat' ? setChatCustom : setCustom)(true);
+          (pinned.mode === 'chat' ? setChatDraft : setSourceDraft)(pinned.original);
+        } }, '恢复对照原句') : null,
+        pinned || result ? h('div', { 'aria-live':'polite', style:{ display:'grid', gap:'8px',
+          gridTemplateColumns:'repeat(auto-fit,minmax(min(100%,220px),1fr))', marginTop:'8px' } },
+          pinned ? display(pinned, '保留的试说') : null,
+          result && result !== pinned ? display(result, '本次试说') : null) : null,
         error?h('p',{role:'status'},error):null);
     }
 
@@ -8753,15 +8944,15 @@ const CLIENT_BUILD = 2026121201;
         // Keep the official entry (and its child declarations) live. Our entry
         // borrows its inject/locale contract, not its exclusive child ownership.
         let releaseChat = undefined;
+        let releaseTranslation;
         let chatComponent;
         let chatDelegate;
         let rendererFailed = false;
         const rendererSubscriptions = [];
         const releaseChatSlot = () => {
-          const release = releaseChat;
-          releaseChat = undefined;
-          chatDelegate = undefined;
-          if (release !== undefined) release();
+          const release = releaseChat, withdraw = releaseTranslation;
+          releaseChat = releaseTranslation = chatDelegate = undefined;
+          try { withdraw?.(); } finally { release?.(); }
         };
         refreshChatTakeover = (recover = false) => {
           if (stopped) return;
@@ -8784,16 +8975,21 @@ const CLIENT_BUILD = 2026121201;
               setChatRendererState('incompatible', delegate.reason);
               return;
             }
-            if (chatDelegate?.entry === delegate.entry
+            if (chatDelegate?.entry === delegate.entry && chatDelegate.translation === delegate.translation
               && chatDelegate.children.every((entry, index) => entry === delegate.children[index])) return;
             releaseChatSlot();
             chatComponent = function PersonaDelegate(props) { return h(PersonaStep, { ...props, delegate }); };
             releaseChat = ctx.slots.register({
               name: CHAT_SLOT, key: 'assistant-step', priority: -1,
               locale: delegate.entry.locale, inject: delegate.entry.inject,
+              ...(delegate.translation ? { children: { [TRANSLATION_OUTLET]: { kind: 'single', scope: 'session' } } } : {}),
             }, chatComponent);
+            if (delegate.translation) {
+              const { locale, inject, component } = delegate.translation;
+              releaseTranslation = ctx.slots.register({ name: TRANSLATION_OUTLET, locale, inject }, component);
+            }
             chatDelegate = delegate;
-            setChatRendererState('delegated');
+            setChatRendererState('delegated', '', !!delegate.translation);
           } catch {
             releaseChatSlot();
             rendererFailed = true;
@@ -8828,7 +9024,8 @@ const CLIENT_BUILD = 2026121201;
             const ownCrash = key === CHAT_SLOT && entry.component === chatComponent;
             const factoryCrash = releaseChat !== undefined && Object.values(CHILD_FACTORIES)
               .some((name) => key === `factory:${name}`);
-            if (!ownCrash && !factoryCrash) return;
+            const translationCrash = key === TRANSLATION_OUTLET && releaseTranslation !== undefined;
+            if (!ownCrash && !factoryCrash && !translationCrash) return;
             rendererFailed = true;
             // Leave the failing render/commit before releasing its entry. Do
             // not repeatedly reinstall a component the host just abdicated.
@@ -8988,7 +9185,7 @@ const CLIENT_BUILD = 2026121201;
         if (typeof ctx.inject === 'function') ctx.inject(['remote', 'remote.account'], (owner) => {
           const remote = owner.get('remote');
           if (typeof remote?.account?.getProfile !== 'function' || typeof remote?.account?.getState !== 'function') return;
-          const release = accountAvatarSource.bind(remote, () => ({ version: 'dsh-persona-shell/0.5.7',
+          const release = accountAvatarSource.bind(remote, () => ({ version: 'dsh-persona-shell/0.5.8',
             locale: typeof navigator !== 'undefined' ? navigator.language : 'zh-CN', timezoneOffsetSeconds: -new Date().getTimezoneOffset() * 60 }));
           owner.effect(() => release);
           if (typeof owner.on === 'function') owner.on('connection/reset', () => { void accountAvatarSource.refresh(); });

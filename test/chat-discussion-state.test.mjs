@@ -203,6 +203,10 @@ test('settings rejects forged, foreign and premature confirmation evidence witho
   const source = actualAssistantRef(a, original, sourceTurn), sameTurn = actualUserRef(a, original, 'same');
   const assistantEvidence = actualAssistantRef(a, latest, latest.room.turns.at(-1));
   const before = f.calls.length;
+  for (const stale of [{scopeKey:'stale-room-scope'}, {referenceRevision:-1}]) {
+    const conflict=await update(f,a,{action:'add',requestId:'stale',title:'旧页面操作',status:'proposal',source,...stale});
+    assert.equal(conflict.status,409);
+  }
   for (const evidence of [sameTurn, assistantEvidence, actualUserRef(b, foreign, 'same'), { ...actualUserRef(a, latest, 'confirmed'), generation: latest.room.generation + 1 }]) {
     const r = await update(f, a, { action: 'add', requestId: 'bad', title: '不应确认', status: 'confirmed', source, evidence });
     assert.equal(r.status, 400); assert.equal((await references(f, a)).discussion.entries.length, 0);
