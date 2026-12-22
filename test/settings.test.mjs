@@ -169,7 +169,7 @@ async function mount(t, host = makeHost()) {
   let timerId = 0;
   let definition;
   vm.runInNewContext(source, {
-    window: { __ModuleLoader__: { load(value) { definition = value; } } },
+    window: { Notification: host.Notification, __ModuleLoader__: { load(value) { definition = value; } } },
     setTimeout(fn) { const id = ++timerId; timers.set(id, fn); return id; },
     clearTimeout(id) { timers.delete(id); },
     fetch: host.fetch, console, URLSearchParams, AbortController,
@@ -215,6 +215,39 @@ async function mount(t, host = makeHost()) {
   const name = () => nodes(render()).find((node) => node.props.placeholder === '给这个预设起个名字');
   return { host, module, render, field, checkbox, button, presetButton, prompt, name, text: () => text(render()) };
 }
+
+test('completion toggle requests permission only on opt-in and saves separately from quiet progress', async t => {
+  const host = makeHost(); let asked = 0;
+  const permission = deferred();
+  host.Notification = class {
+    static permission = 'default';
+    static async requestPermission() { asked++; return this.permission = await permission.promise; }
+  };
+  const ui = await mount(t, host);
+  const toggle = () => ui.checkbox('人格化任务完成通知').props;
+  assert.equal(toggle().checked, false);
+  assert.equal(asked, 0);
+  const enabling = toggle().onChange({ target: { checked: true } });
+  assert.equal(toggle().disabled, true);
+  assert.deepEqual(host.settingsCalls, []);
+  permission.resolve('granted');
+  await enabling;
+  assert.equal(toggle().checked, true);
+  assert.equal(toggle().disabled, false);
+  host.Notification.permission = 'denied';
+  await toggle().onChange({ target: { checked: false } });
+  assert.equal(toggle().checked, false);
+  await toggle().onChange({ target: { checked: true } });
+  assert.match(ui.text(), /未获通知权限/);
+  assert.equal(asked, 1);
+  assert.deepEqual(host.settingsCalls, [{ completionNotifications: true }, { completionNotifications: false }]);
+});
+
+test('unsupported clients explain why completion notifications are unavailable', async t => {
+  const ui = await mount(t);
+  assert.equal(ui.checkbox('人格化任务完成通知').props.disabled, true);
+  assert.match(ui.text(), /当前客户端不支持系统通知/);
+});
 
 test('model catalogues wait for visible selectors and abort a provider superseded in flight', async (t) => {
   const host = makeHost(), requests = [], originalFetch = host.fetch;
@@ -317,7 +350,9 @@ test('fallback explanations stay on demand and never expose arbitrary provider e
   const { reportFallbackReason } = catalogueFixture(t).module.__testing;
   assert.equal(reportFallbackReason({ status: 'ready', reason: 'source-worker-change' }), '');
   assert.equal(reportFallbackReason({ status: 'pending' }), '');
-  assert.match(reportFallbackReason({ status: 'skipped', reason: 'source-quantity-change' }), /现有检查/);
+  assert.match(reportFallbackReason({ status: 'skipped', reason: 'source-quantity-change' }), /数字或数量/);
+  assert.doesNotMatch(reportFallbackReason({ status: 'skipped', reason: 'source-quantity-change' }), /重新转述/);
+  assert.match(reportFallbackReason({ status: 'skipped', reason: 'source-quantity-attribution', canRetry:true }), /对象或结果.*保留原文数字/);
   assert.match(reportFallbackReason({ status: 'skipped', reason: 'dropped-marker' }), /技术内容/);
   assert.match(reportFallbackReason({ status: 'failed', reason: 'timeout' }), /时限/);
   assert.doesNotMatch(reportFallbackReason({ status: 'failed', reason: 'PRIVATE_PROVIDER_TOKEN_ERROR' }), /PRIVATE|TOKEN/);
@@ -615,4 +650,13 @@ test('late initial preset list cannot undo the selection returned by saving a ge
   assert.ok(nodes(ui.render()).some((node) => node.props.key === 'generated' && node.props['data-active'] === true));
   assert.ok(nodes(ui.render()).some((node) => node.props.key === 'generated'));
   assert.equal(ui.field('身份').props.value, '生成的身份');
+});
+
+test('an already enabled Host can grant local notification permission without a global write', async t=>{
+  const host=makeHost();host.settings.completionNotifications=true;let asked=0;
+  host.Notification=class {static permission='default';static async requestPermission(){asked++;return this.permission='granted';}};
+  const ui=await mount(t,host);
+  assert.equal(asked,0);assert.equal(ui.checkbox('人格化任务完成通知').props.checked,true);
+  await ui.button('允许本机通知').props.onClick();assert.equal(asked,1);
+  assert.doesNotMatch(ui.text(),/允许本机通知/);assert.deepEqual(host.settingsCalls,[]);
 });

@@ -10,8 +10,8 @@ import { personaTrialDefaults } from '../lib/persona-trial-defaults.js';
 
 const file = new URL('../client.js', import.meta.url);
 const PARTS = [
-  'shell-head.js.part', 'state-sync.js', 'session-controls.js', 'floating.js',
-  'chat-state.js', 'chat-window.js', 'report-explanation.js', 'report-reader.js', 'report-overlay.js',
+  'shell-head.js.part', 'state-sync.js', 'completion-notifications.js', 'session-controls.js', 'floating.js',
+  'chat-state.js', 'chat-window.js', 'report-speech.js', 'report-explanation.js', 'report-compare.js', 'report-search.js', 'report-native.js', 'report-reader.js', 'report-overlay.js',
   'settings.js', 'shell-mount.js.part',
 ];
 const SECTIONS = [

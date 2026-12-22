@@ -339,10 +339,12 @@ test('cancelling an in-flight precision rewrite aborts cleanly and preserves the
   await flush();
   const settled = (await stateOf(f, 'cancel-session')).rows[0];
   const pendingRun = f.request('precision-rewrite', {
-    action: 'run', sessionId: 'cancel-session', seq: 50, version: settled.version, personaId: settled.speaker.id,
+    action: 'run', requestId: 'new-run', sessionId: 'cancel-session', seq: 50, version: settled.version, personaId: settled.speaker.id,
   });
   await started;
-  const cancel = await f.request('precision-rewrite', { action: 'cancel', sessionId: 'cancel-session', seq: 50 });
+  const stop = requestId => f.request('precision-rewrite', { action: 'cancel', sessionId: 'cancel-session', seq: 50, requestId });
+  assert.equal((await stop('previous-run')).value.cancelled, false);
+  const cancel = await stop('new-run');
   assert.equal(cancel.status, 200);
   assert.equal(cancel.value.cancelled, true);
   const runResult = await pendingRun;

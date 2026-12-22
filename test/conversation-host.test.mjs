@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { watchPetRewrite } from '../examples/pet-rewrite-status.mjs';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { apply } from '../index.js';
@@ -362,6 +363,7 @@ test('a final report that fell back to its original can be restated once without
   const result=await feedback(f,{content:'短一点，但保留未完成、测试失败和确认条件'});
   assert.equal(result.status,200);assert.equal(result.value.version,before.version+1);assert.equal(result.value.personaId,before.speaker.id);
   const after=(await f.state()).rows[0];assert.equal(after.status,'ready');assert.equal(after.final,true);
+  assert.ok(before.sourceHash);assert.equal(after.sourceHash,before.sourceHash,'retry keeps the feedback dialog attached to its source');
   assert.match(f.calls[1].messages[0].content[0].text,/修改尚未完成/);assert.doesNotMatch(f.calls[1].messages[0].content[0].text,/被截断且不能采用/);
   assert.equal((await f.request('memory')).value.entries.length,0);
   await f.dispose();assert.equal(f.tables.get('sessions').get('s')[0].original,raw);
@@ -733,3 +735,41 @@ test('legacy unversioned memory references cannot be attributed after restart', 
   assert.equal(restored.text, before.text); assert.equal(restored.canRetry, true);
   assert.deepEqual(restored.memories, []);
 });
+
+test('pet example receives only three local labels from the Host without leaking session or persona data', async t => {
+  const f = fixture(t, {script: (_, n) => n === 2 ? output('', 'error') : output()});
+  await f.ready();
+  const labels = [], stop = watchPetRewrite(f.personaShell, 's', (...args) => labels.push(args));
+  f.report('s',10); await flush(); f.report('s',11); await flush();
+  f.report('other',12); await flush(); stop(); stop(); f.report('s',13); await flush();
+  assert.deepEqual(labels,[['正在转述'],['可以阅读'],['正在转述'],['回到原文']]);
+});
+
+test('pet example ignores duplicate, late or superseded receipts', () => {
+  let receive, releases=0;
+  const labels=[], stop=watchPetRewrite({apiVersion:1, getActivePersona:()=>({enabled:true}),
+    subscribe:fn=>{receive=(type,seq)=>fn({type,seq,sessionId:'s',version:1});return()=>releases++;}},'s',text=>labels.push(text));
+  receive('rewrite:started',1); receive('rewrite:started',1); receive('rewrite:started',2);
+  receive('rewrite:fallback',1); receive('rewrite:ready',2); receive('rewrite:ready',2);
+  receive('rewrite:started',3); receive('persona:switched'); receive('rewrite:ready',3);
+  stop(); stop(); receive('rewrite:started',4);
+  assert.deepEqual(labels,['正在转述','正在转述','可以阅读','正在转述']); assert.equal(releases,1);
+});
+
+for (const trigger of ['step','report']) for (const fail of [false,true]) {
+  test('completion notice waits for '+trigger+' relay '+(fail?'failure':'commit'), async t => {
+    let blocked=false;
+    const gate=Promise.withResolvers(); t.after(()=>gate.resolve());
+    const f=fixture(t,{config:{completionNotifications:true},beforeWrite:async()=>{if(blocked)await gate.promise;},failWrite:()=>blocked&&fail});
+    await f.ready(); await choose(f,'s','大肥龙',trigger);
+    const revision=(await f.conversation()).revision;
+    assert.equal((await f.request('conversation',{action:'relay',sessionId:'s',revision,toPersonaId:'Claude小姐'})).status,200);
+    blocked=true;
+    f.event('s','turn/start',9,{turn:1});f.report('s',10);f.event('s','turn/end',11,{turn:1,reason:{kind:'completed'}});
+    assert.deepEqual((await f.request('settings')).value.completions,[]);
+    gate.resolve();await flush();blocked=false;
+    const ids=(await f.request('settings')).value.completions;assert.equal(ids.length,1);
+    const {notice}=(await f.request('completion-notification',{id:ids[0]})).value;
+    assert.equal(notice.title,fail?'大肥龙':'Claude小姐');
+  });
+}

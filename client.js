@@ -541,7 +541,7 @@ window.__ModuleLoader__.load({
 }
     // END GENERATED CHAT PALETTE
 
-const CLIENT_BUILD = 2026121303;
+const CLIENT_BUILD = 2026122205;
 
     // --- host data -----------------------------------------------------------
 
@@ -562,6 +562,7 @@ const CLIENT_BUILD = 2026121303;
       if (retiredInstances.has(instance) || request < instanceRequestFloor) return false;
       if (hostInstance !== undefined) retiredInstances.add(hostInstance);
       hostInstance = instance;
+      resetCompletionNotices();
       instanceRequestFloor = request;
       states.clear();
       freshDecided.clear();
@@ -889,6 +890,7 @@ const CLIENT_BUILD = 2026121303;
       for (const [sessionId, value] of Object.entries(values)) {
         if (value === false) sessionOff.set(sessionId, false);
       }
+      syncCompletionSwitches();
       for (const listener of switchListeners) listener();
       refreshTakeover();
     }
@@ -903,6 +905,7 @@ const CLIENT_BUILD = 2026121303;
       if (typeof value.settings?.enabled === 'boolean') setGlobalEnabled(value.settings.enabled);
       setProgressEnabled(value.settings?.progressNotices === true);
       if (value.switchesReady !== false) applySessionSwitches(value.sessionSwitches, request);
+      acceptCompletionNotices(value);
       return true;
     }
 
@@ -965,9 +968,93 @@ const CLIENT_BUILD = 2026121303;
     }
 
     /** A separate composer-dock status, never a synthetic assistant message. */
+    // The same short-lived IDs arrive through the control stream and legacy settings poll.
+    const completionSeen = new Set();
+    const completionShown = new Map();
+    const completionClaims = new Map();
+    let completionWorkspace;
+
+    function notificationPermission() {
+      try { return typeof window.Notification === 'function' ? window.Notification.permission : 'unsupported'; }
+      catch { return 'unsupported'; }
+    }
+
+    function dismissCompletion(id) {
+      const notice = completionShown.get(id)?.notification;
+      if (!notice) return;
+      completionShown.delete(id);
+      notice.onclick = notice.onerror = notice.onclose = null;
+      try { notice.close(); } catch { /* Native surface already closed. */ }
+    }
+
+    function resetCompletionNotices() {
+      for (const controller of completionClaims.keys()) controller.abort();
+      completionClaims.clear();
+      completionSeen.clear();
+      for (const id of completionShown.keys()) dismissCompletion(id);
+    }
+
+    function syncCompletionSwitches() {
+      for (const [id, notice] of completionShown) if (sessionOff.has(notice.sessionId)) dismissCompletion(id);
+      // Claims carry opaque IDs. Remember opt-outs until we learn the session in the response.
+      for (const revoked of completionClaims.values()) for (const id of sessionOff.keys()) revoked.add(id);
+    }
+
+    async function claimCompletion(id) {
+      let controller, timeout;
+      try {
+        controller = new AbortController();
+        const revoked = new Set(sessionOff.keys());
+        completionClaims.set(controller, revoked);
+        timeout = setTimeout(() => controller.abort(), 10000);
+        const response = await fetch(ROUTE + '/completion-notification', {
+          signal: controller.signal,
+          method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id }),
+        });
+        if (!response.ok) return;
+        const { notice } = await response.json();
+        if (controller.signal.aborted || clientStopped || !globalEnabled || !notice
+          || !usableSessionId(notice.sessionId) || revoked.has(notice.sessionId)
+          || notificationPermission() !== 'granted') return;
+        // A long Web Notification tag silently prevents delivery in Windows Electron.
+        // Deduplication is already atomic on the Host, so no platform tag is needed.
+        const notification = new window.Notification(notice.title + ' · 汇报已到', { body: notice.body });
+        if (completionShown.size >= 16) dismissCompletion(completionShown.keys().next().value);
+        completionShown.set(id, { notification, sessionId: notice.sessionId });
+        notification.onclose = notification.onerror = () => completionShown.delete(id);
+        notification.onclick = () => {
+          dismissCompletion(id);
+          if (clientStopped || !globalEnabled || sessionOff.has(notice.sessionId)) return;
+          try { window.focus(); } catch { /* Platform may handle focus itself. */ }
+          try { Promise.resolve(completionWorkspace?.openSession?.(notice.sessionId)).catch(() => {}); }
+          catch { /* Session was removed or the workspace is unavailable. */ }
+        };
+      } catch { /* Notifications must never interrupt report rendering or state sync. */ }
+      finally {
+        clearTimeout(timeout);
+        completionClaims.delete(controller);
+      }
+    }
+
+    function acceptCompletionNotices(value) {
+      if (!globalEnabled || value.settings?.completionNotifications !== true) {
+        resetCompletionNotices();
+        return;
+      }
+      if (!switchReady || value.switchesReady === false || notificationPermission() !== 'granted'
+        || !Array.isArray(value.completions)) return;
+      for (const id of value.completions) {
+        if (typeof id !== 'string' || !id || completionSeen.has(id)) continue;
+        if (completionSeen.size >= 64) completionSeen.delete(completionSeen.values().next().value);
+        completionSeen.add(id);
+        void claimCompletion(id);
+      }
+    }
+
     function ProgressNotice({ sessionId, t }) {
       const master = useGlobalEnabled();
       const sessionOn = useSessionSwitch(sessionId);
+      const pendingInteraction = usePendingInteraction(sessionId);
       const enabled = master && progressEnabled && sessionOn;
       const [visible, setVisible] = React.useState(typeof document === 'undefined' || document.visibilityState !== 'hidden');
       React.useEffect(() => {
@@ -987,7 +1074,7 @@ const CLIENT_BUILD = 2026121303;
       }, [sessionId, enabled]);
       // This subscriber exists even before the first assistant node is committed.
       const { state } = useHostState(sessionId, enabled && visible ? PROGRESS_WATCH : undefined);
-      const notice = enabled && visible && state?.settings?.progressNotices === true
+      const notice = enabled && visible && !pendingInteraction && state?.settings?.progressNotices === true
         && state?.settings?.enabled !== false && state?.sessionEnabled !== false ? state?.progress : undefined;
       if (typeof notice?.text !== 'string' || notice.text === '') return null;
       const label = shellTranslate(t)('shell.progressNotice') ?? '静默状态播报（插件生成，不是主模型消息）';
@@ -1106,6 +1193,9 @@ const CLIENT_BUILD = 2026121303;
 
     const chatDrafts = new Map();
     const chatWorkDrafts = new Map();
+    const emptyWorkInput = value => value?.phase === 'plain' && value.draft === ''
+      && Array.isArray(value.attachmentIds) && !value.attachmentIds.length
+      && Array.isArray(value.occurrences) && !value.occurrences.length;
     const workInputBindings = new Map(), workInputListeners = new Set();
     const notifyWorkInput = () => { for(const update of workInputListeners)update(); };
     function WorkInputBridge(props){
@@ -1373,6 +1463,21 @@ const CLIENT_BUILD = 2026121303;
         return cancel;
       }catch{/* Animation support must not affect the window's controls. */}
     }
+    const roomReceipts = new Map();
+    function observeRoomReplies(snapshot) {
+      if (!snapshot?.ready || !Array.isArray(snapshot.rooms)) return;
+      const ids = new Set(snapshot.rooms.map(item => item.id));
+      for (const id of roomReceipts.keys()) if (!ids.has(id)) roomReceipts.delete(id);
+      for (const {id, generation, replyRevision} of snapshot.rooms) {
+        if (!Number.isSafeInteger(replyRevision)) continue;
+        const previous = roomReceipts.get(id);
+        if (!previous || previous.generation !== generation || previous.instance !== snapshot.instanceId) {
+          roomReceipts.set(id, {instance:snapshot.instanceId, generation, revision:replyRevision});
+        } else if (snapshot.room?.id === id && !chatRuntime.minimized && document.visibilityState !== 'hidden') {
+          previous.revision = Math.max(previous.revision, replyRevision);
+        }
+      }
+    }
     const chatRuntime = {
       opened: false, minimized: false, root: undefined, container: undefined, motionStyle:undefined, revision:0,sessionId: undefined, conversation: undefined, focusAt: 0,
       setMinimized(value) {
@@ -1408,7 +1513,7 @@ const CLIENT_BUILD = 2026121303;
       },
       close() {for(const flush of chatUiFlushers.values())flush();this.opened=false;this.minimized=false;const revision=++this.revision;
         changeChatSurface(()=>{if(this.revision!==revision||this.opened)return;this.root?.render(null);chatAnimatedAttempts.clear();for(const update of chatLaunchListeners)update();},'close');},
-      dispose() {this.revision++;this.opened=false;this.minimized=false;cancelChatMotion();this.root?.unmount();this.container?.remove();this.motionStyle?.remove();this.motionStyle=undefined;this.root=undefined;this.container=undefined;this.sessionId=undefined;this.conversation=undefined;chatContextCache=undefined;window.removeEventListener?.('storage',chatUiStorageEvent);},
+      dispose() {roomReceipts.clear();this.revision++;this.opened=false;this.minimized=false;cancelChatMotion();this.root?.unmount();this.container?.remove();this.motionStyle?.remove();this.motionStyle=undefined;this.root=undefined;this.container=undefined;this.sessionId=undefined;this.conversation=undefined;chatContextCache=undefined;window.removeEventListener?.('storage',chatUiStorageEvent);},
     };
     const chatNonce = () => window.crypto?.randomUUID?.() ?? `chat-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
     const emptyChatDraft = () => ({ text: '', requestId: chatNonce() });
@@ -2443,6 +2548,12 @@ const CLIENT_BUILD = 2026121303;
             h('img',{src,alt:image.name||'用户图片 '+(index+1),loading:'lazy',onError:()=>setFailed(old=>({...old,[image.attachmentId]:true}))}));
       }));
     }
+    function chatInputHistory(groups,queuedInputs,scopeKey){
+      const matches=head=>(head.scopeKey??head.contextKey??null)===scopeKey;
+      return [...groups.filter(group=>matches(group.head)).flatMap(group=>group.parts),
+        ...queuedInputs.filter(batch=>matches(batch)&&['pending','sending'].includes(batch.status)).flatMap(batch=>batch.parts)]
+        .filter(part=>part.text?.trim()&&!part.images?.length).reverse();
+    }
     function chatUserParts(turn){
       const parts=turn?.userParts;
       if(Array.isArray(parts)&&!parts.length)return[];
@@ -2597,16 +2708,18 @@ const CLIENT_BUILD = 2026121303;
       };
     }
 
-    function WorkDraftPanel({roomId,scopeKey,generation,referenceRevision,discussionRevision,onClose,onMinimize}){
+    function WorkDraftPanel({roomId,fromDiscussion,scopeKey,generation,referenceRevision,discussionRevision,onClose,onMinimize}){
       const [saved,setSaved]=React.useState(()=>chatWorkDrafts.get(roomId)??{instruction:'',refs:[],draft:'',basis:null});
       const [data,setData]=React.useState(null),[loading,setLoading]=React.useState(false),[busy,setBusy]=React.useState(false),[placing,setPlacing]=React.useState(false);
       const [info,setInfo]=React.useState(''),[filter,setFilter]=React.useState(''),[confirmation,setConfirmation]=React.useState(null),[,redraw]=React.useState(0);
       const own=React.useRef({live:true,token:0,abort:null,requestId:null,busy:false,editing:0}),state=React.useRef(saved),output=React.useRef(null),heading=React.useRef(null);
-      const confirmationRoot=React.useRef(null),draftAction=React.useRef(null),conclusionAction=React.useRef(null);
+      const confirmationRoot=React.useRef(null),draftAction=React.useRef(null),localAction=React.useRef(null),conclusionAction=React.useRef(null);
       useLayoutEffect(()=>{if(confirmation)confirmationRoot.current?.querySelector('button')?.focus();},[confirmation]);
-      const cancelConfirmation=()=>{const action=confirmation?.intent.mode==='conclusion'?conclusionAction:draftAction;setConfirmation(null);action.current?.focus({preventScroll:true});};
+      const cancelConfirmation=()=>{const action=confirmation?.intent.mode==='conclusion'?conclusionAction:confirmation?.intent.mode==='local'?localAction:draftAction;setConfirmation(null);action.current?.focus({preventScroll:true});};
       state.current=saved;
-      const refKey=ref=>JSON.stringify(ref),choices=data?.choices??[],selected=saved.refs.map(ref=>choices.find(q=>refKey(q.ref)===refKey(ref)));
+      const refKey=ref=>JSON.stringify(ref),topics=data?.discussion?.entries??[],choices=[...(data?.choices??[])];
+      for(const q of topics.flatMap(t=>[t.source,t.evidence]))if(q&&!choices.some(item=>refKey(item.ref)===refKey(q.ref)))choices.push(q);
+      const selected=saved.refs.map(ref=>choices.find(q=>refKey(q.ref)===refKey(ref)));
       const unavailable=selected.filter(q=>!q).length,available=selected.filter(Boolean);
       const keep=value=>{state.current=value;keepDraft(chatWorkDrafts,roomId,value);setSaved(value);};
       const stop=(update=true)=>{const current=own.current,id=current.requestId;current.token++;current.abort?.abort();current.abort=null;current.requestId=null;current.busy=false;
@@ -2630,11 +2743,10 @@ const CLIENT_BUILD = 2026121303;
         if(previous.scopeKey===scopeKey&&previous.generation===generation&&previous.referenceRevision===referenceRevision&&previous.discussionRevision===discussionRevision)return;
         stop();setData(null);setInfo('房间参考或讨论状态已变化，请刷新核对原话。已有草稿保留。');
       },[scopeKey,generation,referenceRevision,discussionRevision]);
-      const edit=value=>{own.current.editing++;setConfirmation(null);keep({...state.current,...value});};
+      const edit=value=>{own.current.editing++;setConfirmation(null);keep({...state.current,...value,...(value.refs||value.instruction!==undefined?{basis:null}:{})});};
       const sameBasis=(basis,expected)=>basis?.roomId===roomId&&basis.scopeKey===expected.scopeKey&&basis.epoch===expected.epoch
         &&(basis.referenceRevision??0)===(expected.referenceRevision??0)&&basis.discussionRevision===expected.discussionRevision&&JSON.stringify(basis.refs)===JSON.stringify(expected.refs);
-      const emptyInput=value=>value?.phase==='plain'&&value.draft===''
-        &&Array.isArray(value.attachmentIds)&&value.attachmentIds.length===0&&Array.isArray(value.occurrences)&&value.occurrences.length===0;
+      const emptyInput=emptyWorkInput;
       const captureTarget=()=>{
         const fixed=chatForegroundSession,adapter=workInputBindings.get(fixed),snapshot=adapter?.state;
         if(!fixed||!adapter){setInfo('工作输入框暂不可用。可先整理草稿并复制。');return null;}
@@ -2675,7 +2787,7 @@ const CLIENT_BUILD = 2026121303;
           if(!response.ok)throw Error(value.error);
           if(!current.live||current.token!==token||abort.signal.aborted)return;
           if(value.room?.id!==roomId||!Array.isArray(value.choices))throw Error('invalid');
-          if(value.scopeKey!==intent.basis.scopeKey||(value.referenceRevision??0)!==intent.basis.referenceRevision||value.discussionRevision!==intent.basis.discussionRevision){
+          if(value.epoch!==intent.basis.epoch||value.scopeKey!==intent.basis.scopeKey||(value.referenceRevision??0)!==intent.basis.referenceRevision||value.discussionRevision!==intent.basis.discussionRevision){
             setData(value);setInfo('房间参考或讨论状态已变化，请刷新核对原话。已有草稿保留。');return;}
           if(current.editing!==editing){setData(value);setInfo('你已修改选择或草稿，请核对后重新整理。');return;}
           const missing=intent.basis.refs.filter(ref=>!value.choices.some(q=>refKey(q.ref)===refKey(ref)));
@@ -2693,11 +2805,12 @@ const CLIENT_BUILD = 2026121303;
         finally{clearTimeout(timeout);if(current.live&&current.token===token){current.busy=false;setLoading(false);}}
         if(!checkedIntent||!current.live||current.token!==token)return;
         if(checkedIntent.mode==='conclusion'&&!targetUnchanged(checkedIntent.captured)){setInfo('工作会话或输入框已变化，没有开始整理。请重新核对目标。');return;}
-        if(state.current.draft){setConfirmation({stage:'replace',intent:checkedIntent});return;}chooseThinking(checkedIntent);
+        if(state.current.draft.trim()){setConfirmation({stage:'replace',intent:checkedIntent});return;}chooseThinking(checkedIntent);
       };
       const chooseThinking=intent=>{
         if(own.current.busy||intent.editing!==own.current.editing)return;
         if(intent.mode==='conclusion'&&!targetUnchanged(intent.captured)){setConfirmation(null);setInfo('工作会话或输入框已变化，没有开始整理。请重新核对目标。');return;}
+        if(intent.mode==='local'){void generate(intent,false);return;}
         if(intent.defaultThinking===true)void generate(intent,true);else setConfirmation({stage:'thinking',intent});
       };
       const generate=async(intent,thinking)=>{
@@ -2705,26 +2818,30 @@ const CLIENT_BUILD = 2026121303;
         if(intent.mode==='conclusion'&&!targetUnchanged(intent.captured)){setConfirmation(null);setInfo('工作会话或输入框已变化，没有开始整理。请重新核对目标。');return;}
         const current=own.current,token=++current.token,editing=current.editing,abort=new AbortController(),requestId=chatNonce();
         current.targetTitle = intent.captured?.title ?? null;
-        current.abort?.abort();current.abort=abort;current.requestId=requestId;current.busy=true;setBusy(true);setInfo('');setConfirmation(null);
+        const local=intent.mode==='local';
+        current.abort?.abort();current.abort=abort;current.requestId=local?null:requestId;current.busy=true;setBusy(true);setInfo('');setConfirmation(null);
         const basis=intent.basis;
         let timedOut=false;const timeout=setTimeout(()=>{timedOut=true;abort.abort();
-          void fetch(ROUTE+'/chat-work-draft',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({action:'cancel',roomId,requestId})}).catch(()=>{});},thinking?70000:25000);
+          if(!local)void fetch(ROUTE+'/chat-work-draft',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({action:'cancel',roomId,requestId})}).catch(()=>{});},thinking?70000:25000);
         try{const response=await fetch(ROUTE+'/chat-work-draft',{method:'POST',headers:{'content-type':'application/json'},signal:abort.signal,
-          body:JSON.stringify({action:'generate',requestId,...basis,instruction:intent.instruction,thinking})}),value=await response.json();
+          body:JSON.stringify({action:local?'local':'generate',requestId,...basis,instruction:intent.instruction,thinking})}),value=await response.json();
           if(!response.ok)throw Object.assign(Error(value.error),{status:response.status});
           if(current.live&&current.token===token&&!abort.signal.aborted){
-            if(value.requestId!==requestId||!sameBasis(value.basis,basis)||typeof value.draft!=='string'||value.draft.length>6000||value.thinking!==thinking
-              ||!['enabled','unavailable','unknown','off'].includes(value.thinkingStatus))throw Error('invalid');
+            if(!sameBasis(value.basis,basis)||typeof value.draft!=='string'||!value.draft.trim()||value.draft.length>6000
+              ||(local?value.local!==true:value.requestId!==requestId||value.thinking!==thinking
+              ||!['enabled','unavailable','unknown','off'].includes(value.thinkingStatus)))throw Error('invalid');
             if(current.editing!==editing){setInfo('整理已结束，但你已修改草稿，保留你的编辑。');return;}
             const next={...state.current,draft:value.draft,basis:value.basis,thinking:value.thinking,thinkingStatus:value.thinkingStatus};keep(next);
             clearTimeout(timeout);current.requestId=null;
+            if(local){setInfo('已按原话整理，可直接编辑。没有调用模型。');output.current?.focus();return;}
+            if(value.reviewRequired){setInfo('所选讨论包含搁置或否决项。请对照本人表态检查草稿后手动填入。');return;}
             if(thinking&&value.thinkingStatus==='unavailable'){setInfo('模型不支持本次思考，已保留草稿。请核对后手动填入。');return;}
             if(intent.mode==='conclusion'&&thinking&&value.thinkingStatus==='unknown'){
               setInfo('无法确认模型本次思考方式，结论已保留为草稿。请核对后手动填入。');return;}
             if(intent.mode==='conclusion')await insertDraft(next,intent.captured,token,editing,abort,true);
             else setInfo(value.thinkingStatus==='unknown'?'草稿已整理；思考方式由模型提供方决定。请核对后使用。':'草稿已整理，可修改后复制，或填入当前工作输入框。不会自动发送。');
           }
-        }catch(error){if(current.live&&current.token===token&&(!abort.signal.aborted||timedOut||error.timedOut))setInfo(error.status===409
+        }catch(error){if(current.live&&current.token===token&&(!abort.signal.aborted||timedOut||error.timedOut))setInfo(error.message?.endsWith('too-large')?'所选内容过长，请缩小选择或分批整理。已有草稿保留。':error.status===409
           ?'所选原话或讨论状态已变化，请刷新核对。已有草稿保留。':error.message==='target-changed'
             ?'工作会话或输入框已变化，没有填入。结论草稿已保留，可核对后手动填入或复制。':error.message==='source-changed'
               ?'原话依据已变化或暂不可核对，没有填入。结论草稿已保留。':'这次未能整理完成，要求、选择和已有草稿都保留，可以重试。');}
@@ -2749,6 +2866,25 @@ const CLIENT_BUILD = 2026121303;
         finally{if(current.live&&current.token===token){current.busy=false;setPlacing(false);}}
       };
       const selectedKeys=new Set(saved.refs.map(refKey)),filtered=choices.filter(q=>!filter.trim()||(q.author.name+' '+q.text).toLowerCase().includes(filter.trim().toLowerCase()));
+      const related=topics.filter(t=>selectedKeys.has(refKey(t.source.ref))||selectedKeys.has(refKey(t.evidence?.ref)));
+      const blocked=data?.discussion?.blocked?.some(ref=>selectedKeys.has(refKey(ref)));
+      const tooLarge=available.reduce((n,q)=>n+q.text.length,0)>12000;
+      const modelLimit=related.length>8||related.reduce((n,t)=>n+t.title.length+t.source.text.length
+        +(t.evidence&&refKey(t.source.ref)!==refKey(t.evidence.ref)?t.evidence.text.length:0),0)>3000;
+      const hasDraft=!!saved.draft.trim();
+      const staleDraft=hasDraft&&saved.basis&&data&&(saved.basis.scopeKey!==data.scopeKey||saved.basis.discussionRevision!==data.discussionRevision
+        ||(saved.basis.referenceRevision??0)!==(data.referenceRevision??0)||saved.basis.epoch!==data.epoch||unavailable||blocked||tooLarge);
+      const cannotStart=loading||busy||placing||!data||!saved.refs.length||!!unavailable||blocked||tooLarge;
+      const topicRow=(t,selectable)=>{
+        const ref=t.source.ref,key=refKey(ref),evidenceKey=refKey(t.evidence?.ref);
+        const checked=selectedKeys.has(key)||selectedKeys.has(evidenceKey);
+        return h('div',{key:t.id,className:'dsh-persona-work-choice'},
+          selectable?h('input',{type:'checkbox','aria-label':'选择讨论 '+t.title,checked,disabled:busy||placing||(!checked&&saved.refs.length>=12),
+            onChange:()=>edit({refs:checked?saved.refs.filter(r=>refKey(r)!==key&&refKey(r)!==evidenceKey):[...saved.refs,ref]})}):null,
+          h('details',{open:!selectable||checked},h('summary',null,discussionLabels[t.status]+' · '+t.title),
+            h('blockquote',null,(t.source.author.role==='user'?'我':t.source.author.name)+' · '+t.source.text),
+            t.evidence&&key!==evidenceKey?h('blockquote',null,'我的表态 · '+t.evidence.text):null));
+      };
       return h('section',{className:'dsh-persona-work-draft',role:'region','aria-label':'工作指令草稿',onKeyDown:event=>{
         if(event.key==='Escape'&&!event.nativeEvent?.isComposing&&confirmation){event.stopPropagation();event.preventDefault();cancelConfirmation();}
       }},h('style',null,
@@ -2757,16 +2893,21 @@ const CLIENT_BUILD = 2026121303;
         h('header',null,h('strong',{ref:heading,tabIndex:-1},'整理工作指令'),h('button',{type:'button','aria-label':'收起指令草稿',onClick:onClose},'收起')),
         h('p',null,'选择本房间原话，整理成可编辑的工作指令。生成只在你点击后进行；不会自动发送或写入记忆。'),
         h('div',{className:'dsh-persona-work-draft-actions'},h('button',{type:'button',disabled:busy||placing||loading,onClick:load},loading?'正在读取原话…':'刷新可选原话'),h('span',null,'已选 '+saved.refs.length+'/12')),
+        data?.discussion?h('details',{open:fromDiscussion||undefined},h('summary',{style:{cursor:'pointer'}},'从讨论整理 · '+topics.length),
+          topics.length?h('div',{className:'dsh-persona-work-choice-list'},...topics.map(t=>topicRow(t,true))):h('p',null,'没有可用的讨论，请先在讨论面板核对原话。')):null,
         data?h(React.Fragment,null,h('label',null,'筛选原话',h('input',{type:'search','aria-label':'筛选整理原话',value:filter,onChange:e=>setFilter(e.target.value)})),
           unavailable?h('p',{role:'status'},'有 '+unavailable+' 条原话已失效，请取消选择后重新核对。',h('button',{type:'button',disabled:busy||placing,onClick:()=>edit({refs:available.map(q=>q.ref)})},'清除失效选择')):null,
           h('div',{className:'dsh-persona-work-choice-list','aria-label':'可整理的原话'},...filtered.map((q,index)=>{const key=refKey(q.ref),checked=selectedKeys.has(key),author=q.author.role==='user'?'我':q.author.name;
             return h('div',{key,className:'dsh-persona-work-choice'},h('input',{type:'checkbox','aria-label':'选择原话 '+author+' '+q.text.slice(0,28),checked,disabled:busy||placing||(!checked&&saved.refs.length>=12),onChange:()=>edit({refs:checked?saved.refs.filter(ref=>refKey(ref)!==key):[...saved.refs,q.ref]})}),
               h('details',null,h('summary',null,author+' · '+Array.from(q.text.replace(/\s+/g,' ')).slice(0,70).join('')),h('blockquote',null,q.text)));}),
             !choices.length?h('p',null,'当前范围还没有可整理的原话，先聊几句再来。'):!filtered.length?h('p',null,'没有匹配的原话，试试其他关键词。'):null)) :null,
+        related.length?h('div',{className:'dsh-persona-work-choice-list','aria-label':'关联讨论和我的表态'},...related.map(t=>topicRow(t,false))):null,
+        blocked||tooLarge?h('p',{role:'status'},blocked?'关联原话已暂停或失效，请到讨论中核对。':'原话超过 12000 字，请缩小选择或分批整理。'):modelLimit?h('p',{role:'status'},'模型整理最多带入 8 项讨论、3000 字。请缩小选择，或先按原话生成清单。'):null,
+        data?.discussion?h('div',{className:'dsh-persona-work-draft-actions'},h('button',{type:'button',ref:localAction,disabled:cannotStart,onClick:()=>begin('local')},'按原话生成清单'),h('small',null,'本地整理，不调用模型')):null,
         h('label',null,'整理要求（可选）',h('textarea',{'aria-label':'工作指令整理要求',maxLength:2000,rows:2,value:saved.instruction,disabled:busy||placing,onChange:e=>edit({instruction:e.target.value})})),
         h('p',{'data-work-draft-target':'conclusion'},'填入目标：'+targetTitle+'。'+(capturedTargetTitle?'本次目标已固定，不会改投其他会话。':'只填入空输入框，由你在工作区发送。')),
-        h('div',{className:'dsh-persona-work-draft-actions'},h('button',{type:'button',ref:draftAction,disabled:loading||busy||placing||!data||!saved.refs.length||!!unavailable,onClick:()=>begin('draft')},busy?'正在整理…':'整理草稿'),
-          h('button',{type:'button',ref:conclusionAction,'data-primary':'',disabled:loading||busy||placing||!data||!saved.refs.length||!!unavailable,onClick:()=>begin('conclusion')},'整理结论并填入'),
+        h('div',{className:'dsh-persona-work-draft-actions'},h('button',{type:'button',ref:draftAction,disabled:cannotStart||modelLimit,onClick:()=>begin('draft')},busy?'正在整理…':'整理草稿'),
+          h('button',{type:'button',ref:conclusionAction,'data-primary':'',disabled:cannotStart||modelLimit,onClick:()=>begin('conclusion')},'整理结论并填入'),
           busy?h('button',{type:'button',onClick:()=>{stop();setInfo('已停止这次整理，已有草稿保留。');}},'停止整理'):null),
         confirmation?h('div',{ref:confirmationRoot,className:'dsh-persona-chat-info',role:'group','aria-label':confirmation.stage==='thinking'?'本次结论思考设置':'重新整理确认'},
           confirmation.stage==='replace'?h(React.Fragment,null,'重新整理会替换下方已有草稿。',
@@ -2778,10 +2919,12 @@ const CLIENT_BUILD = 2026121303;
               h('button',{type:'button',onClick:()=>void generate(confirmation.intent,false)},'保持关闭并继续'),
               h('button',{type:'button',onClick:cancelConfirmation},'取消本次整理'))):null,
         h('p',{className:'dsh-persona-work-draft-status',role:'status','aria-live':'polite'},info),
+        hasDraft&&!saved.basis?h('p',null,'这份草稿可以编辑或复制。按当前选择重新整理后，才能直接填入工作会话。'):null,
+        staleDraft?h('p',{role:'status'},'原话依据已变化或暂不可核对，没有填入。请刷新后重新整理，也可以复制草稿。'):null,
         h('label',null,'工作指令草稿',h('textarea',{ref:output,className:'dsh-persona-work-output','aria-label':'可编辑的工作指令草稿',maxLength:6000,rows:7,value:saved.draft,onChange:e=>edit({draft:e.target.value})})),
         saved.thinkingStatus==='unknown'?h('p',null,'本次思考方式由模型提供方决定，请核对结论。'):saved.thinkingStatus==='unavailable'?h('p',null,'模型不支持本次思考。草稿保留供你核对，不会自动填入。'):null,
-        h('div',{className:'dsh-persona-work-draft-actions'},h('button',{type:'button',disabled:!saved.draft.trim(),onClick:()=>void copy()},'复制草稿'),
-          h('button',{type:'button',disabled:busy||placing||!saved.draft.trim()||!saved.basis||!binding||!emptyInput(binding.state),onClick:()=>void place()},placing?'正在核对…':'填入当前工作输入框')),
+        h('div',{className:'dsh-persona-work-draft-actions'},h('button',{type:'button',disabled:!hasDraft,onClick:()=>void copy()},'复制草稿'),
+          h('button',{type:'button',disabled:loading||busy||placing||!data||!hasDraft||!saved.basis||!!staleDraft||!binding||!emptyInput(binding.state),onClick:()=>void place()},placing?'正在核对…':'填入当前工作输入框')),
         h('p',{'data-work-draft-target':'manual'},'填入目标：'+targetTitle+'。'+(!binding?'宿主尚未提供可用的输入框接口，可以复制草稿。':!emptyInput(binding.state)?'输入框已有文字、附件或正在发送时不会填入。':'只填入空输入框，由你在工作区确认发送。')));
     }
     function MemberMemoryList({room,personaId,contacts,revision}) {
@@ -2851,7 +2994,7 @@ const CLIENT_BUILD = 2026121303;
       useLayoutEffect(()=>enterChatSurface(openingSurface.current),[]);
       const lifetime=React.useRef({live:true,sequence:0,busy:false,readAbort:null,needsFirstRoom:true}),selected=React.useRef(null),creation=React.useRef(chatNonce()),editVersion=React.useRef(0);
       const draftMembersEdited=React.useRef(false);
-      const accept=value=>{useChatUiNamespace(value.localStateKey,value.instanceId);restoreChatUi(value.room,value.scopeKey);
+      const accept=value=>{useChatUiNamespace(value.localStateKey,value.instanceId);restoreChatUi(value.room,value.scopeKey);observeRoomReplies(value);
         if(value.ready&&Array.isArray(value.rooms)){const ids=new Set(value.rooms.map(room=>room.id));for(const id of chatUi.keys())if(!ids.has(id))clearChatUi(id);}
         if(value.room&&selected.current!==value.room.id)updateChatUi(value.room.id,{visitedAt:Date.now()});
         setData(value);selected.current=value.room?.id??null;if(selected.current)lifetime.current.needsFirstRoom=false;setRoomId(selected.current);};
@@ -2899,7 +3042,7 @@ const CLIENT_BUILD = 2026121303;
         chatUiFlushers.get(selected.current)?.();
         try{const value=await request({...body,epoch:data.epoch});if(!own.live||token!==own.sequence)return;
           if(body.action==='delete')clearChatUi(body.roomId);
-          accept(value);setPanel(value.room?null:'rooms');setDeleting(false);return true;
+          accept(value);if(!value.room)setSearch('');setPanel(value.room?null:'rooms');setDeleting(false);return true;
         }catch(error){if(own.live&&token===own.sequence){if(error.state?.room?.id===selected.current)setData(error.state);
           setNotice(error.message==='chat-conflict'?'聊天室资料已变化，草稿保留。请重新载入成员核对后保存。':chatErrorText(error.message));}return false;
         }finally{own.busy=false;if(own.live)setBusy(false);}
@@ -2921,10 +3064,27 @@ const CLIENT_BUILD = 2026121303;
       },[panel]);
       const openEdit=trigger=>{if(!data?.room)return;if(trigger instanceof HTMLElement)panelOpener.current=trigger;setName(data.room.name);setMembers([...data.room.memberIds]);setMemoryRead(data.room.memoryRead!==false);setMemoryCollect(data.room.memoryCollect===true);
         editVersion.current=data.room.configRevision;setPanel('edit');setDeleting(false);setNotice('');};
-      const openRooms=trigger=>{panelOpener.current=trigger;lifetime.current.discovery?.abort();setPanel('rooms');setDeleting(false);void load(false);};
+      const openRooms=trigger=>{setSearch('');panelOpener.current=trigger;lifetime.current.discovery?.abort();setPanel('rooms');setDeleting(false);void load(false);};
       const contacts=data?.contacts??[],room=data?.room;
-      const matchingRooms=(data?.rooms??[]).filter(item=>!search.trim()||(item.name+' '+item.memberIds.map(id=>contacts.find(person=>person.id===id)?.name??'').join(' ')).toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()))
+      const normalizeSearch=text=>text.normalize('NFKC').toLowerCase();
+      const keywords=normalizeSearch(search.trim()).split(/\s+/u).filter(Boolean);
+      const matchingRooms=(data?.rooms??[]).filter(item=>{
+        const label=normalizeSearch([item.name,...item.memberIds.map(id=>contacts.find(person=>person.id===id)?.name??'')].join(' '));
+        return keywords.every(word=>label.includes(word));
+      })
         .sort((a,b)=>(chatUi.get(b.id)?.visitedAt??b.at??0)-(chatUi.get(a.id)?.visitedAt??a.at??0));
+      const unread=item=>item.id!==roomId && item.replyRevision>roomReceipts.get(item.id)?.revision;
+      const backgroundRunning=data?.rooms?.some(item=>item.id!==roomId&&item.running);
+      React.useEffect(()=>{
+        if(panel!=='rooms'||!backgroundRunning||busy)return;
+        let active=true,timer;
+        const poll=async()=>{
+          if(document.visibilityState!=='hidden'&&!chatRuntime.minimized&&!lifetime.current.busy)await load(false);
+          if(active)timer=setTimeout(poll,2000);
+        };
+        timer=setTimeout(poll,2000);
+        return()=>{active=false;clearTimeout(timer);};
+      },[panel,backgroundRunning,busy,roomId]);
       const availableMembers=room?.memberIds.filter(id=>contacts.some(p=>p.id===id&&!p.archived))??[];
       const viewingMember=availableMembers.includes(memoryMember)?memoryMember:availableMembers[0];
       const panelView=panel?h('div',{key:panel,ref:panelRoot,className:'dsh-persona-chat-room-panel',role:'region','aria-label':panel==='memory'?'她记得的事':panel==='rooms'?'聊天室列表':panel==='create'?'创建聊天室':'管理聊天室'},
@@ -2937,9 +3097,9 @@ const CLIENT_BUILD = 2026121303;
             h(MemberMemoryList,{key:JSON.stringify([data.instanceId,room.id,room.generation,room.configRevision,room.memberIds,viewingMember]),room,personaId:viewingMember,contacts,revision:data.memoryRevision})):h('p',null,'当前没有可读取的记忆。')):
         panel==='rooms'?h(React.Fragment,null,h('input',{type:'search','aria-label':'搜索聊天室',value:search,placeholder:'搜索房间或成员',onChange:event=>setSearch(event.target.value),style:{width:'100%',minWidth:0,marginBottom:10,padding:'7px 9px',border:'1px solid var(--chat-border)',borderRadius:7,background:'var(--chat-soft)',color:'inherit'}}),
           h('div',{className:'dsh-persona-chat-room-list'},...matchingRooms.map(item=>h('button',{
-          key:item.id,type:'button','aria-label':'打开聊天室 '+item.name,'aria-pressed':item.id===roomId,disabled:busy,onClick:()=>void change({action:'select',roomId:item.id})},
+          key:item.id,type:'button','aria-label':'打开聊天室 '+item.name,'aria-description':unread(item)?'有新回复':undefined,'aria-pressed':item.id===roomId,disabled:busy,onClick:()=>void change({action:'select',roomId:item.id})},
           h(RoomAvatar,{memberIds:item.memberIds,contacts}),h('span',null,h('strong',null,item.name),h('small',null,item.memberIds.length+' 位人格 · '+item.turnCount+' 轮聊天'
-            +((chatDrafts.get(item.id)?.text.trim()||chatDrafts.get(item.id)?.quote||chatUi.get(item.id)?.draft.text.trim()||chatUi.get(item.id)?.draft.quoteRef)?' · 有草稿':'')+(item.running?' · 正在回复':'')))))),
+            +((chatDrafts.get(item.id)?.text.trim()||chatDrafts.get(item.id)?.quote||chatUi.get(item.id)?.draft.text.trim()||chatUi.get(item.id)?.draft.quoteRef)?' · 有草稿':'')+(item.running?' · 正在回复':''),unread(item)?h('span',null,h('span',{'aria-hidden':true,style:{color:'#d54d55'}},' ● '),'有新回复'):null))))),
           !matchingRooms.length?h('p',{role:'status'},'没有找到匹配的聊天室。'):null,
           h('div',{className:'dsh-persona-chat-room-buttons'},h('button',{type:'button',disabled:busy||!data?.ready,onClick:openCreate},'新建聊天室'),h('button',{type:'button',disabled:busy,onClick:()=>void load(false)},'刷新列表')))
           :h(React.Fragment,null,h('label',null,'聊天室名称',h('input',{type:'text','aria-label':'聊天室名称',maxLength:60,value:name,disabled:busy,onChange:e=>setName(e.target.value)})),
@@ -2963,7 +3123,7 @@ const CLIENT_BUILD = 2026121303;
               h('button',{type:'button','data-room-cancel':'',onClick:()=>setDeleting(false)},'取消删除'))):null)) : null;
       if(roomId&&room&&data.chatSchema===3&&data.discussionVersion===2)return h(PersonaChatWindow,{key:roomId,roomId,initialState:data,roomBusy:busy,sessionId:chatForegroundSession??sessionId,conversation,onClose,animateEntrance:false,
         roomPanel:panelView,onEscapePanel:escapePanel,onDismissPanel:dismissPanel,onOpenRooms:openRooms,onOpenMembers:openEdit,
-        onRoomState:value=>{if(lifetime.current.live&&value.room?.id===selected.current)setData(value);},onRoomMissing:()=>{selected.current=null;setRoomId(null);setPanel('rooms');void load(false);}});
+        onRoomState:value=>{if(lifetime.current.live&&value.room?.id===selected.current){observeRoomReplies(value);setData(value);}},onRoomMissing:()=>{setSearch('');selected.current=null;setRoomId(null);setPanel('rooms');void load(false);}});
       return h('section',{ref:openingSurface,className:'dsh-persona-chat',style:{'--chat-brand':readChatTheme().color},'data-wide':String(chatRoomLayout.wide),role:'dialog','aria-label':'聊天室',onKeyDown:e=>{if(e.key==='Escape'&&!e.nativeEvent?.isComposing){e.stopPropagation();if(panel)setPanel(null);else onClose();}}},h('style',null,CHAT_CSS,ROOM_CHAT_CSS,FLOATING_WINDOW_CSS),
         h(FloatingWindowHandles,{controls:openingFloating,label:'聊天室'}),
         h('header',{...openingFloating.dragProps,style:{display:'flex',justifyContent:'space-between',padding:'12px'}},h('strong',null,'聊天室'),h('button',{type:'button','aria-label':'关闭聊天室',onClick:onClose},'关闭')),
@@ -3363,7 +3523,9 @@ const CLIENT_BUILD = 2026121303;
       const chatGeneration=explicitRoomId?(data?.room?.generation??0):data?.epoch;
       React.useEffect(resetSuggestions, [persona, data?.room?.id, data?.room?.revision, data?.instanceId, chatGeneration, suggestMode, context?.id, context?.revision]);
       React.useEffect(() => setRetryConfirm(null), [persona, data?.room?.revision, data?.instanceId, chatGeneration, currentContextKey]);
+      const historyCursor = React.useRef(null);
       const edit = (text) => {
+        historyCursor.current=null;
         resetSuggestions();
         const next = { ...draft,text, requestId: chatNonce() }; saveChatDraft(draftScope, next); setDraft(next);
       };
@@ -3577,7 +3739,7 @@ const CLIENT_BUILD = 2026121303;
                 h('span',{className:'dsh-persona-chat-source-full'},sourceHint.text),h('span',{className:'dsh-persona-chat-source-short'},sourceHint.different?'固定':'来源')),
               h('button',{type:'button',ref:discussionButton,'aria-label':'房间讨论','aria-expanded':!!discussionOpen,disabled:roomBusy||!ready,
                 onClick:()=>discussionOpen?closeDiscussion():openDiscussion()},'讨论'),
-              h('button',{type:'button',ref:workButton,'aria-label':'整理工作指令','aria-expanded':workOpen,disabled:roomBusy||!ready,
+              h('button',{type:'button',ref:workButton,'aria-label':'整理工作指令','aria-expanded':!!workOpen,disabled:roomBusy||!ready,
                 onClick:()=>openHeaderPanel(()=>setWorkOpen(!workOpen))},'整理指令'))):h('strong', { className:'dsh-persona-chat-title' }, '聊天室'),
           h('div', { className:'dsh-persona-chat-actions' },
             h('button', { type: 'button', ref:clearButton,onClick:()=>openHeaderPanel(()=>setClearConfirm(!clearConfirm)), disabled: !turns.length || busy || roomBusy }, '清空'),
@@ -3635,8 +3797,8 @@ const CLIENT_BUILD = 2026121303;
             h(ChatThinkingControls,{visible:!minimized,roomId:explicitRoomId,routeKey:context?.primarySessionId??fixedSessionId}),
             h('div',{className:'dsh-persona-chat-settings-appearance'},h(ChatUserSettings)))) : null,
         discussionOpen&&ready?h(RoomReferencesPanel,{key:discussion.nonce,visible:true,inline:discussion,
-          onClose:closeDiscussion,onSaved:()=>void load(undefined,true)}):null,
-        workOpen&&explicitRoomId?h(WorkDraftPanel,{key:explicitRoomId,roomId:explicitRoomId,scopeKey:quoteScope,generation:data?.room?.generation,
+          onClose:closeDiscussion,onDraft:()=>openHeaderPanel(()=>setWorkOpen('discussion')),onSaved:()=>void load(undefined,true)}):null,
+        workOpen&&explicitRoomId?h(WorkDraftPanel,{key:explicitRoomId,fromDiscussion:workOpen==='discussion',roomId:explicitRoomId,scopeKey:quoteScope,generation:data?.room?.generation,
           referenceRevision:data?.room?.referenceRevision??0,discussionRevision:data?.room?.discussion?.revision??0,onClose:closeWorkDraft,onMinimize:minimize}):null,
         roomPanel,
         remember&&data?.memoryEnabled&&remember.roomId===explicitRoomId&&remember.scopeKey===quoteScope&&remember.generation===data?.room?.generation&&remember.referenceRevision===(data.room.referenceRevision??0)&&groups.some(g=>g.id===remember.head.messageId)?h(remember.saved?ChatPartBookmarks:RememberChatPart,{...remember,key:JSON.stringify([remember.head.messageId,remember.part.id]),room:data.room,contacts:data.contacts,
@@ -3750,6 +3912,25 @@ const CLIENT_BUILD = 2026121303;
           'aria-label': '发送给角色的消息', title:'Enter 发送 · Shift+Enter 换行', placeholder: contact?.archived ? '这位角色已移除' : '说点什么…', disabled: !ready, readOnly: contact?.archived === true,
           onSelect:()=>{if(explicitRoomId)updateChatUi(explicitRoomId,{selection:{start:input.current?.selectionStart??0,end:input.current?.selectionEnd??0}});},
           onChange: (event) => edit(event.target.value), onKeyDown: (event) => {
+            if (explicitRoomId && ready && ['ArrowUp','ArrowDown'].includes(event.key) && !event.nativeEvent?.isComposing && event.keyCode!==229
+              && !event.altKey && !event.ctrlKey && !event.shiftKey && !event.metaKey && !draft.quote && !images.length && !supportOpen && !imageBusy
+              && !busy && !roomBusy && !contact?.archived && event.target.selectionStart===event.target.selectionEnd) {
+              const scope=JSON.stringify([data.instanceId,explicitRoomId,quoteScope,data.room.generation]);
+              const rows=chatInputHistory(groups,queuedInputs,quoteScope);
+              const cursor=historyCursor.current;
+              const index=!draft.text?-1:cursor?.scope===scope&&cursor.requestId===draft.requestId?rows.findIndex(part=>part.id===cursor.id):-1;
+              const caret=event.target.selectionStart;
+              const boundary=event.key==='ArrowUp'?!draft.text.slice(0,caret).includes('\n'):!draft.text.slice(caret).includes('\n');
+              if (boundary && (!draft.text || index>=0) && (event.key==='ArrowUp'||index>=0)) {
+                const position=index+(event.key==='ArrowUp'?1:-1);
+                if (position<rows.length) {
+                  event.preventDefault();
+                  const next={...draft,text:rows[position]?.text??'',requestId:chatNonce()};
+                  historyCursor.current=position<0?null:{scope,id:rows[position].id,requestId:next.requestId};
+                  resetSuggestions();saveChatDraft(draftScope,next);setDraft(next);return;
+                }
+              }
+            }
             if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent?.isComposing && event.keyCode !== 229) { event.preventDefault(); void send(); }
           } }),
           !data?.modelReady && ready ? h('p', { style: { fontSize: '11px', margin: '0 0 7px' } }, '请先在插件设置中选择聊天室或转述模型。') : null,
@@ -3778,6 +3959,87 @@ const CLIENT_BUILD = 2026121303;
       return view;
     }
 
+    // Use the configured DSH service only. A capability read never starts speech.
+    function ReportBriefSpeech({ source, answer }) {
+      const [provider, setProvider] = React.useState(null);
+      const [phase, setPhase] = React.useState('idle');
+      const playback = React.useRef(null);
+      const lookup = React.useRef(null);
+      function release() {
+        lookup.current?.abort();
+        lookup.current = null;
+        const job = playback.current;
+        if (!job) return;
+        playback.current = null;
+        job.abort.abort();
+        try { job.node?.stop(); } catch { /* already ended */ }
+        void job.audio.close().catch(() => {});
+      }
+      async function readVoice(confirm) {
+        if (lookup.current || playback.current) return;
+        const abort = lookup.current = new AbortController();
+        if (confirm) setPhase('checking');
+        try {
+          const response = await fetch(ROUTE + '/report-speech', { signal: abort.signal, cache:'no-store' });
+          const next = response.ok && (await response.json())?.provider;
+          if (abort.signal.aborted) return;
+          if (!(next?.maxCharacters >= answer.result.summary.text.length)) throw Error();
+          setProvider(next);
+          if (confirm) setPhase('confirm');
+        } catch {
+          if (confirm && !abort.signal.aborted) setPhase('error');
+        } finally {
+          if (lookup.current === abort) lookup.current = null;
+        }
+      }
+      useLayoutEffect(() => {
+        if (typeof window.AudioContext !== 'function') return;
+        void readVoice(false);
+        return release;
+      }, []);
+      async function play() {
+        if (playback.current) return;
+        let job;
+        try {
+          job = { abort: new AbortController(), audio: new window.AudioContext() };
+          playback.current = job;
+          setPhase('loading');
+          await job.audio.resume();
+          if (playback.current !== job) return;
+          const response = await fetch(ROUTE + '/report-speech', {
+            method: 'POST', headers: { 'content-type': 'application/json' }, signal: job.abort.signal,
+            body: JSON.stringify({ sessionId:source.sessionId, seq:source.seq, sourceHash:source.hash, requestId:answer.revision, provider }),
+          });
+          if (!response.ok || response.headers.get('content-type') !== 'application/octet-stream') throw Error();
+          const data = new DataView(await response.arrayBuffer());
+          if (playback.current !== job) return;
+          const buffer = job.audio.createBuffer(1, data.byteLength / 2, provider.sampleRate);
+          const samples = buffer.getChannelData(0);
+          for (let i = 0; i < samples.length; i++) samples[i] = data.getInt16(i * 2, true) / 32768;
+          const node = job.node = job.audio.createBufferSource();
+          node.buffer = buffer;
+          node.connect(job.audio.destination);
+          node.onended = () => { if (playback.current === job) stop(); };
+          node.start();
+          setPhase('playing');
+        } catch {
+          if (!job || playback.current === job) { release(); setPhase('error'); }
+        }
+      }
+      function stop() { release(); setPhase('idle'); }
+      if (!provider) return null;
+      if (phase === 'confirm') return h('div', { className:'rr-ex-item' },
+        h('p', null, '只将上方简答交给 ' + provider.name + '（' + (provider.location === 'cloud' ? '云端，可能收费' : '本地') +
+          '），使用声音「' + provider.voice + '」。停止后已产生的用量可能仍会计费。'),
+        h('div', { className:'rr-ex-row' },
+          h('button', { type:'button', onClick:play }, '确认朗读'),
+          h('button', { type:'button', onClick:stop }, '取消朗读')));
+      const busy = phase === 'playing' || phase === 'loading' || phase === 'checking';
+      return h('div', { className:'rr-ex-row' },
+        h('button', { type:'button', onClick:busy ? stop : () => readVoice(true) }, busy ? '停止朗读' : '朗读简答'),
+        h('small', { role:'status' }, phase === 'checking' ? '正在核对语音设置…' : phase === 'loading' ? '正在合成…'
+          : phase === 'error' ? '朗读暂不可用，请核对 DSH 语音设置。' : ''));
+    }
     const EXPLANATION_NOTICE_KEY = 'dsh-persona-shell:explanation-notice:v1';
     const REPORT_EXPLANATION_CSS = `
       .dsh-report-reading .rr-document p[data-explain-ref]{position:relative}
@@ -3845,6 +4107,10 @@ const CLIENT_BUILD = 2026121303;
         && value.terms.every(item => text(item.term)) && value.questions.every(item => text(item.question));
     }
 
+    const explanationShortcuts = [
+      ['换个例子', '请用一个日常生活中的例子解释这段，说明哪些只是类比。'],
+      ['从头讲步骤', '请按顺序从头讲这段涉及的步骤，区分已做和待做，原文没写的步骤不要补。'],
+    ];
     const answerKey = ({ hash, focusRef, question, previousQuestion, detail }) =>
       JSON.stringify([hash, focusRef || '', question || '', previousQuestion || '', !!detail]);
 
@@ -3900,6 +4166,7 @@ const CLIENT_BUILD = 2026121303;
       function dispose() {
         const job = pending.current;
         pending.current = null;
+        job?.untrack?.();
         job?.abort.abort();
         if (job?.requestId && !job.stopping) void cancelRequest(job).catch(() => {});
       }
@@ -3929,12 +4196,13 @@ const CLIENT_BUILD = 2026121303;
           const { ok, value } = await cancelRequest(job);
           if (pending.current !== job) return;
           if (!ok) throw Error();
-          if (value?.outcome === 'saving') setInfo('解释正在保存，完成后会显示结果。');
+          if (value?.outcome === 'saving') { setInfo('解释正在保存，完成后会显示结果。'); return false; }
+          return true;
         } catch {
           if (pending.current !== job) return;
           job.stopping = false;
           setPhase('generate');
-          setInfo('停止请求未送达，仍在等待本次结果。');
+          setInfo('停止请求未送达，仍在等待本次结果。'); return false;
         }
       }
       async function run(options) {
@@ -3942,6 +4210,7 @@ const CLIENT_BUILD = 2026121303;
         const ids = { sessionId: source.sessionId, seq: source.seq, sourceHash: source.hash, presentation: 'explanation' };
         const job = { ids, abort: new AbortController(), requestId: options ? chatNonce() : null };
         pending.current = job;
+        if (job.requestId) trackReaderJob(job, stop);
         clearStatus();
         setPhase(options ? 'generate' : 'read');
         const scoped = options && (options.focusRef || options.question);
@@ -3997,6 +4266,7 @@ const CLIENT_BUILD = 2026121303;
           } else setInfo(reportReadingError(error.message));
           setIssue(error.issue ?? null);
         } finally {
+          job?.untrack?.();
           if (pending.current === job) {
             pending.current = null;
             setPhase('');
@@ -4048,10 +4318,10 @@ const CLIENT_BUILD = 2026121303;
         stop, dispose, refresh: () => run() };
     }
 
-    function ExplanationEvidence({ refs, context }) {
-      const [open, setOpen] = React.useState(false);
-      return h('details', { className: 'rr-ex-evidence', onToggle: event => setOpen(event.currentTarget.open) },
-        h('summary', null, '原文依据 · ' + refs.map(id => '第 ' + id.slice(1) + ' 段').join('、')),
+    function ExplanationEvidence({ refs, context, expanded = false }) {
+      const [open, setOpen] = React.useState(expanded);
+      return h('details', { className: 'rr-ex-evidence', open },
+        h('summary', { onClick:event=>{event.preventDefault();setOpen(value=>!value);} }, '原文依据 · ' + refs.map(id => '第 ' + id.slice(1) + ' 段').join('、')),
         open ? refs.map(id => {
           const block = context.blocks.get(id);
           return h('div', { key: id, className: 'rr-ex-quote' },
@@ -4086,12 +4356,36 @@ const CLIENT_BUILD = 2026121303;
         omitted.length && '还需核对原文　' + omitted.map(id => '第 ' + id.slice(1) + ' 段').join('、'),
       ].filter(Boolean).join('\n\n');
     }
+    function ReportActionDraft({ source, item }) {
+      const [message, setMessage] = React.useState('');
+      const insert = () => {
+        const id = source.sessionId, adapter = workInputBindings.get(id);
+        const unchanged = () => id === chatForegroundSession && adapter && workInputBindings.get(id) === adapter &&
+          states.get(id)?.reports?.some(r => r.final && r.available && r.seq === source.seq && r.hash === source.hash);
+        if (!unchanged()) return setMessage('请回到这份报告的工作会话，核对原文和输入框。');
+        const state = adapter.state;
+        if (!emptyWorkInput(state)) return setMessage('输入框已有内容、附件或正在发送，未填入。');
+        try {
+          const span = adapter.actions.captureInsertion();
+          const text = '关于定稿 #' + source.seq + ' 的「' + explanationLabel(item) + '」，请帮我核对下面这条建议的依据和影响，先不要执行。\n' + item.text;
+          if (!unchanged() || !emptyWorkInput(adapter.state) || span?.start !== 0 || span.end !== 0 ||
+              span.draftRev !== state.draftRev || adapter.state.draftRev !== state.draftRev ||
+              adapter.actions.insertText(text, span) !== true) throw Error();
+        } catch { return setMessage('工作输入框已变化或暂不可用，请核对后再试。'); }
+        try { adapter.actions.persistDraft?.(); } catch { /* the insertion already succeeded */ }
+        setMessage('已填入这份报告的工作输入框，尚未发送。');
+      };
+      return h('div', { className:'rr-ex-row' },
+        h('button', { type:'button', onClick:insert, title:'只把这条解释作为待核对的问题填入本会话的空输入框，不自动发送' }, '填入工作输入框'),
+        message ? h('small', { role:'status' }, message) : null);
+    }
     function ExplanationItem({ item, context, label }) {
       const content = h(React.Fragment, null,
         item.term ? h('span', { className: 'rr-ex-muted' }, '背景知识 · 原文依据标出术语出现的位置') : null,
         h('p', { className: 'rr-ex-text' }, item.text),
         item.example ? h('p', { className: 'rr-ex-example' }, h('strong', null, '举个例子　'), item.example) : null,
-        h(ExplanationEvidence, { refs: item.refs, context }));
+        ['confirm','suggestion'].includes(item.kind) ? h(ReportActionDraft, { key:item.text, source:context.source, item }) : null,
+        h(ExplanationEvidence, { refs: item.refs, context, expanded: /^原文(?:只说明执行过测试|包含不同范围)/u.test(item.text) }));
       return item.term || item.question
         ? h('details', { className: 'rr-ex-more' }, h('summary', null,
           h('span', { className: 'rr-ex-muted' }, item.term ? '术语' : '再讲讲'), explanationLabel(item)), content)
@@ -4099,7 +4393,7 @@ const CLIENT_BUILD = 2026121303;
           label || item.kind ? h('h3', null, label ?? EXPLANATION_ACTIONS[item.kind]) : null, content);
     }
 
-    function ReportExplanationPanel({ controller: c, source, readingPlan, targets, jump }) {
+    function ReportExplanationPanel({ controller: c, source, readingPlan, targets, jump, visible }) {
       const root = React.useRef(null);
       const blocks = React.useMemo(() => new Map(source.blocks.map(block => [block.id, block])), [source]);
       const selected = blocks.get(c.ref), result = c.current?.result, custom = !!c.draft.trim();
@@ -4115,7 +4409,7 @@ const CLIENT_BUILD = 2026121303;
         if (content) content.scrollTop = 0;
         root.current?.querySelector('select')?.focus({ preventScroll: true });
       };
-      const context = { blocks, targets, busy: c.busy, ref: c.ref, jump, pick };
+      const context = { source, blocks, targets, busy: c.busy, ref: c.ref, jump, pick };
       const related = selected && !result && c.full ? explanationItems(c.full.result).filter(item => item.refs.includes(c.ref)) : [];
       const omitted = [];
       if (result) {
@@ -4189,6 +4483,8 @@ const CLIENT_BUILD = 2026121303;
           c.temporary?.previousQuestion ? h('p', { className: 'rr-ex-muted' }, '接着问「' + c.temporary.previousQuestion + '」') : null,
           changed ? h('p', { className: 'rr-ex-muted' }, '关注点已修改，下方仍是上次的解释。') : null,
           h(ExplanationItem, { item: result.summary, context }),
+          visible && c.temporary && !c.temporary.detail && !changed && !c.busy
+            ? h(ReportBriefSpeech, { source, answer:c.temporary }) : null,
           c.temporary && !changed ? h('div', { className: 'rr-ex-row' },
             h('button', { type: 'button', disabled: c.disabled, onClick: c.switchDetail },
               (c.temporary.detail ? '回到简答' : '展开讲讲') + (c.alternate ? '（已生成）' : '（调用一次模型）')),
@@ -4197,7 +4493,14 @@ const CLIENT_BUILD = 2026121303;
               const ask = root.current.querySelector('.rr-ex-ask');
               ask.open = true;
               ask.querySelector('textarea').focus();
-            } }, '接着这句问') : null) : null,
+            } }, '接着这句问') : null,
+            selected ? h('div', { className:'rr-ex-row' },
+              ...explanationShortcuts.map(([title,question]) =>
+                h('button', { key:title, type:'button', disabled:c.disabled, style:{borderRadius:20},
+                  onClick:()=>c.request({ hash:source.hash, focusRef:c.ref, question,
+                    previousQuestion:explanationShortcuts.some(([,text]) => text === c.temporary.question)
+                      ? c.temporary.previousQuestion : c.temporary.question, detail:true }) }, title)),
+              h('small', { className:'rr-ex-muted' }, '每次调用一次模型')) : null) : null,
           ...result.limits.map((item, i) => h(ExplanationItem, { key: 'limit' + i, item, context, label: '需要留意' })),
           ...result.actions.map((item, i) => h(ExplanationItem, { key: 'action' + i, item, context })),
           !result.actions.length && !removed && !omitted.length && !c.temporary
@@ -4210,6 +4513,622 @@ const CLIENT_BUILD = 2026121303;
             ...omitted.map(id => h(ExplanationEvidence, { key: id, refs: [id], context }))) : null,
           ...[...result.terms, ...result.questions].map((item, i) => h(ExplanationItem, { key: 'more' + i, item, context })),
           h('p', { className: 'rr-ex-muted' }, '模型解释可能遗漏信息或理解有误。重要结论和操作请对照原文。')) : null);
+    }
+    // Compare exact blocks only. A moved or repeated paragraph consumes one
+    // occurrence from the opposite side, never every identical paragraph.
+    function compareReportBlocks(previous, current) {
+      const key = block => JSON.stringify([block.kind, block.text.replace(/(?:\r?\n)+$/u, '')]);
+      const pool = new Map(),
+        pairs = [new Map(), new Map()];
+      for (const block of previous.blocks) {
+        const k = key(block);
+        if (!pool.has(k)) pool.set(k, []);
+        pool.get(k).push(block.id);
+      }
+      for (const block of current.blocks) {
+        const id = pool.get(key(block))?.shift();
+        if (id) {
+          pairs[0].set(id, block.id);
+          pairs[1].set(block.id, id);
+        }
+      }
+      return pairs;
+    }
+
+    function ReportComparison({ source, history, jump, explain, busy }) {
+      const [chosen,setChosen]=React.useState(null);
+      const previous=chosen===null?history[0]:history.find(item=>item.seq===chosen);
+      const missing=chosen!==null&&!previous;
+      return h(React.Fragment,null,
+        history.length>1||missing?h('label',{className:'rr-compare-select',style:{display:'flex',alignItems:'center',gap:8,marginBottom:12,fontSize:13}},
+          '对照定稿',h('select',{'aria-label':'选择对照定稿',value:chosen??'',style:{minWidth:0,maxWidth:'100%',color:'inherit',background:'var(--rr-bg)',font:'inherit',padding:5,borderRadius:6,border:'1px solid var(--rr-border)'},
+            onChange:event=>setChosen(event.target.value===''?null:Number(event.target.value))},
+            missing?h('option',{value:chosen,disabled:true},'#'+chosen+' 已清理'):null,
+            ...history.map((item,i)=>h('option',{key:item.seq,value:i?item.seq:''},(i?'':'上次 · ')+'#'+item.seq+(!item.available||!item.hash?'（不可读）':''))))) :null,
+        missing?h('p',{role:'status'},'所选定稿已清理，请重新选择。'):
+          h(ComparisonPair,{key:JSON.stringify([previous?.seq,previous?.hash]),source,previous,jump,explain,busy,earlier:previous!==history[0]}));
+    }
+
+    function ComparisonPair({ source, previous, jump, explain, busy, earlier }) {
+      const [result, setResult] = React.useState(null);
+      const [all, setAll] = React.useState(null),
+        [retry, setRetry] = React.useState(0);
+      const blocks = React.useRef(new Map());
+      React.useEffect(() => {
+        if (!previous?.available || !previous.hash) return;
+        const abort = new AbortController();
+        const timer = setTimeout(() => abort.abort(), 10000);
+        let active = true;
+        setResult(null);
+        void (async () => {
+          try {
+            if (retry && !(await refresh(source.sessionId, { signal: abort.signal })).ok) throw Error();
+            if (!active || abort.signal.aborted) return;
+            const older = await readIndexedReport(source.sessionId, previous, abort.signal);
+            if (active && !abort.signal.aborted) setResult({ older, pairs: compareReportBlocks(older, source) });
+          } catch {
+            if (active) setResult({ failed: true });
+          } finally {
+            clearTimeout(timer);
+          }
+        })();
+        return () => {
+          active = false;
+          clearTimeout(timer);
+          abort.abort();
+        };
+      }, [source.hash, previous?.seq, previous?.hash, previous?.available, retry]);
+      const label = earlier && previous ? '定稿 #' + previous.seq : '上次';
+      if (!previous || !previous.available || !previous.hash || !result || result.failed) {
+        return h(
+          'div',
+          { className: 'rr-intro', role: 'status' },
+          !previous
+            ? '没有更早的定稿，或上次原文已清理。'
+            : previous.reason === 'report-too-long'
+              ? (earlier ? label : '上次定稿') + '过长，无法读取。请在工作会话中查看。'
+              : !previous.available || !previous.hash
+                ? (earlier ? label : '上次定稿') + '原文不可用，无法对照。'
+                : !result
+                  ? '正在读取' + (earlier ? label : '上次定稿') + '…'
+                  : h(
+                      React.Fragment,
+                      null,
+                      label + '原文已变化或暂不可读。',
+                      h('button', { type: 'button', onClick: () => setRetry(n => n + 1) }, '重新读取')
+                    )
+        );
+      }
+      const { older, pairs } = result,
+        common = pairs[0].size;
+      const full = all ?? common * 4 < Math.max(older.blocks.length, source.blocks.length);
+      const go = (side, id) => {
+        const node = blocks.current.get(side + id);
+        node?.scrollIntoView({ block: 'center' });
+        node?.focus({ preventScroll: true });
+      };
+      return h(
+        'section',
+        { className: 'rr-compare', 'aria-label': '定稿原文对照' },
+        h(
+          'style',
+          null,
+          '.rr-compare{font-size:13px;line-height:1.7;overflow-wrap:anywhere}.rr-compare-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,265px),1fr));gap:14px}.rr-compare article{width:100%;margin:12px 0 0;min-width:0;max-width:none}.rr-compare h3{font-size:14px;margin:0 0 6px}.rr-compare p{margin:0 0 8px}.rr-compare article:last-child section{border-color:var(--rr-risk);background:color-mix(in srgb,var(--rr-risk) 6%,transparent)}.rr-compare section{margin:9px 0;padding:10px;border-inline-start:2px solid var(--rr-accent);background:color-mix(in srgb,var(--rr-accent) 6%,transparent)}.rr-compare article section[data-shared=true]{border-color:var(--rr-muted);background:none}.rr-compare pre{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;margin:6px 0;tab-size:4}.rr-compare pre[data-code=true]{font:12px/1.6 ui-monospace,monospace}.rr-compare summary{cursor:pointer}.rr-compare button{font-size:12px;margin:3px;padding:4px 7px}'
+        ),
+        h('p', null, '只比较原文。此前提到、本次没提的事项仍需核对。'),
+        h(
+          'button',
+          { type: 'button', 'aria-pressed': full, onClick: () => setAll(!full) },
+          full ? '只看不同段落' : '展开完整上下文'
+        ),
+        h('span', null, '相同 ' + common + ' 段'),
+        h(
+          'div',
+          { className: 'rr-compare-grid' },
+          ...[older, source].map((doc, side) => {
+            const title = side ? '本次' : label,
+              own = doc.blocks.filter(b => !pairs[side].has(b.id));
+            return h(
+              'article',
+              { key: doc.seq },
+              h('h3', null, title + '独有 · ' + own.length + ' 段'),
+              own.length
+                ? h(
+                    'details',
+                    null,
+                    h('summary', null, '定位段落'),
+                    ...own.map(b =>
+                      h('button', { key: b.id, type: 'button', onClick: () => go(side, b.id) }, '第 ' + b.id.slice(1) + ' 段')
+                    )
+                  )
+                : null,
+              !full && !own.length ? h('p', null, '没有独有段落。') : null,
+              ...(full ? doc.blocks : own).map(b => {
+                const other = pairs[side].get(b.id);
+                return h(
+                  'section',
+                  {
+                    key: b.id,
+                    tabIndex: -1,
+                    'data-shared': !!other,
+                    ref: n => {
+                      if (n) blocks.current.set(side + b.id, n);
+                      else blocks.current.delete(side + b.id);
+                    },
+                  },
+                  h('small', null, title + ' · 第 ' + b.id.slice(1) + ' 段'),
+                  other
+                    ? h(
+                        'button',
+                        { type: 'button', onClick: () => go(1 - side, other) },
+                        '同' + (side ? earlier ? '定稿 #'+older.seq+' ' : '上次' : '本次') + '第 ' + other.slice(1) + ' 段'
+                      )
+                    : null,
+                  h('pre', { 'data-code': b.kind === 'code' }, b.text.replace(/\n+$/u, '')),
+                  side ? h('button', { type: 'button', onClick: () => jump(b.id) }, '跳到本次原文') : null,
+                  side && !other ? h('button', { type:'button', disabled:busy, onClick:()=>explain(b.id) }, '解释这段') : null
+                );
+              })
+            );
+          })
+        )
+      );
+    }
+    // Selection owners don't identify the message. Never infer a role from matching words.
+    let reportSearch;
+    function ReportSelectionAction({ sessionId, readText, dismiss }) {
+      if (
+        !usableSessionId(sessionId) ||
+        typeof readText !== 'function' ||
+        typeof createChatRoot !== 'function' ||
+        typeof globalThis.HTMLDialogElement?.prototype.showModal !== 'function'
+      )
+        return null;
+      return h(
+        'button',
+        {
+          type: 'button',
+          style: { ...toggleStyle, whiteSpace: 'nowrap' },
+          onPointerDown: event => event.preventDefault(),
+          onClick: event => {
+            const trigger = event.currentTarget;
+            const phrase = readText()?.trim();
+            dismiss?.();
+            if (!phrase) return;
+            reportSearch?.();
+            const node = document.createElement('div');
+            document.body.appendChild(node);
+            const root = createChatRoot(node);
+            const close = () => {
+              if (reportSearch !== close) return;
+              reportSearch = undefined;
+              root.unmount();
+              node.remove();
+              if (trigger?.isConnected) trigger.focus({ preventScroll: true });
+            };
+            reportSearch = close;
+            root.render(h(ReportSearch, { sessionId, phrase, close }));
+          },
+        },
+        '在报告里查找'
+      );
+    }
+    async function readIndexedReport(sessionId, record, signal) {
+      const url =
+        ROUTE + '/report-visualization?session=' + encodeURIComponent(sessionId) + '&seq=' + record.seq + '&presentation=emphasis';
+      const response = await fetch(url, { signal }),
+        value = await response.json(),
+        source = value?.source;
+      if (
+        !response.ok ||
+        !value.available ||
+        source?.sessionId !== sessionId ||
+        source.seq !== record.seq ||
+        source.hash !== record.hash ||
+        typeof source.text !== 'string' ||
+        !Array.isArray(source.blocks)
+      )
+        throw Error('report-search-stale');
+      return source;
+    }
+    function matchingRewrite(state, record, phrase) {
+      return state?.rows?.find(row => row.seq === record.seq && row.status === 'ready' && row.final === true
+        && row.sourceHash === record.hash && typeof row.text === 'string' && row.text.includes(phrase));
+    }
+    function searchExcerpt(text, pos, length) {
+      const from = Math.max(0, pos - 35), to = pos + Math.max(100, length + 35);
+      return (from ? '…' : '') + text.slice(from, to) + (to < text.length ? '…' : '');
+    }
+    function ReportSearch({ sessionId, phrase, close }) {
+      const [rows, setRows] = React.useState(null),
+        [retry, setRetry] = React.useState(0),
+        [message, setMessage] = React.useState('');
+      const { state } = useHostState(sessionId, undefined);
+      React.useEffect(() => {
+        const abort = new AbortController(),
+          { signal } = abort;
+        let active = true;
+        const timeout = setTimeout(() => abort.abort(), 15000);
+        setRows(null);
+        setMessage('');
+        void (async () => {
+          try {
+            if (!(await refresh(sessionId, { signal })).ok || signal.aborted) throw Error();
+            const index = states.get(sessionId)?.reports;
+            if (!Array.isArray(index)) throw Error();
+            const records = index
+              .filter(r => r.final && r.available && r.hash && Number.isSafeInteger(r.seq))
+              .sort((a, b) => b.seq - a.seq)
+              .slice(0, 16);
+            const hits = [], rewrites = [];
+            let failed = 0,
+              cursor = 0;
+            async function worker() {
+              while (!signal.aborted && cursor < records.length) {
+                const record = records[cursor++];
+                try {
+                  const source = await readIndexedReport(sessionId, record, signal);
+                  for (const block of source.blocks) {
+                    const pos = block.text.indexOf(phrase);
+                    if (pos < 0) continue;
+                    hits.push({
+                      seq: record.seq,
+                      hash: record.hash,
+                      blockId: block.id,
+                      excerpt: searchExcerpt(block.text, pos, phrase.length),
+                    });
+                  }
+                  const persona = matchingRewrite(states.get(sessionId), record, phrase);
+                  if (persona) rewrites.push({ seq:record.seq, hash:record.hash, persona:true, version:persona.version,
+                    excerpt:searchExcerpt(persona.text, persona.text.indexOf(phrase), phrase.length) });
+                } catch {
+                  failed++;
+                }
+              }
+            }
+            await Promise.all([worker(), worker()]);
+            if (!active) return;
+            if (signal.aborted) throw Error();
+            setRows((hits.length ? hits : rewrites).sort((a, b) => b.seq - a.seq));
+            if (failed) setMessage('部分原文已更新或暂不可读，请核对结果。');
+          } catch {
+            if (active) {
+              setRows([]);
+              setMessage('未能读取报告，请重新查找。');
+            }
+          } finally {
+            clearTimeout(timeout);
+          }
+        })();
+        return () => {
+          active = false;
+          abort.abort();
+          clearTimeout(timeout);
+        };
+      }, [sessionId, phrase, retry]);
+      const valid = (row, snapshot) => snapshot?.reports?.some(r => r.final && r.available && r.seq === row.seq && r.hash === row.hash)
+        && (!row.persona || matchingRewrite(snapshot,row,phrase)?.version === row.version && row.version != null);
+      const current = rows?.filter(row => valid(row,state));
+      const changed = rows && current.length !== rows.length;
+      const open = row => {
+        const owner = readerOwners.get(rowKey(sessionId, row.seq));
+        // Close the native dialog and restore its trigger before the reader captures focus.
+        queueMicrotask(() => {
+          if (reportSearch !== close || clientStopped || !valid(row,states.get(sessionId))) return;
+          close();
+          reportReadingRuntime.open(sessionId, row.seq, owner, { hash: row.hash, blockId: row.blockId });
+        });
+      };
+      return h(
+        NativeComparisonModal,
+        { className: 'dsh-rr-search', title: '在报告里查找', onClose: close },
+        h(
+          'style',
+          null,
+          '.dsh-rr-search{box-sizing:border-box;width:min(520px,94vw);max-height:80vh;padding:18px;border:1px solid var(--dsw-alias-border-l2,#8886);border-radius:16px;color:inherit;background:var(--dsw-alias-bg-layer-1,Canvas);font:14px/1.65 system-ui;overflow-wrap:anywhere}.dsh-rr-search::backdrop{background:#10172255}.dsh-rr-search button{color:inherit;font:inherit;cursor:pointer;border:1px solid var(--dsw-alias-border-l2,#8886);border-radius:10px;background:transparent;padding:5px 10px}.dsh-rr-search button:hover{background:#8882}.dsh-rr-search .rr-hit{display:grid;text-align:left;width:100%;margin:8px 0;white-space:pre-wrap;overflow-wrap:anywhere}.rr-hit small{opacity:.8}'
+        ),
+        h(
+          'header',
+          { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between' } },
+          h('strong', null, '在报告里查找'),
+          h('button', { type: 'button', onClick: close }, '关闭')
+        ),
+        h(
+          'p',
+          { role: 'status' },
+          !rows
+            ? '正在查找同一会话的定稿…'
+            : current.length
+              ? (current.some(row => row.persona)
+                ? '在 ' + current.length + ' 份人格转述中找到相同文字。请选择要核对的定稿原文。'
+                : '找到 ' + current.length + ' 段相同文字，请确认要打开的原文。')
+              : '可读定稿和本地人格转述里没有相同原句。请手动选择段落。'
+        ),
+        changed || message
+          ? h(
+              'p',
+              { role: 'status' },
+              changed ? '原文有变化，已移除过期结果。' : message,
+              h('button', { type: 'button', onClick: () => setRetry(n => n + 1) }, '重新查找')
+            )
+          : null,
+        current?.map(row =>
+          h(
+            'button',
+            { className: 'rr-hit', type: 'button', key: row.seq + ':' + row.blockId, onClick: () => open(row) },
+            h('small', null, row.persona ? '定稿 #' + row.seq + ' 的人格转述 · 打开原文' : '定稿 #' + row.seq + ' · 第 ' + row.blockId.slice(1) + ' 段'),
+            row.excerpt
+          )
+        )
+      );
+    }
+    const readerKind = 'persona-shell-reader';
+    const readerPanes = new Map(),
+      readerOwners = new Map(),
+      readerUpdates = new Set();
+    const readerActivities = new Map();
+    let readerSidebar,
+      sessionStatus,
+      readerPinned = false,
+      readerPinTimer;
+    function clearReaderPinTimer() {
+      clearTimeout(readerPinTimer);
+      readerPinTimer = undefined;
+    }
+    // Optional client services must not take down the reader when a host changes its API.
+    function optionalReaderCallback(fn) {
+      return (...args) => {
+        try {
+          const result = fn(...args);
+          return typeof result === 'function' ? optionalReaderCallback(result) : undefined;
+        } catch {
+          /* Keep core controls and other integrations alive. */
+        }
+      };
+    }
+    const notifyReaders = () => {
+      for (const update of readerUpdates) {
+        try {
+          update();
+        } catch {
+          /* isolate each activity observer */
+        }
+      }
+    };
+    function useReaderUpdates() {
+      const [, refresh] = React.useState(0);
+      useLayoutEffect(() => {
+        const update = () => refresh(n => n + 1);
+        readerUpdates.add(update);
+        update();
+        return () => readerUpdates.delete(update);
+      }, []);
+    }
+    function usePendingInteraction(sessionId) {
+      useReaderUpdates();
+      const [, update] = React.useState(0);
+      const service = sessionStatus;
+      React.useEffect(
+        optionalReaderCallback(() => service?.subscribe?.(() => update(n => n + 1))),
+        [service]
+      );
+      try {
+        return !!service?.getSnapshot?.()?.get?.(sessionId)?.pendingInteraction;
+      } catch {
+        return false;
+      }
+    }
+    // Move the single React root. Recreating it would cancel an in-flight answer
+    // and lose temporary questions when switching sidebar tabs.
+    function placeReader(pinned) {
+      const runtime = reportReadingRuntime,
+        node = runtime.container;
+      clearReaderPinTimer();
+      readerPinned = pinned && !!runtime.target;
+      if (node) {
+        const pane = readerPinned && readerPanes.get(runtime.target.sessionId);
+        const destination = pane || (!readerPinned && document.body);
+        if (destination && node.parentNode !== destination) {
+          const content = node.querySelector('.rr-content');
+          const restore = content && { content, top: runtime.scrollRestore?.content === content ? runtime.scrollRestore.top : content.scrollTop };
+          runtime.scrollRestore = restore;
+          destination.appendChild(node);
+          if (restore) content.scrollTop = restore.top;
+        }
+        node.style.height = pane ? '100%' : '';
+      }
+      notifyReaders();
+    }
+    function pinReader() {
+      const target = reportReadingRuntime.target;
+      if (!target || !readerSidebar) return;
+      try {
+        readerSidebar.openTabIn(target.sessionId, readerKind);
+      } catch {
+        return;
+      }
+      placeReader(true);
+      if (readerPanes.has(target.sessionId)) return;
+      readerPinTimer = setTimeout(() => {
+        readerPinTimer = undefined;
+        if (readerPinned && target === reportReadingRuntime.target && !readerPanes.has(target.sessionId)) placeReader(false);
+      }, 1500);
+    }
+    function ReportPane({ readerSession }) {
+      const host = React.useRef(null);
+      useReaderUpdates();
+      const valid = usableSessionId(readerSession);
+      const matches = valid && reportReadingRuntime.target?.sessionId === readerSession;
+      useLayoutEffect(() => {
+        if (!valid) return;
+        const node = host.current;
+        readerPanes.set(readerSession, node);
+        if (readerPinned && reportReadingRuntime.target?.sessionId === readerSession) placeReader(true);
+        return () => {
+          if (readerPanes.get(readerSession) !== node) return;
+          readerPanes.delete(readerSession);
+          if (readerPinned && reportReadingRuntime.target?.sessionId === readerSession) {
+            placeReader(false);
+            reportReadingRuntime.minimize();
+          }
+        };
+      }, [readerSession, valid]);
+      if (!valid) return null;
+      return h(
+        'div',
+        { style: { height: '100%', minWidth: 0, overflow: 'hidden' } },
+        !matches || !readerPinned
+          ? h(
+              'p',
+              { style: { padding: 16, fontSize: 13 } },
+              matches
+                ? h(
+                    'button',
+                    {
+                      type: 'button',
+                      onClick: () => {
+                        reportReadingRuntime.restore();
+                        pinReader();
+                      },
+                    },
+                    '在右栏继续阅读'
+                  )
+                : '请从本会话的最终汇报打开阅读页。'
+            )
+          : null,
+        h('div', { ref: host, style: { height: '100%', minWidth: 0 } })
+      );
+    }
+    const emptyActivities = [];
+    function trackReaderActivity(job, text, go, stop) {
+      const { sessionId } = job.ids;
+      const item = {
+        id: job.requestId,
+        status: 'running',
+        text,
+        time: Date.now(),
+        action: { kind: 'goto', onClick: () => {
+          if (readerActivities.get(sessionId)?.includes(item)) go();
+        } },
+        onStop: () => readerActivities.get(sessionId)?.includes(item) && !job.stopping && !job.stopRequested
+          ? stop() : false,
+      };
+      readerActivities.set(sessionId, [...(readerActivities.get(sessionId) ?? []), item]);
+      const dispose = () => {
+        const current = readerActivities.get(sessionId);
+        if (!current?.includes(item)) return;
+        const next = current.filter(entry => entry !== item);
+        if (next.length) readerActivities.set(sessionId, next);
+        else readerActivities.delete(sessionId);
+        notifyReaders();
+      };
+      job.untrack = dispose;
+      notifyReaders();
+    }
+    function trackReaderJob(job, stop) {
+      const { sessionId, seq } = job.ids;
+      const readable = job.ids.presentation === 'readable';
+      trackReaderActivity(job, readable ? '正在生成顺畅稿' : '正在解释报告', () => {
+        if (reportReadingRuntime.target?.sessionId !== sessionId || reportReadingRuntime.target?.seq !== seq) return;
+        reportReadingRuntime.restore();
+        if (readerPinned) pinReader();
+        reportReadingRuntime.container?.querySelector(readable ? '[data-readable-tab]' : '[data-explain-tab]')?.click();
+      }, () => reportReadingRuntime.target?.sessionId === sessionId && reportReadingRuntime.target.seq === seq ? stop() : false);
+    }
+    function mountReportExtensions(ctx) {
+      if (typeof ctx.inject !== 'function') return;
+      const inject = (names, setup) => optionalReaderCallback(() => ctx.inject(names, optionalReaderCallback(setup)))();
+      const registerSlot = (owner, name, register) =>
+        optionalReaderCallback(() => owner.slots.inject(name, optionalReaderCallback(register)))();
+      registerSlot(ctx, 'conversation.chat.selection-actions', () =>
+        ctx.slots.register(
+          {
+            name: 'conversation.chat.selection-actions',
+            id: readerKind,
+            order: 40,
+            inject: id => ({ sessionId: id }),
+          },
+          ReportSelectionAction
+        )
+      );
+      inject(['uiSession.sessionStatus'], owner => {
+        const service = owner.get('uiSession.sessionStatus');
+        if (typeof service?.getSnapshot !== 'function') return;
+        owner.effect(() => {
+          sessionStatus = service;
+          notifyReaders();
+          return () => {
+            if (sessionStatus === service) {
+              sessionStatus = undefined;
+              notifyReaders();
+            }
+          };
+        });
+      });
+      inject(['sessionPanelActivities'], owner => {
+        const hub = owner.get('sessionPanelActivities');
+        if (typeof hub?.register !== 'function') return;
+        owner.effect(
+          optionalReaderCallback(() =>
+            hub.register({
+              id: readerKind,
+              title: () => '报告阅读',
+              order: 55,
+              observe: sessionId => ({
+                getSnapshot: () => readerActivities.get(sessionId) ?? emptyActivities,
+                subscribe: update => {
+                  readerUpdates.add(update);
+                  return () => readerUpdates.delete(update);
+                },
+              }),
+            })
+          )
+        );
+      });
+      inject(['sidebarRightTabs', 'sidebarRight', 'slots'], owner => {
+        const tabs = owner.get('sidebarRightTabs'),
+          sidebar = owner.get('sidebarRight');
+        if (typeof tabs?.register !== 'function' || typeof sidebar?.openTabIn !== 'function') return;
+        let registered = false;
+        owner.effect(
+          optionalReaderCallback(() => {
+            const dispose = tabs.register({
+              id: readerKind,
+              kind: readerKind,
+              priority: 'extension',
+              keepMounted: true,
+              title: () => '阅读报告',
+            });
+            registered = true;
+            return dispose;
+          })
+        );
+        if (!registered) return;
+        if (typeof sidebar.registerCloseHandler === 'function')
+          owner.effect(
+            optionalReaderCallback(() =>
+              sidebar.registerCloseHandler(readerKind, id => {
+                if (readerPinned && reportReadingRuntime.target?.sessionId === id) reportReadingRuntime.close();
+              })
+            )
+          );
+        registerSlot(owner, 'sidebar.right.pane.tab', () => {
+          const unregister = owner.slots.register(
+            { name: 'sidebar.right.pane.tab', key: readerKind, inject: id => ({ readerSession: id }) },
+            ReportPane
+          );
+          if (typeof unregister !== 'function') return;
+          readerSidebar = sidebar;
+          notifyReaders();
+          return () => {
+            if (readerSidebar === sidebar) {
+              readerSidebar = undefined;
+              placeReader(false);
+            }
+            unregister();
+          };
+        });
+      });
     }
     // Drafts stay on the client; closing a dialog never submits or discards them.
     const conversationDrafts = new Map();
@@ -4387,22 +5306,33 @@ const CLIENT_BUILD = 2026121303;
         .dsh-report-reading .rr-document .rr-fold-toggle::before{transition:transform 140ms ease-out}
       }
       @media(max-width:600px){.dsh-report-reading,.dsh-report-reading[data-wide=true]{right:7px;bottom:max(7px,env(safe-area-inset-bottom));width:calc(100vw - 14px);height:calc(100dvh - 60px);max-height:calc(100dvh - 60px);border-radius:12px}.dsh-report-reading .rr-head{padding:10px;gap:5px}.dsh-report-reading .rr-head-title h2{font-size:13px}.dsh-report-reading .rr-head-title small{font-size:9px}.dsh-report-reading .rr-head-actions{gap:3px}.dsh-report-reading .rr-head-actions button{font-size:10px;padding:4px 6px}.dsh-report-reading .rr-toolbar{padding:9px 10px;gap:4px}.dsh-report-reading .rr-content{padding:23px 17px 30px}.dsh-report-reading .rr-document{font-size:14px;line-height:1.95}.dsh-report-reading .rr-intro{align-items:flex-start;gap:9px;font-size:11px}.dsh-report-reading .rr-footer{padding:8px 10px}.dsh-report-reading .rr-status{padding:7px 10px}}
+      .dsh-report-reading[data-pinned=true]{position:relative!important;inset:auto!important;transform:none!important;z-index:0;width:100%!important;min-width:0!important;height:100%!important;max-height:100%!important;border:0;border-radius:0;box-shadow:none;container-type:inline-size;container-name:dsh-floating-report}
+      .dsh-report-reading[data-pinned=true] .rr-head{cursor:auto;touch-action:auto}
+      .dsh-report-reading[data-pinned=true] .rr-reading-mode{min-width:0;grid-template-columns:repeat(4,minmax(0,1fr))}
+      .dsh-report-reading .rr-reading-mode[data-comparing=true]::before{display:none}
+      .dsh-report-reading[data-pinned=true] .rr-content{padding:18px 14px}
+      .dsh-report-reading[data-pinned=true] .rr-toolbar,.dsh-report-reading[data-pinned=true] .rr-head{padding:8px;gap:4px}
+      .dsh-report-reading[data-pinned=true] .rr-head small{display:none}
+      @media(max-width:760px){.dsh-report-reading:not([data-pinned=true]) .rr-pin{display:none}}
       @media(max-width:330px){.dsh-report-reading .rr-head-title small{display:none}.dsh-report-reading .rr-head-actions button{padding:3px 5px;min-width:26px}.dsh-report-reading .rr-toolbar{align-items:flex-start}.dsh-report-reading .rr-content{padding:18px 13px}}
     `;
     const reportReadingListeners=new Set();
     const reportReadingRuntime={root:null,container:null,target:null,minimized:false,previousFocus:null,
-      open(sessionId,seq,markdownOwner){
+      open(sessionId,seq,markdownOwner,location){
         if(typeof createChatRoot!=='function')throw Error('当前客户端暂不支持独立阅读页，请升级 DSH。');
         if(chatRuntime.opened&&!chatRuntime.minimized)chatRuntime.setMinimized(true);
         if(!this.root){this.container=document.createElement('div');this.container.dataset.personaShell='report-reading-runtime';document.body.appendChild(this.container);this.root=createChatRoot(this.container);}
+        if(readerPinned&&this.target?.sessionId!==sessionId)placeReader(false);
+        if(this.target?.sessionId!==sessionId||this.target?.seq!==seq)this.scrollRestore=undefined;
         this.previousFocus=document.activeElement;this.minimized=false;this.target={sessionId,seq};
-        this.root.render(h(ReportVisualizationWindow,{key:rowKey(sessionId,seq),sessionId,seq,markdownOwner,onClose:()=>this.close()}));
+        this.root.render(h(ReportVisualizationWindow,{key:rowKey(sessionId,seq),sessionId,seq,markdownOwner,location,onClose:()=>this.close()}));
+        if(readerPinned)pinReader();else notifyReaders();
         for(const notify of reportReadingListeners)notify(false);
       },
-      minimize(){if(!this.target||this.minimized)return;this.minimized=true;for(const notify of reportReadingListeners)notify(true);},
+      minimize(){if(readerPinned||!this.target||this.minimized)return;this.minimized=true;for(const notify of reportReadingListeners)notify(true);},
       restore(){if(!this.target)return;if(chatRuntime.opened&&!chatRuntime.minimized)chatRuntime.setMinimized(true);this.minimized=false;for(const notify of reportReadingListeners)notify(false);},
-      close(){this.root?.render(null);this.target=null;this.minimized=false;if(this.previousFocus?.isConnected)this.previousFocus.focus({preventScroll:true});},
-      dispose(){this.root?.unmount();this.container?.remove();this.root=null;this.container=null;this.target=null;this.minimized=false;reportReadingListeners.clear();}
+      close(){this.root?.render(null);this.target=null;placeReader(false);this.scrollRestore=undefined;this.minimized=false;if(this.previousFocus?.isConnected)this.previousFocus.focus({preventScroll:true});},
+      dispose(){clearReaderPinTimer();readerPinned=false;this.scrollRestore=undefined;readerActivities.clear();notifyReaders();this.root?.unmount();this.container?.remove();this.root=null;this.container=null;this.target=null;this.minimized=false;reportReadingListeners.clear();}
     };
     const reportReadingError=reason=>({
       'report-not-found':'这份报告尚未保留完整原文。可以在后续任务的最终汇报中使用阅读页。',
@@ -4451,7 +5381,7 @@ const CLIENT_BUILD = 2026121303;
       useLayoutEffect(()=>{if(!active)clearLocator();return clearLocator;},[active,source.hash]);
       if(opened.current.hash!==source.hash){opened.current={hash:source.hash,ids:new Set()};handledJump.current=null;continuity.current=null;}
       useLayoutEffect(()=>{
-        const element=root.current,view=element?.ownerDocument.defaultView;if(!element||!view)return;
+        const element=root.current,view=element?.ownerDocument.defaultView;if(!active||!element||!view)return;
         let frame,live=true,observer,records=[],targets=new Map(),foldRecords=[],explainButtons=[];
         const normalize=text=>String(text??'').replace(/\s+/gu,' ').trim();
         const remember=(node,name,value)=>{let record=records.find(item=>item.node===node);if(!record){record={node,attrs:new Map()};records.push(record);}if(!record.attrs.has(name))record.attrs.set(name,{before:node.getAttribute(name),written:value});else record.attrs.get(name).written=value;
@@ -4470,7 +5400,7 @@ const CLIENT_BUILD = 2026121303;
           const preview=record.entry.matchText.slice(0,96);record.button.title=preview;
           record.button.setAttribute('aria-label',(expanded?'收起':'展开')+'第 '+record.index+' 段说明：'+preview);
         };
-        const apply=()=>{frame=undefined;if(!live||!element.isConnected)return;observer?.disconnect();
+        const apply=()=>{frame=undefined;if(!live||!activeView.current||!element.isConnected)return;observer?.disconnect();
           const focusedBlock=foldRecords.find(item=>item.button===element.ownerDocument.activeElement)?.entry.blockId;
           const content=element.closest('.rr-content'),previous=continuity.current?.hash===source.hash&&continuity.current.node.isConnected?continuity.current:visibleAnchor();continuity.current=null;
           const anchor=previous?.node,oldTop=previous?.top;
@@ -4524,7 +5454,7 @@ const CLIENT_BUILD = 2026121303;
         const schedule=()=>{if(frame===undefined)frame=view.requestAnimationFrame(apply);};
         observer=typeof view.MutationObserver==='function'?new view.MutationObserver(schedule):null;apply();
         return()=>{live=false;observer?.disconnect();if(frame!==undefined)view.cancelAnimationFrame(frame);clearLocator();continuity.current=activeView.current?visibleAnchor():null;clear();};
-      },[source.hash,source.text,source.blocks,plan,focused,jump]);
+      },[source.hash,source.text,source.blocks,plan,focused,jump,active]);
     }
     function ReportOriginalDocument({source,readingPlan,focused,jump,onReadingStatus,active,media,onExplain}){
       const root=React.useRef(null);
@@ -4600,13 +5530,20 @@ const CLIENT_BUILD = 2026121303;
         h('div',{className:'dsh-persona-action-buttons'},h('button',{ref:cancel,type:'button',onClick:onClose},'取消'),
           h('button',{type:'button','data-primary':'',onClick:()=>onConfirm(today)},'确认生成'))));
     }
-    function ReportVisualizationWindow({sessionId,seq,onClose,markdownOwner}){
+    function ReportVisualizationWindow({sessionId,seq,onClose,markdownOwner,location}){
+      useReaderUpdates();
+      const pinned=readerPinned&&reportReadingRuntime.target?.sessionId===sessionId&&readerPanes.has(sessionId);
       const readingTheme=useReportTheme(),themeStyle={...readingTheme.theme.vars,colorScheme:readingTheme.theme.appearance};
       const [data,setData]=React.useState(null),[loading,setLoading]=React.useState(true),[busy,setBusy]=React.useState(false),[info,setInfo]=React.useState(''),[issue,setIssue]=React.useState(null);
       const [wide,setWide]=React.useState(false),[minimized,setMinimized]=React.useState(reportReadingRuntime.minimized);
       const [focused,setFocused]=React.useState(false),[readingStatus,setReadingStatus]=React.useState({targets:[],foldable:0,folded:0}),[jump,setJump]=React.useState(null),[guidePosition,setGuidePosition]=React.useState(null);
       const [view,setView]=React.useState('original'),[visited,setVisited]=React.useState(false);
-      const readable=view==='readable',explaining=view==='explanation',original=view==='original';
+      const [comparison,setComparison]=React.useState(false);
+      const readable=view==='readable',explaining=view==='explanation',original=view==='original'&&!comparison;
+      const {state:readerState}=useHostState(sessionId,seq);
+      const records=readerState?.reports;
+      const record=records?.find(item=>item.seq===seq);
+      const prior=records?.filter(item=>item.final&&Number.isSafeInteger(item.seq)&&item.seq<seq).sort((a,b)=>b.seq-a.seq)??[];
       const [readableData,setReadableData]=React.useState(null),[readableLoading,setReadableLoading]=React.useState(false),[readableBusy,setReadableBusy]=React.useState(false),[readableInfo,setReadableInfo]=React.useState(''),[readableIssue,setReadableIssue]=React.useState(null);
       const [readableNotice,setReadableNotice]=React.useState(null),readableNoticeRef=React.useRef(null);
       const [readableRetry,setReadableRetry]=React.useState(null);
@@ -4614,14 +5551,17 @@ const CLIENT_BUILD = 2026121303;
       const guideCursors=React.useRef(new Map()),jumpSequence=React.useRef(0);
       const lifetime=React.useRef({live:true,revision:0,abort:null,task:null}),heading=React.useRef(null),surface=React.useRef(null),dock=React.useRef(null),dockSurface=React.useRef(null),readingPosition=React.useRef(0);
       const modePositions=React.useRef({original:0,readable:0,explanation:0}),jumping=React.useRef(false);
-      const explanation=useReportExplanation(data?.source,explaining,busy||loading||readableBusy,minimized);
-      const floating=useFloatingWindow({id:'report-reading',ref:surface,active:!minimized,wide,onWideChange:setWide,minWidth:320,minHeight:300});
+      const indexChanged=readerState?.instanceId!==data?.observedState?.instanceId||readerState?.rev!==data?.observedState?.rev;
+      const stale=indexChanged&&!!data?.source&&Array.isArray(records)&&(!record?.final||record.available===false||record.hash&&record.hash!==data.source.hash);
+      const source=stale?undefined:data?.source,result=stale?undefined:data?.result;
+      const explanation=useReportExplanation(source,explaining,busy||loading||readableBusy,minimized);
+      const floating=useFloatingWindow({id:'report-reading',ref:surface,active:!minimized&&!pinned,wide,onWideChange:setWide,minWidth:320,minHeight:300});
       useFloatingDock(dockSurface,minimized);
       const latest=React.useRef(data);latest.current=data;
       const clearReadableNotice=()=>{readableNoticeRef.current=null;setReadableNotice(null);};
       const stop=()=>{const own=lifetime.current,task=own.task;own.revision++;own.abort?.abort();own.abort=null;own.task=null;
         if(task)void actionRequest('report-visualization',{action:'cancel',sessionId,seq,presentation:'emphasis',requestId:task.requestId,sourceHash:task.hash}).catch(()=>{});};
-      const stopReadable=()=>{clearReadableNotice();setReadableRetry(null);const own=readableLifetime.current,task=own.task;own.revision++;own.abort?.abort();own.abort=null;own.task=null;
+      const stopReadable=()=>{clearReadableNotice();setReadableRetry(null);const own=readableLifetime.current,task=own.task;task?.untrack?.();own.revision++;own.abort?.abort();own.abort=null;own.task=null;
         if(task)void actionRequest('report-visualization',{action:'cancel',sessionId,seq,presentation:'readable',requestId:task.requestId,sourceHash:task.hash}).catch(()=>{});};
       const acceptReadable=(value,source)=>{
         if(!value?.source||value.source.sessionId!==sessionId||value.source.seq!==seq||value.source.hash!==source.hash)throw Error('report-source-changed');
@@ -4642,7 +5582,8 @@ const CLIENT_BUILD = 2026121303;
         // Local jobs own the live busy state. A cache read's running flag is only a snapshot;
         // the Host still rejects a conflicting job without permanently disabling this action.
         if(!source||source.hash!==hash||!own.live||own.abort||own.task||reportReadingRuntime.minimized||readableBusy||readableLoading||busy||loading||!latest.current?.available)return;
-        stopReadable();const token=own.revision,abort=new AbortController(),requestId=chatNonce();own.abort=abort;own.task={requestId,hash:source.hash};setReadableBusy(true);setReadableInfo('正在整理句子，原文和已有顺畅稿保留。');setReadableIssue(null);
+        stopReadable();const token=own.revision,abort=new AbortController(),requestId=chatNonce();own.abort=abort;own.task={requestId,hash:source.hash,ids:{sessionId,seq,presentation:'readable'}};
+        trackReaderJob(own.task,()=>requestStop(true));setReadableBusy(true);setReadableInfo('正在整理句子，原文和已有顺畅稿保留。');setReadableIssue(null);
         try{const response=await fetch(ROUTE+'/report-visualization',{method:'POST',headers:{'content-type':'application/json'},signal:abort.signal,
           body:JSON.stringify({action:'generate',sessionId,seq,presentation:'readable',sourceHash:hash,requestId,...(regenerate?{regenerate:true}:{}),...(withoutThinking?{thinking:false}:{})})});const value=await response.json();
           if(!own.live||token!==own.revision)return;if(!response.ok)throw Object.assign(Error(value.error??value.reason),{issue:value.issue});
@@ -4650,7 +5591,7 @@ const CLIENT_BUILD = 2026121303;
         }catch(error){if(own.live&&token===own.revision&&!abort.signal.aborted){
           if(!withoutThinking&&error.message==='report-thinking-unavailable'){setReadableInfo('');setReadableRetry({hash,regenerate});}
           else setReadableInfo(error.message==='report-cancelled'?'已停止整理，原文和已有顺畅稿保留。':error.issue?.code==='readable-all-fallback'?'这次没有可用的润色段落，已保留上次的顺畅稿。':reportReadingError(error.message));setReadableIssue(error.issue??null);}}
-        finally{if(own.live&&token===own.revision){own.abort=null;own.task=null;setReadableBusy(false);}}
+        finally{if(own.live&&token===own.revision){own.task?.untrack?.();own.abort=null;own.task=null;setReadableBusy(false);}}
       };
       const requestReadable=(regenerate=false,retryHash)=>{const own=readableLifetime.current,source=latest.current?.source;
         if(!source||!own.live||own.abort||own.task||readableNoticeRef.current||readableBusy||readableLoading||busy||loading||!latest.current?.available)return;
@@ -4668,7 +5609,8 @@ const CLIENT_BUILD = 2026121303;
       const accept=value=>{
         if(value?.source&&(value.source.sessionId!==sessionId||value.source.seq!==seq||typeof value.source.hash!=='string'||typeof value.source.text!=='string'||!Array.isArray(value.source.blocks)))throw Error('report-source-changed');
         const compatible=value?.result?.schemaVersion===2&&Array.isArray(value.result.annotations);
-        const next={...value,result:compatible?value.result:undefined,cached:compatible&&value.cached===true};setData(next);latest.current=next;
+        const observed=states.get(sessionId);
+        const next={...value,observedState:{instanceId:observed?.instanceId,rev:observed?.rev},result:compatible?value.result:undefined,cached:compatible&&value.cached===true};setData(next);latest.current=next;
       };
       const load=async(refreshReadable=false)=>{stop();const own=lifetime.current,token=own.revision,abort=new AbortController(),previousHash=latest.current?.source?.hash;own.abort=abort;setLoading(true);setInfo('');setIssue(null);
         try{const response=await fetch(ROUTE+'/report-visualization?session='+encodeURIComponent(sessionId)+'&seq='+seq+'&presentation=emphasis',{signal:abort.signal});const value=await response.json();
@@ -4692,11 +5634,12 @@ const CLIENT_BUILD = 2026121303;
         }catch(error){if(own.live&&token===own.revision&&!abort.signal.aborted){setInfo(error.message==='report-cancelled'?'已停止分析，原文和已有导览保留。':reportReadingError(error.message));setIssue(error.issue??null);}}
         finally{if(own.live&&token===own.revision){setBusy(false);own.abort=null;own.task=null;}}
       };
-      const source=data?.source,result=data?.result;
+      React.useEffect(()=>{setComparison(false);},[source?.hash]);
+      React.useEffect(()=>{if(stale){stop();latest.current=null;setData({reason:'report-source-changed'});setBusy(false);setLoading(false);}},[stale]);
       // The opener owns this report's resource scope, even after the main session changes.
       // A changed report must never inherit another source's cwd or callbacks.
       const media=React.useMemo(()=>reportMarkdownMedia(markdownOwner?.sessionId===sessionId&&markdownOwner?.seq===seq
-        &&markdownOwner?.text===source?.text?markdownOwner:undefined,source),[markdownOwner,sessionId,seq,source?.text]);
+        &&(source&&(markdownOwner?.text===source.text||(source.hash&&markdownOwner?.hash===source.hash)))?markdownOwner:undefined,source),[markdownOwner,sessionId,seq,source?.text,source?.hash]);
       const readableResult=source&&readableData?.source?.hash===source.hash&&readableReportMatches(readableData.result,source)?readableData.result:null;
       const readingPlan=React.useMemo(()=>source?createReportReadingPlan(source,result):null,[source,result]);
       React.useEffect(()=>{setFocused(false);setJump(null);setGuidePosition(null);guideCursors.current.clear();stopReadable();readableLifetime.current.loadedHash=null;setReadableData(null);setReadableLoading(false);setReadableBusy(false);setReadableInfo('');setReadableIssue(null);modePositions.current={original:0,readable:0,explanation:0};setView('original');setVisited(false);},[source?.hash]);
@@ -4715,15 +5658,23 @@ const CLIENT_BUILD = 2026121303;
           const {ok,value}=await actionRequest('report-visualization',{action:'cancel',sessionId,seq,presentation:isReadable?'readable':'emphasis',requestId:task.requestId,sourceHash:task.hash});
           if(!own.live||own.task!==task)return;
           if(!ok)throw Error('cancel-request-failed');
-          if(value?.outcome==='saving')show('正在保存，完成后会显示结果。');
-        }catch{if(own.live&&own.task===task){task.stopRequested=false;show('停止请求未送达，仍在等待本次结果。');}}
+          if(value?.outcome==='saving'){show('正在保存，完成后会显示结果。');return false;}
+          return true;
+        }catch{if(own.live&&own.task===task){task.stopRequested=false;show('停止请求未送达，仍在等待本次结果。');}return false;}
       };
       const copy=async()=>{if(!source)return;const notify=explaining?explanation.setInfo:readable?setReadableInfo:setInfo;
         try{await navigator.clipboard.writeText(source.text);notify('已复制完整原文。');}
         catch{notify('当前环境暂不支持复制，请在「完整原文」中选中文字复制。');}};
       const copyReadable=async()=>{if(!readableResult)return;try{await navigator.clipboard.writeText(readableResult.blocks.map(block=>block.text.trim()).join('\n\n'));setReadableInfo('已复制顺畅稿。原始报告仍可在「完整原文」中核对。');}catch{setReadableInfo('当前环境暂不支持复制，请选中顺畅稿后复制。');}};
+      useLayoutEffect(()=>{
+        const restore=reportReadingRuntime.scrollRestore;
+        if(!restore||!surface.current?.contains(restore.content))return;
+        restore.content.scrollTop=restore.top;
+        reportReadingRuntime.scrollRestore=undefined;
+      });
       const close=()=>{stop();stopReadable();explanation.dispose();onClose();};
       const selectView=next=>{
+        setComparison(false);
         if(next!==view){
           clearReadableNotice();explanation.dismiss();
           modePositions.current[view]=surface.current?.querySelector('.rr-content')?.scrollTop??0;
@@ -4738,10 +5689,24 @@ const CLIENT_BUILD = 2026121303;
         surface.current?.querySelector('[data-explain-tab]')?.focus({preventScroll:true});
       };
       const jumpFromExplanation=blockId=>{
-        jumping.current=true;
+        jumping.current=view!=='original';
         selectView('original');setFocused(false);
         setJump({blockId,token:++jumpSequence.current,sourceHash:source.hash,keyboard:true});
       };
+      const usedLocation=React.useRef(null);
+      React.useEffect(()=>{
+        if(!location||!source||usedLocation.current===location)return;
+        usedLocation.current=location;
+        heading.current?.focus({preventScroll:true});
+        if(source.hash===location.hash&&!location.blockId){
+          selectView('original');setFocused(false);setJump(null);
+          setInfo('在这份定稿的人格转述中找到相同文字，请对照完整原文。');return;
+        }
+        if(source.hash!==location.hash||!source.blocks.some(b=>b.id===location.blockId)){
+          selectView('original');setInfo('原文已更新，请重新查找。');return;
+        }
+        jumpFromExplanation(location.blockId);
+      },[location,source]);
       const visibleInfo=explaining?explanation.info:readable?readableInfo:info;
       const visibleIssue=explaining?explanation.issue:readable?readableIssue:issue;
       const visibleData=explaining?explanation.current:readable?readableData:data;
@@ -4753,18 +5718,20 @@ const CLIENT_BUILD = 2026121303;
         readableNotice&&!minimized?h(ReadableGenerationNotice,{onClose:clearReadableNotice,onConfirm:confirmReadable}):null,minimized?h('div',{ref:dockSurface,className:'dsh-report-reading-dock','data-dock-order':1,'data-busy':anyBusy,style:themeStyle,role:'region','aria-label':'已最小化的报告阅读页'},
         h('button',{ref:dock,type:'button','aria-label':'恢复报告阅读页',title:anyBusy?'正在整理报告':'原始报告与阅读导览',onClick:()=>reportReadingRuntime.restore()},h('span',{className:'rr-dock-icon','aria-hidden':true},'▤'),h('span',null,anyBusy?'整理中':'阅读页')),
         h('button',{type:'button','aria-label':'关闭报告阅读页',title:anyBusy?'关闭并停止本页未完成的生成':'关闭报告阅读页',onClick:close},'×')):null,
-        h('section',{ref:surface,className:'dsh-report-reading',role:'dialog','aria-label':'报告阅读页','aria-modal':false,'data-wide':wide,'data-reading-theme':readingTheme.theme.id,'data-reading-appearance':readingTheme.theme.appearance,style:minimized?{...themeStyle,display:'none'}:themeStyle,onKeyDown:event=>{
+        h('section',{ref:surface,className:'dsh-report-reading',role:'dialog','aria-label':'报告阅读页','aria-modal':false,'data-wide':wide,'data-reading-theme':readingTheme.theme.id,'data-reading-appearance':readingTheme.theme.appearance,'data-pinned':pinned,style:minimized?{...themeStyle,display:'none'}:themeStyle,onKeyDown:event=>{
           if(event.key==='Escape'&&!event.nativeEvent?.isComposing){event.preventDefault();event.stopPropagation();close();}}},
-          h(FloatingWindowHandles,{controls:floating,label:'报告阅读页'}),
-          h('header',{...floating.dragProps,className:'rr-head'},h('div',{className:'rr-head-title'},h('h2',{ref:heading,tabIndex:-1},'报告阅读页'),h('small',null,'保留原文 · 按需展开')),
+          pinned?null:h(FloatingWindowHandles,{controls:floating,label:'报告阅读页'}),
+          h('header',{...(pinned?{}:floating.dragProps),className:'rr-head'},h('div',{className:'rr-head-title'},h('h2',{ref:heading,tabIndex:-1},'报告阅读页'),h('small',null,'保留原文 · 按需展开')),
             h('div',{className:'rr-head-actions'},h('button',{type:'button','aria-label':'复制完整原文',disabled:!source,onClick:()=>void copy()},'复制'),
-              h('button',{type:'button','aria-label':'最小化报告阅读页',title:'最小化',onClick:()=>reportReadingRuntime.minimize()},'—'),
-              h('button',{type:'button','aria-label':wide?'还原报告阅读页':'放大报告阅读页',onClick:()=>setWide(!wide)},wide?'还原':'放大'),h('button',{type:'button','aria-label':'关闭报告阅读页',title:anyBusy?'关闭并停止本页未完成的生成':'关闭报告阅读页',onClick:close},'关闭'))),
-          source?h('div',{className:'rr-toolbar'},h('div',{className:'rr-reading-mode',role:'group','aria-label':'阅读范围'},
+              pinned?null:h('button',{type:'button','aria-label':'最小化报告阅读页',title:'最小化',onClick:()=>reportReadingRuntime.minimize()},'—'),
+              pinned?null:h('button',{type:'button','aria-label':wide?'还原报告阅读页':'放大报告阅读页',onClick:()=>setWide(!wide)},wide?'还原':'放大'),h('button',{type:'button','aria-label':'关闭报告阅读页',title:anyBusy?'关闭并停止本页未完成的生成':'关闭报告阅读页',onClick:close},'关闭'))),
+          source?h('div',{className:'rr-toolbar'},h('div',{className:'rr-reading-mode','data-comparing':comparison,role:'group','aria-label':'阅读范围'},
             h('button',{type:'button','aria-pressed':original&&!focused,onClick:()=>{selectView('original');setFocused(false);}},'完整原文'),
             h('button',{type:'button','aria-pressed':original&&focused,onClick:()=>{selectView('original');setFocused(true);}},'重点阅读'),
-            h('button',{type:'button','aria-pressed':readable,onClick:()=>selectView('readable')},'顺畅阅读'),
+            h('button',{type:'button','data-readable-tab':'','aria-pressed':readable,onClick:()=>selectView('readable')},'顺畅阅读'),
             h('button',{type:'button','data-explain-tab':'','aria-pressed':explaining,onClick:()=>selectView('explanation')},'通俗解释')),
+            readerSidebar?h('button',{type:'button',className:'rr-pin',onClick:()=>pinned?placeReader(false):pinReader()},pinned?'移回浮窗':'固定到右栏'):null,
+            view==='original'?h('button',{type:'button','aria-expanded':comparison,onClick:()=>{setComparison(!comparison);const el=surface.current?.querySelector('.rr-content');if(el)el.scrollTop=0;}},comparison?'返回原文':'对照上次'):null,
             h('details',{className:'rr-appearance'},h('summary',null,'阅读外观'),h('div',{className:'rr-appearance-options'},
               h('div',{className:'rr-theme-fields'},h('label',{className:'rr-theme-field'},'阅读主题',h('select',{'aria-label':'阅读主题',value:readingTheme.preference.theme,onChange:event=>readingTheme.change({theme:event.target.value})},...[['system','跟随 DSH'],['catppuccin','Catppuccin'],['nord','Nord'],['rosepine','Rosé Pine']].map(([value,label])=>h('option',{key:value,value},label)))),
                 h('label',{className:'rr-theme-field'},'外观',h('select',{'aria-label':'阅读页外观',disabled:readingTheme.preference.theme==='system',value:readingTheme.preference.theme==='system'?'auto':readingTheme.preference.appearance,title:readingTheme.preference.theme==='system'?'跟随 DSH 主题时，明暗由客户端决定':undefined,onChange:event=>readingTheme.change({appearance:event.target.value})},h('option',{value:'auto'},'跟随客户端'),h('option',{value:'light'},'浅色'),h('option',{value:'dark'},'深色'))),
@@ -4772,13 +5739,16 @@ const CLIENT_BUILD = 2026121303;
                 readingTheme.notice?h('p',{className:'rr-theme-notice',role:'status'},readingTheme.notice):null)))):null,
           original&&guideGroups.length?h('nav',{className:'rr-guide','aria-label':'原文导览'},h('span',null,'跳到'),...guideGroups.map(group=>h('button',{key:group.kind,type:'button','data-kind':group.kind,'aria-pressed':guidePosition?.kind===group.kind,'aria-label':'查看'+guideLabels[group.kind]+'，共 '+group.items.length+' 处',title:'逐处定位原文，保留原顺序',onClick:event=>navigate(group,event)},guideLabels[group.kind],h('span',{'aria-hidden':true},group.items.length))),h('span',{className:'rr-sr-only',role:'status','aria-live':'polite'},guidePosition?'已定位'+guideLabels[guidePosition.kind]+'，第 '+guidePosition.index+' 处，共 '+guidePosition.total+' 处':'')):null,
           h('main',{className:'rr-content','aria-label':'报告阅读内容'},source?h(React.Fragment,null,
+            comparison?h(ReportComparison,{key:source.hash,source,history:record?.hash===source.hash?prior:[],jump:jumpFromExplanation,explain:explainBlock,busy:anyBusy}):null,
+            original&&jump?.sourceHash===source.hash&&!targetIds.has(jump.blockId)
+              ?h('p',{className:'rr-reading-status',role:'status'},'原文第 '+jump.blockId.slice(1)+' 段不便自动定位，请手动核对。'):null,
             original&&focused?h('p',{className:'rr-reading-status',role:'status'},readingStatus.folded?'已收起 '+readingStatus.folded+' 段补充说明；结论、条件与风险仍保留，可逐段展开。':readingStatus.foldable?'补充说明已全部展开，原文顺序保持不变。':!result?'完整原文保持可读。分析阅读重点后，可收起能可靠定位的补充说明。':!Array.isArray(result.reading)?'这份分析没有段落分类，原文保持完整；可按需重新分析。':'没有可安全收起的说明，原文保持完整。'):null,
             original&&!result?h('div',{className:'rr-intro'},h('p',null,'原文已完整载入。分析后可定位重点，点段旁的 ? 可单独解释。'),h('button',{type:'button','data-primary':'',disabled:anyBusy||loading,onClick:()=>void generate()},busy?'正在分析…':'分析阅读重点')):null,
             original&&warnings.length?h('details',{className:'rr-explanation','aria-label':'本次分析说明'},h('summary',null,contentWarnings.length?'部分结果未采用，原文保持完整':'已规范化分析格式'),h('p',null,'只有能与原文可靠对应的段落才会加入导览或收起。无法核对的结果会被忽略，原文保持完整。')):null,
             readable?h(React.Fragment,null,h('div',{className:'rr-readable-note'},h('p',null,'段旁 ↔ 可对照原文；重要事实、条件与风险请核对。'),
               readableResult?h('button',{type:'button',onClick:()=>void copyReadable()},'复制顺畅稿'):null),
               readableResult?h(ReportReadableDocument,{source,result:readableResult,warnings:readableData.warnings,media,onExplain:explainBlock}):h('div',{className:'rr-intro'},h('p',null,readableLoading?'正在读取已有顺畅稿…':'首次生成会调用一次模型，原始报告保持不变。'),h('button',{type:'button','data-primary':'',disabled:anyBusy||loading||readableLoading,onClick:()=>requestReadable()},readableBusy?'正在整理…':'生成顺畅稿'))):null,
-            visited?h('div',{hidden:!explaining},h(ReportExplanationPanel,{key:source.hash,controller:explanation,source,readingPlan,targets:targetIds,jump:jumpFromExplanation})):null,
+            visited?h('div',{hidden:!explaining},h(ReportExplanationPanel,{key:source.hash,visible:explaining&&!minimized,controller:explanation,source,readingPlan,targets:targetIds,jump:jumpFromExplanation})):null,
             h('div',{hidden:!original,'aria-hidden':!original||undefined},h(ReportOriginalDocument,{source,readingPlan,focused,jump,onReadingStatus:readingChanged,active:!minimized&&original,media,onExplain:explainBlock}))):
             h('div',{className:'rr-unavailable'},loading?h('p',{role:'status'},'正在读取原始报告…'):h(React.Fragment,null,h('h3',null,'这份报告暂时无法读取'),h('p',null,reportReadingError(data?.reason)),h('button',{type:'button',onClick:()=>void load()},'重新读取')))),
           visibleInfo||retry?h('div',{className:'rr-status',role:'status','aria-live':'polite'},visibleInfo?h('p',null,visibleInfo):null,
@@ -4909,6 +5879,9 @@ const CLIENT_BUILD = 2026121303;
       const unavailable=!row.canRetry||!target.personaId;
       const quickChoices=[['短一点','这次短一点，保留结论、必要条件和风险。'],['先说结论','先说结论，再按需要补充依据。'],
         ['少些调侃','少些调侃，直接说明结果和需要注意的事。'],['更正式','表达更正式一些，保留事实与不确定性。']];
+      if (row.reason === 'source-quantity-change' || row.reason === 'source-quantity-attribution') {
+        quickChoices.push(['保留原文数字','保留原文中的每个数字、单位、版本号和对应对象，包括所有零值。只调整措辞，不合并或重复数值。']);
+      }
       const choose=text=>{
         const old=draft.content.trim(),content=!old||quickChoices.some(([,value])=>value===old)?text:old.includes(text)?old:old+'\n'+text;
         if(content.length>240){setMessage('输入已接近上限，请先精简一些，再添加这项要求。');return;}
@@ -5678,6 +6651,7 @@ const CLIENT_BUILD = 2026121303;
       return h('section', {
         className: 'dsh-persona-precision-offer',
         'data-persona-shell': 'precision-offer',
+        'data-precision-key': rowKey(sessionId, row.seq), tabIndex: -1,
         'aria-label': '跨语言高精度转述提示',
       },
       h('style', null, PRECISION_UI_CSS),
@@ -6049,7 +7023,11 @@ const CLIENT_BUILD = 2026121303;
     function reportFallbackReason(row) {
       if (!row || !['failed', 'skipped'].includes(row.status)) return '';
       const reason = row.reason;
-      if (['source-quantity-change', 'source-quantity-attribution', 'source-worker-change', 'source-permission-change', 'source-scope-change', 'source-status-change'].includes(reason)) {
+      if (reason === 'source-quantity-change' || reason === 'source-quantity-attribution') {
+        const issue = reason === 'source-quantity-change' ? '数字或数量与原文未能对应' : '数量与对应的对象或结果未能匹配';
+        return '这次转述的' + issue + '，已保留原文。' + (row.canRetry ? '可在「调整表达」中选择「保留原文数字」再重新转述。' : '');
+      }
+      if (['source-worker-change', 'source-permission-change', 'source-scope-change', 'source-status-change'].includes(reason)) {
         return '这次转述的数值表达、工作归属或执行条件未通过现有检查，未采用改写。原始汇报仍可阅读；这些检查不构成完整语义核验。';
       }
       if (['dropped-marker', 'unknown-marker', 'duplicate-marker', 'invented-fence'].includes(reason)) {
@@ -6080,6 +7058,15 @@ const CLIENT_BUILD = 2026121303;
       const readingEligible=data?.status==='settled'&&groupPart!=='reasoning'&&(groupPart===undefined||groupPart==='response')
         &&Number.isSafeInteger(seq)&&usableSessionId(sessionId)&&textBlocks.length>0;
       const key = rowKey(sessionId, seq);
+      // Selection search uses the original renderer’s resource directory when available.
+      // The reader also verifies the exact source text before using this owner.
+      const ownerText = readingEligible ? textBlocks.map(block => block.text).join('\n\n') : '';
+      useLayoutEffect(() => {
+        if (!readingEligible) return;
+        const owner = { sessionId, seq, text:ownerText, cwd:props.cwd, openFile:props.openFile };
+        readerOwners.set(key, owner);
+        return () => { if (readerOwners.get(key) === owner) readerOwners.delete(key); };
+      }, [readingEligible, sessionId, seq, key, ownerText, props.cwd, props.openFile]);
       const liveKey = rowKey(sessionId, node?.key);
       if (typeof node?.key === 'string' && data?.status === 'running') liveSeen.add(liveKey);
       const { state } = useHostState(sessionId, readingEligible ? seq : undefined);
@@ -6150,13 +7137,21 @@ const CLIENT_BUILD = 2026121303;
       const runPrecision = async () => {
         if (!allowed || !row || precisionRequestRef.current || row.retrying || !row.speaker?.id) return;
         precisionOfferDismissed.delete(precisionOfferKey);
-        const request = { key };
+        const request = { key, requestId: chatNonce(), ids: { sessionId, seq: row.seq } };
         precisionRequestRef.current = request;
+        trackReaderActivity(request, '正在进行高精度转述', () => {
+          const banner = Array.from(document.querySelectorAll('[data-precision-key]')).find(node => node.dataset.precisionKey === key);
+          if (!banner) return;
+          reportReadingRuntime.minimize();
+          if (chatRuntime.opened) chatRuntime.setMinimized(true);
+          banner.scrollIntoView({ block: 'center' });
+          banner.focus({ preventScroll: true });
+        }, () => cancelPrecision(request));
         setPrecisionRunning(true);
         setPrecisionError('');
         try {
           const { ok, value } = await actionRequest('precision-rewrite', {
-            action: 'run',
+            action: 'run', requestId: request.requestId,
             sessionId,
             seq: row.seq,
             version: row.version,
@@ -6169,15 +7164,22 @@ const CLIENT_BUILD = 2026121303;
         } catch {
           if (precisionMountedRef.current && precisionRequestRef.current === request) setPrecisionError(actionError());
         } finally {
+          request.untrack();
           if (precisionRequestRef.current === request) {
             precisionRequestRef.current = null;
             if (precisionMountedRef.current) setPrecisionRunning(false);
           }
         }
       };
-      const cancelPrecision = () => {
-        if (!row) return;
-        void actionRequest('precision-rewrite', { action: 'cancel', sessionId, seq: row.seq }).catch(() => {});
+      const cancelPrecision = async request => {
+        if (!row || request?.stopping) return false;
+        if (request) request.stopping = true;
+        try {
+          const { ok, value } = await actionRequest('precision-rewrite', { action: 'cancel', sessionId, seq: row.seq, requestId: request?.requestId });
+          if (ok && value.cancelled) return true;
+        } catch { /* allow another attempt while the rewrite is running */ }
+        if (request) request.stopping = false;
+        return false;
       };
       const dismissPrecision = () => {
         if (precisionOfferKey) precisionOfferDismissed.add(precisionOfferKey);
@@ -6208,7 +7210,7 @@ const CLIENT_BUILD = 2026121303;
           }, t('shell.showOriginal') ?? 'origin'):null,
           showHeader?h('button', { type: 'button', style: toggleStyle, 'aria-haspopup': 'dialog',
             onClick: () => setFeedbackOpen({key,row}) }, row.retrying ? (row.precisionStage ? '高精度转述中…' : '正在调整…') : '调整表达'):null,
-          showReading?h('button',{type:'button',style:toggleStyle,'aria-haspopup':'dialog',onClick:()=>{try{reportReadingRuntime.open(sessionId,seq,{sessionId,seq,text:original,cwd:props.cwd,openFile:props.openFile});setReadingError('');}catch(error){setReadingError(error.message);}}},'阅读报告'):null,
+          showReading?h('button',{type:'button',style:toggleStyle,'aria-haspopup':'dialog',onClick:()=>{try{reportReadingRuntime.open(sessionId,seq,{sessionId,seq,text:ownerText,cwd:props.cwd,openFile:props.openFile});setReadingError('');}catch(error){setReadingError(error.message);}}},'阅读报告'):null,
         ) : null,
         showHeader && !ready && reportFallbackReason(row) ? h('details', { 'data-persona-shell': 'fallback-reason',
           style: { color: 'var(--dsw-alias-label-secondary)', fontSize: '12px', lineHeight: 1.6, marginBottom: '6px' } },
@@ -6225,7 +7227,7 @@ const CLIENT_BUILD = 2026121303;
             running: precisionRunning,
             error: precisionError || row.feedbackError || '',
             onRun: () => void runPrecision(),
-            onCancel: cancelPrecision,
+            onCancel: () => void cancelPrecision(precisionRequestRef.current),
             onDismiss: dismissPrecision,
           }) : null,
         readingError?h('small',{role:'status',style:{display:'block',color:'var(--dsw-alias-label-secondary)'}},readingError):null,
@@ -6806,7 +7808,7 @@ const CLIENT_BUILD = 2026121303;
         h('div', { className: 'dsh-persona-fold-body' }, content));
     }
 
-    const discussionLabels={discussing:'讨论中',proposal:'候选方案',confirmed:'已确定',deferred:'已搁置',rejected:'已否定'};
+    const discussionLabels={discussing:'讨论中',proposal:'候选方案',confirmed:'已确定',deferred:'已搁置',rejected:'已否决'};
     const assignmentLabels={respond:'先回应用户',complement:'承接并补充',contribute:'旁听补充', 'answer-peer':'回应同伴'};
     function RoomDiscussionPanel({data,busy,saving,change,inline=false,seed}){
       const [editor,setEditor]=React.useState(null),[removeId,setRemoveId]=React.useState(null);
@@ -6872,7 +7874,7 @@ const CLIENT_BUILD = 2026121303;
           h('p',{style:hintStyle},'保存、更正或撤销会停止本房间尚未完成的旧回复。其他房间不受影响；最多 16 项，最近 10 次修改可撤销。'))));
     }
 
-    function RoomReferencesPanel({visible,inline,onClose,onSaved}){
+    function RoomReferencesPanel({visible,inline,onClose,onSaved,onDraft}){
       const [expanded,setExpanded]=React.useState(false),[data,setData]=React.useState(null),[busy,setBusy]=React.useState(false),[saving,setSaving]=React.useState(false);
       const [info,setInfo]=React.useState(''),[roomId,setRoomId]=React.useState(''),[recordId,setRecordId]=React.useState('');
       const [retracting,setRetracting]=React.useState(null);
@@ -6937,6 +7939,7 @@ const CLIENT_BUILD = 2026121303;
         return h('section',{className:'dsh-chat-discussion','aria-label':'整理房间讨论'},
           h('div',{className:'dsh-chat-discussion-head'},
             h('strong',null,'讨论'),h('button',{type:'button',disabled:busy||saving,onClick:()=>void load(inline.roomId)},'刷新依据'),
+            onDraft?h('button',{type:'button',disabled:busy||saving||!matches,onClick:onDraft},'从讨论整理'):null,
             h('button',{type:'button',disabled:saving,onClick:onClose},'收起讨论')),
           busy||info||data&&!matches?h('p',{role:'status'},busy?'正在读取原话…':info||'房间或来源已变化，请重新打开讨论。'):null,
           matches?h(RoomDiscussionPanel,{data,busy,saving,change:changeDiscussion,inline:true,seed:inline.ref}):null);
@@ -7548,7 +8551,8 @@ const CLIENT_BUILD = 2026121303;
         return h('section', { 'aria-label': label, style: { minWidth: 0, padding: '10px', border: '1px solid var(--dsh-persona-border)', borderRadius: '8px' } },
           h('strong', null, label),
           h('div', { style: hintStyle }, ({ report: '工作汇报', strict: '严格转述', chat: '日常闲聊' })[value.mode],
-            typeof value.model === 'string' ? ' · ' + value.model : ''),
+            typeof value.model === 'string' ? ' · ' + [value.provider,value.model].filter(Boolean).join(' / ') : '',
+            value.fallback ? (value.fallback==='no-prose'?' · 未调用模型':' · 已回退原文') : ' · 模型输出'),
           h('blockquote', { style: { ...proseStyle, margin: '8px 0', color: 'var(--dsh-persona-muted)' } }, value.original),
           noChatText ? h('p', { role: 'status' }, '请在链接或代码之外补一句想聊的话。这次没有调用模型。')
             : h('p', { style: proseStyle }, value.text),
@@ -7568,6 +8572,8 @@ const CLIENT_BUILD = 2026121303;
           pinned ? '用本次替换对照' : '保留作对照') : null,
         pinned ? h('button', { type:'button', style:toggleStyle, onClick:()=>setPinned(null) }, '清除对照') : null,
         pinned ? h('p', { style:hintStyle }, sameInput ? '已保留对照。修改人格后再试说同一句，切卡或关闭后清空。' : '样板或输入已更改，两次结果使用的条件不同。') : null,
+        pinned && result && result!==pinned && (pinned.provider!==result.provider||pinned.model!==result.model) && pinned.model && result.model
+          ? h('p',{role:'status',style:hintStyle},'两次使用的提供方或模型不同，差异也可能来自模型。') : null,
         pinned && !sameInput ? h('button', { type:'button', style:toggleStyle, onClick:()=>{
           clearTrial(); setMode(pinned.mode);
           (pinned.mode === 'chat' ? setChatCustom : setCustom)(true);
@@ -7871,6 +8877,8 @@ const CLIENT_BUILD = 2026121303;
       const [failedSettingsSave, setFailedSettingsSave] = React.useState(false);
       const [reviewThresholdDraft, setReviewThresholdDraft] = React.useState(undefined);
       const [progressMinutesDraft, setProgressMinutesDraft] = React.useState(undefined);
+      const [notificationIssue, setNotificationIssue] = React.useState('');
+      const [notificationBusy, setNotificationBusy] = React.useState(false);
       /** What long-term memory currently claims, so it can be inspected. */
       const [memoryLines, setMemoryLines] = React.useState([]);
       const [memoryStats, setMemoryStats] = React.useState(undefined);
@@ -8223,6 +9231,39 @@ const CLIENT_BUILD = 2026121303;
           h('span', { style: hintStyle },
             '将本段工作的分类统计随转述请求一并提供，可补充一句运行情况。'),
         );
+      const permission = notificationPermission();
+      async function updateNotification(checked, localOnly = false) {
+        setNotificationBusy(true);
+        setNotificationIssue('');
+        try {
+          if (checked && notificationPermission() !== 'granted') {
+            if (notificationPermission() !== 'default' || await window.Notification.requestPermission() !== 'granted') {
+              if (mounted.current) setNotificationIssue('未获通知权限，请在系统或浏览器设置中允许通知。');
+              return;
+            }
+            if (!mounted.current) return;
+          }
+          if (localOnly) return;
+          if (!checked) resetCompletionNotices();
+          await save({ completionNotifications: checked });
+        } catch {
+          if (mounted.current) setNotificationIssue('无法更新通知设置，请检查通知权限后重试。');
+        } finally {
+          if (mounted.current) setNotificationBusy(false);
+        }
+      }
+      const notificationControls = h('div', { className: 'dsh-persona-setting-field', style: fieldStyle },
+        h('label', { style: toggleRowStyle },
+          h('input', { type: 'checkbox', checked: settings.completionNotifications === true,
+            disabled: notificationBusy || (permission === 'unsupported' && settings.completionNotifications !== true),
+            onChange: event => updateNotification(event.target.checked) }),
+          h('span', { style: labelStyle }, '人格化任务完成通知')),
+        h('span', { style: hintStyle }, '主会话收到最终汇报时，用当前人格发一条系统通知。只显示人格名和简短提醒，不额外调用模型。'),
+        settings.completionNotifications === true && permission === 'default' ? h('button', {type:'button', disabled:notificationBusy,
+          onClick:()=>updateNotification(true,true)}, '允许本机通知') : null,
+        notificationIssue || permission !== 'granted' ? h('span', { role: 'status', style: hintStyle }, notificationIssue ||
+          (permission === 'unsupported' ? '当前客户端不支持系统通知。' : permission === 'denied'
+            ? '通知权限已关闭，请在系统或浏览器设置中允许通知。' : '开启时需要允许系统通知。')) : null);
       const quietControls = h('div', { className: 'dsh-persona-setting-field', style: fieldStyle },
           h('label', { style: toggleRowStyle },
             h('input', { type: 'checkbox', checked: settings.progressNotices === true,
@@ -8759,6 +9800,7 @@ const CLIENT_BUILD = 2026121303;
             h('span', { style: hintStyle }, '聊天顶部可以单独选择人格、范围或安排接力；独立选择的会话不随全局切换。')),
           h('div', { className: 'dsh-persona-process-options', style: { display: 'grid', gap: '16px' } }, colloquialControls, processControls),
           h('div', { className: 'dsh-persona-common-grid' }, reviewControls, quietControls),
+          notificationControls,
           settingsFold('rewrite-help', '这些选项如何工作', '调用用量与原文边界',
             h('div', { className: 'dsh-persona-help-copy' },
               h('p', null, '阶段性输出关闭后跳过带工具调用的步骤。要严格只改最终汇报，请将转述范围设为仅最终汇报。'),
@@ -8862,10 +9904,11 @@ const CLIENT_BUILD = 2026121303;
         ReportVisualizationWindow,
         reportFileMediaUrl,
         reportMarkdownMedia,
-        reportReadingRuntime,
+        reportReadingRuntime, mountReportExtensions, compareReportBlocks, ReportComparison,
         SessionPersonaSwitch,
         WorkInputBridge,
         PersonaChatWindow,
+        chatInputHistory,
         RoomChatWorkspace,
         ChatSupportStatus,
         RoomAvatar,
@@ -9081,10 +10124,13 @@ const CLIENT_BUILD = 2026121303;
         const removeTimers = () => {
           stopped = true;
           chatRuntime.dispose();
+          reportSearch?.();
           reportReadingRuntime.dispose();
           clientStopped = true;
           if (progressViewerSession !== undefined) announceProgressView(undefined);
           progressEnabled = false;
+          resetCompletionNotices();
+          completionWorkspace = undefined;
           clearTimeout(syncTimer);
           if (heartbeatTimer !== undefined) clearInterval(heartbeatTimer);
           if (inFlightController !== undefined) inFlightController.abort();
@@ -9181,15 +10227,23 @@ const CLIENT_BUILD = 2026121303;
           label: '人格套壳',
         }, SettingsSection));
 
+        if (typeof ctx.inject === 'function') ctx.inject(['uiWorkspace'], owner => {
+          const workspace = owner.get('uiWorkspace');
+          completionWorkspace = workspace;
+          owner.effect(() => () => { if (completionWorkspace === workspace) completionWorkspace = undefined; });
+        });
+
         // Optional: hosts without the account API simply show user bubbles.
         if (typeof ctx.inject === 'function') ctx.inject(['remote', 'remote.account'], (owner) => {
           const remote = owner.get('remote');
           if (typeof remote?.account?.getProfile !== 'function' || typeof remote?.account?.getState !== 'function') return;
-          const release = accountAvatarSource.bind(remote, () => ({ version: 'dsh-persona-shell/0.5.8',
+          const release = accountAvatarSource.bind(remote, () => ({ version: 'dsh-persona-shell/0.5.9',
             locale: typeof navigator !== 'undefined' ? navigator.language : 'zh-CN', timezoneOffsetSeconds: -new Date().getTimezoneOffset() * 60 }));
           owner.effect(() => release);
           if (typeof owner.on === 'function') owner.on('connection/reset', () => { void accountAvatarSource.refresh(); });
         });
+
+        mountReportExtensions(ctx);
 
         // One switch per Session, in the header's right-aligned utilities.
         // It also tells the page-wide takeover which Session is on screen.

@@ -1,5 +1,5 @@
 // SECTION references
-    const discussionLabels={discussing:'讨论中',proposal:'候选方案',confirmed:'已确定',deferred:'已搁置',rejected:'已否定'};
+    const discussionLabels={discussing:'讨论中',proposal:'候选方案',confirmed:'已确定',deferred:'已搁置',rejected:'已否决'};
     const assignmentLabels={respond:'先回应用户',complement:'承接并补充',contribute:'旁听补充', 'answer-peer':'回应同伴'};
     function RoomDiscussionPanel({data,busy,saving,change,inline=false,seed}){
       const [editor,setEditor]=React.useState(null),[removeId,setRemoveId]=React.useState(null);
@@ -65,7 +65,7 @@
           h('p',{style:hintStyle},'保存、更正或撤销会停止本房间尚未完成的旧回复。其他房间不受影响；最多 16 项，最近 10 次修改可撤销。'))));
     }
 
-    function RoomReferencesPanel({visible,inline,onClose,onSaved}){
+    function RoomReferencesPanel({visible,inline,onClose,onSaved,onDraft}){
       const [expanded,setExpanded]=React.useState(false),[data,setData]=React.useState(null),[busy,setBusy]=React.useState(false),[saving,setSaving]=React.useState(false);
       const [info,setInfo]=React.useState(''),[roomId,setRoomId]=React.useState(''),[recordId,setRecordId]=React.useState('');
       const [retracting,setRetracting]=React.useState(null);
@@ -130,6 +130,7 @@
         return h('section',{className:'dsh-chat-discussion','aria-label':'整理房间讨论'},
           h('div',{className:'dsh-chat-discussion-head'},
             h('strong',null,'讨论'),h('button',{type:'button',disabled:busy||saving,onClick:()=>void load(inline.roomId)},'刷新依据'),
+            onDraft?h('button',{type:'button',disabled:busy||saving||!matches,onClick:onDraft},'从讨论整理'):null,
             h('button',{type:'button',disabled:saving,onClick:onClose},'收起讨论')),
           busy||info||data&&!matches?h('p',{role:'status'},busy?'正在读取原话…':info||'房间或来源已变化，请重新打开讨论。'):null,
           matches?h(RoomDiscussionPanel,{data,busy,saving,change:changeDiscussion,inline:true,seed:inline.ref}):null);

@@ -48,7 +48,7 @@ window.fetch=async(url,options)=>{
   if(host.delayed)await new Promise(resolve=>window.releaseFeedback=resolve);
   if(host.failNext){const reason=host.failNext;host.failNext=null;return reply({error:reason},422)}
   host.conversation.stateRev++;
-    if(b.scope==='once'){host.row.text='新的可读汇报。';host.row.status='ready';host.row.version++;window.repaint()}
+    if(b.scope==='once'){host.row.text='新的可读汇报。';host.row.status='ready';delete host.row.reason;host.row.version++;window.repaint()}
   return reply({ok:true,version:host.row.version,personaId:host.row.speaker?.id});
  }
  if(route.endsWith('/report-visualization'))return reply({available:true,source:host.reportSource,cached:false});
@@ -210,10 +210,14 @@ try {
   assert.equal(focused, true, 'focus stays inside modal');
   await close('调整这份汇报的表达');
   // The production PersonaStep must expose the action on a settled fallback, not just a ready rewrite.
-  await page.evaluate(async()=>{const h=window.conversationMock;h.row.status='failed';h.row.canRetry=true;h.row.version++;h.conversation.stateRev++;await window.refreshConversation()});
+  await page.evaluate(async()=>{const h=window.conversationMock;h.row.status='skipped';h.row.reason='source-quantity-change';h.row.text='';h.row.sourceHash=h.reportSource.hash;h.row.canRetry=true;h.row.version++;h.conversation.stateRev++;await window.refreshConversation()});
   await visible('原始工作汇报，保留必要条件和风险。');
   assert.equal(await page.getByRole('button',{name:'原文',exact:true}).count(),0,'plain fallback does not offer a meaningless comparison');
   await page.getByRole('button',{name:'调整表达',exact:true}).click();await page.getByRole('button',{name:'先说结论',exact:true}).click();
+  const beforeQuickChoice=await page.evaluate(()=>window.conversationMock.posts.length);
+  await page.getByRole('button',{name:'保留原文数字',exact:true}).click();
+  assert.match(await page.getByLabel('表达反馈').inputValue(),/每个数字/);
+  assert.equal(await page.evaluate(()=>window.conversationMock.posts.length),beforeQuickChoice);
   await page.getByRole('button',{name:'重新转述',exact:true}).click();await visible('已按这次偏好重新转述。');
   await visible('新的可读汇报。');await close('调整这份汇报的表达');
   for(const [reason,note] of [['source-unavailable','这份旧汇报没有保存原始来源，暂时不能重新转述。'],['persona-not-found','这个人格已经被删除，请重新选择。'],['rewrite-disabled','当前转述已关闭，开启后可以重试。']]){

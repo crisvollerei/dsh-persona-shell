@@ -174,22 +174,33 @@
         .dsh-report-reading .rr-document .rr-fold-toggle::before{transition:transform 140ms ease-out}
       }
       @media(max-width:600px){.dsh-report-reading,.dsh-report-reading[data-wide=true]{right:7px;bottom:max(7px,env(safe-area-inset-bottom));width:calc(100vw - 14px);height:calc(100dvh - 60px);max-height:calc(100dvh - 60px);border-radius:12px}.dsh-report-reading .rr-head{padding:10px;gap:5px}.dsh-report-reading .rr-head-title h2{font-size:13px}.dsh-report-reading .rr-head-title small{font-size:9px}.dsh-report-reading .rr-head-actions{gap:3px}.dsh-report-reading .rr-head-actions button{font-size:10px;padding:4px 6px}.dsh-report-reading .rr-toolbar{padding:9px 10px;gap:4px}.dsh-report-reading .rr-content{padding:23px 17px 30px}.dsh-report-reading .rr-document{font-size:14px;line-height:1.95}.dsh-report-reading .rr-intro{align-items:flex-start;gap:9px;font-size:11px}.dsh-report-reading .rr-footer{padding:8px 10px}.dsh-report-reading .rr-status{padding:7px 10px}}
+      .dsh-report-reading[data-pinned=true]{position:relative!important;inset:auto!important;transform:none!important;z-index:0;width:100%!important;min-width:0!important;height:100%!important;max-height:100%!important;border:0;border-radius:0;box-shadow:none;container-type:inline-size;container-name:dsh-floating-report}
+      .dsh-report-reading[data-pinned=true] .rr-head{cursor:auto;touch-action:auto}
+      .dsh-report-reading[data-pinned=true] .rr-reading-mode{min-width:0;grid-template-columns:repeat(4,minmax(0,1fr))}
+      .dsh-report-reading .rr-reading-mode[data-comparing=true]::before{display:none}
+      .dsh-report-reading[data-pinned=true] .rr-content{padding:18px 14px}
+      .dsh-report-reading[data-pinned=true] .rr-toolbar,.dsh-report-reading[data-pinned=true] .rr-head{padding:8px;gap:4px}
+      .dsh-report-reading[data-pinned=true] .rr-head small{display:none}
+      @media(max-width:760px){.dsh-report-reading:not([data-pinned=true]) .rr-pin{display:none}}
       @media(max-width:330px){.dsh-report-reading .rr-head-title small{display:none}.dsh-report-reading .rr-head-actions button{padding:3px 5px;min-width:26px}.dsh-report-reading .rr-toolbar{align-items:flex-start}.dsh-report-reading .rr-content{padding:18px 13px}}
     `;
     const reportReadingListeners=new Set();
     const reportReadingRuntime={root:null,container:null,target:null,minimized:false,previousFocus:null,
-      open(sessionId,seq,markdownOwner){
+      open(sessionId,seq,markdownOwner,location){
         if(typeof createChatRoot!=='function')throw Error('当前客户端暂不支持独立阅读页，请升级 DSH。');
         if(chatRuntime.opened&&!chatRuntime.minimized)chatRuntime.setMinimized(true);
         if(!this.root){this.container=document.createElement('div');this.container.dataset.personaShell='report-reading-runtime';document.body.appendChild(this.container);this.root=createChatRoot(this.container);}
+        if(readerPinned&&this.target?.sessionId!==sessionId)placeReader(false);
+        if(this.target?.sessionId!==sessionId||this.target?.seq!==seq)this.scrollRestore=undefined;
         this.previousFocus=document.activeElement;this.minimized=false;this.target={sessionId,seq};
-        this.root.render(h(ReportVisualizationWindow,{key:rowKey(sessionId,seq),sessionId,seq,markdownOwner,onClose:()=>this.close()}));
+        this.root.render(h(ReportVisualizationWindow,{key:rowKey(sessionId,seq),sessionId,seq,markdownOwner,location,onClose:()=>this.close()}));
+        if(readerPinned)pinReader();else notifyReaders();
         for(const notify of reportReadingListeners)notify(false);
       },
-      minimize(){if(!this.target||this.minimized)return;this.minimized=true;for(const notify of reportReadingListeners)notify(true);},
+      minimize(){if(readerPinned||!this.target||this.minimized)return;this.minimized=true;for(const notify of reportReadingListeners)notify(true);},
       restore(){if(!this.target)return;if(chatRuntime.opened&&!chatRuntime.minimized)chatRuntime.setMinimized(true);this.minimized=false;for(const notify of reportReadingListeners)notify(false);},
-      close(){this.root?.render(null);this.target=null;this.minimized=false;if(this.previousFocus?.isConnected)this.previousFocus.focus({preventScroll:true});},
-      dispose(){this.root?.unmount();this.container?.remove();this.root=null;this.container=null;this.target=null;this.minimized=false;reportReadingListeners.clear();}
+      close(){this.root?.render(null);this.target=null;placeReader(false);this.scrollRestore=undefined;this.minimized=false;if(this.previousFocus?.isConnected)this.previousFocus.focus({preventScroll:true});},
+      dispose(){clearReaderPinTimer();readerPinned=false;this.scrollRestore=undefined;readerActivities.clear();notifyReaders();this.root?.unmount();this.container?.remove();this.root=null;this.container=null;this.target=null;this.minimized=false;reportReadingListeners.clear();}
     };
     const reportReadingError=reason=>({
       'report-not-found':'这份报告尚未保留完整原文。可以在后续任务的最终汇报中使用阅读页。',
@@ -238,7 +249,7 @@
       useLayoutEffect(()=>{if(!active)clearLocator();return clearLocator;},[active,source.hash]);
       if(opened.current.hash!==source.hash){opened.current={hash:source.hash,ids:new Set()};handledJump.current=null;continuity.current=null;}
       useLayoutEffect(()=>{
-        const element=root.current,view=element?.ownerDocument.defaultView;if(!element||!view)return;
+        const element=root.current,view=element?.ownerDocument.defaultView;if(!active||!element||!view)return;
         let frame,live=true,observer,records=[],targets=new Map(),foldRecords=[],explainButtons=[];
         const normalize=text=>String(text??'').replace(/\s+/gu,' ').trim();
         const remember=(node,name,value)=>{let record=records.find(item=>item.node===node);if(!record){record={node,attrs:new Map()};records.push(record);}if(!record.attrs.has(name))record.attrs.set(name,{before:node.getAttribute(name),written:value});else record.attrs.get(name).written=value;
@@ -257,7 +268,7 @@
           const preview=record.entry.matchText.slice(0,96);record.button.title=preview;
           record.button.setAttribute('aria-label',(expanded?'收起':'展开')+'第 '+record.index+' 段说明：'+preview);
         };
-        const apply=()=>{frame=undefined;if(!live||!element.isConnected)return;observer?.disconnect();
+        const apply=()=>{frame=undefined;if(!live||!activeView.current||!element.isConnected)return;observer?.disconnect();
           const focusedBlock=foldRecords.find(item=>item.button===element.ownerDocument.activeElement)?.entry.blockId;
           const content=element.closest('.rr-content'),previous=continuity.current?.hash===source.hash&&continuity.current.node.isConnected?continuity.current:visibleAnchor();continuity.current=null;
           const anchor=previous?.node,oldTop=previous?.top;
@@ -311,7 +322,7 @@
         const schedule=()=>{if(frame===undefined)frame=view.requestAnimationFrame(apply);};
         observer=typeof view.MutationObserver==='function'?new view.MutationObserver(schedule):null;apply();
         return()=>{live=false;observer?.disconnect();if(frame!==undefined)view.cancelAnimationFrame(frame);clearLocator();continuity.current=activeView.current?visibleAnchor():null;clear();};
-      },[source.hash,source.text,source.blocks,plan,focused,jump]);
+      },[source.hash,source.text,source.blocks,plan,focused,jump,active]);
     }
     function ReportOriginalDocument({source,readingPlan,focused,jump,onReadingStatus,active,media,onExplain}){
       const root=React.useRef(null);
@@ -387,13 +398,20 @@
         h('div',{className:'dsh-persona-action-buttons'},h('button',{ref:cancel,type:'button',onClick:onClose},'取消'),
           h('button',{type:'button','data-primary':'',onClick:()=>onConfirm(today)},'确认生成'))));
     }
-    function ReportVisualizationWindow({sessionId,seq,onClose,markdownOwner}){
+    function ReportVisualizationWindow({sessionId,seq,onClose,markdownOwner,location}){
+      useReaderUpdates();
+      const pinned=readerPinned&&reportReadingRuntime.target?.sessionId===sessionId&&readerPanes.has(sessionId);
       const readingTheme=useReportTheme(),themeStyle={...readingTheme.theme.vars,colorScheme:readingTheme.theme.appearance};
       const [data,setData]=React.useState(null),[loading,setLoading]=React.useState(true),[busy,setBusy]=React.useState(false),[info,setInfo]=React.useState(''),[issue,setIssue]=React.useState(null);
       const [wide,setWide]=React.useState(false),[minimized,setMinimized]=React.useState(reportReadingRuntime.minimized);
       const [focused,setFocused]=React.useState(false),[readingStatus,setReadingStatus]=React.useState({targets:[],foldable:0,folded:0}),[jump,setJump]=React.useState(null),[guidePosition,setGuidePosition]=React.useState(null);
       const [view,setView]=React.useState('original'),[visited,setVisited]=React.useState(false);
-      const readable=view==='readable',explaining=view==='explanation',original=view==='original';
+      const [comparison,setComparison]=React.useState(false);
+      const readable=view==='readable',explaining=view==='explanation',original=view==='original'&&!comparison;
+      const {state:readerState}=useHostState(sessionId,seq);
+      const records=readerState?.reports;
+      const record=records?.find(item=>item.seq===seq);
+      const prior=records?.filter(item=>item.final&&Number.isSafeInteger(item.seq)&&item.seq<seq).sort((a,b)=>b.seq-a.seq)??[];
       const [readableData,setReadableData]=React.useState(null),[readableLoading,setReadableLoading]=React.useState(false),[readableBusy,setReadableBusy]=React.useState(false),[readableInfo,setReadableInfo]=React.useState(''),[readableIssue,setReadableIssue]=React.useState(null);
       const [readableNotice,setReadableNotice]=React.useState(null),readableNoticeRef=React.useRef(null);
       const [readableRetry,setReadableRetry]=React.useState(null);
@@ -401,14 +419,17 @@
       const guideCursors=React.useRef(new Map()),jumpSequence=React.useRef(0);
       const lifetime=React.useRef({live:true,revision:0,abort:null,task:null}),heading=React.useRef(null),surface=React.useRef(null),dock=React.useRef(null),dockSurface=React.useRef(null),readingPosition=React.useRef(0);
       const modePositions=React.useRef({original:0,readable:0,explanation:0}),jumping=React.useRef(false);
-      const explanation=useReportExplanation(data?.source,explaining,busy||loading||readableBusy,minimized);
-      const floating=useFloatingWindow({id:'report-reading',ref:surface,active:!minimized,wide,onWideChange:setWide,minWidth:320,minHeight:300});
+      const indexChanged=readerState?.instanceId!==data?.observedState?.instanceId||readerState?.rev!==data?.observedState?.rev;
+      const stale=indexChanged&&!!data?.source&&Array.isArray(records)&&(!record?.final||record.available===false||record.hash&&record.hash!==data.source.hash);
+      const source=stale?undefined:data?.source,result=stale?undefined:data?.result;
+      const explanation=useReportExplanation(source,explaining,busy||loading||readableBusy,minimized);
+      const floating=useFloatingWindow({id:'report-reading',ref:surface,active:!minimized&&!pinned,wide,onWideChange:setWide,minWidth:320,minHeight:300});
       useFloatingDock(dockSurface,minimized);
       const latest=React.useRef(data);latest.current=data;
       const clearReadableNotice=()=>{readableNoticeRef.current=null;setReadableNotice(null);};
       const stop=()=>{const own=lifetime.current,task=own.task;own.revision++;own.abort?.abort();own.abort=null;own.task=null;
         if(task)void actionRequest('report-visualization',{action:'cancel',sessionId,seq,presentation:'emphasis',requestId:task.requestId,sourceHash:task.hash}).catch(()=>{});};
-      const stopReadable=()=>{clearReadableNotice();setReadableRetry(null);const own=readableLifetime.current,task=own.task;own.revision++;own.abort?.abort();own.abort=null;own.task=null;
+      const stopReadable=()=>{clearReadableNotice();setReadableRetry(null);const own=readableLifetime.current,task=own.task;task?.untrack?.();own.revision++;own.abort?.abort();own.abort=null;own.task=null;
         if(task)void actionRequest('report-visualization',{action:'cancel',sessionId,seq,presentation:'readable',requestId:task.requestId,sourceHash:task.hash}).catch(()=>{});};
       const acceptReadable=(value,source)=>{
         if(!value?.source||value.source.sessionId!==sessionId||value.source.seq!==seq||value.source.hash!==source.hash)throw Error('report-source-changed');
@@ -429,7 +450,8 @@
         // Local jobs own the live busy state. A cache read's running flag is only a snapshot;
         // the Host still rejects a conflicting job without permanently disabling this action.
         if(!source||source.hash!==hash||!own.live||own.abort||own.task||reportReadingRuntime.minimized||readableBusy||readableLoading||busy||loading||!latest.current?.available)return;
-        stopReadable();const token=own.revision,abort=new AbortController(),requestId=chatNonce();own.abort=abort;own.task={requestId,hash:source.hash};setReadableBusy(true);setReadableInfo('正在整理句子，原文和已有顺畅稿保留。');setReadableIssue(null);
+        stopReadable();const token=own.revision,abort=new AbortController(),requestId=chatNonce();own.abort=abort;own.task={requestId,hash:source.hash,ids:{sessionId,seq,presentation:'readable'}};
+        trackReaderJob(own.task,()=>requestStop(true));setReadableBusy(true);setReadableInfo('正在整理句子，原文和已有顺畅稿保留。');setReadableIssue(null);
         try{const response=await fetch(ROUTE+'/report-visualization',{method:'POST',headers:{'content-type':'application/json'},signal:abort.signal,
           body:JSON.stringify({action:'generate',sessionId,seq,presentation:'readable',sourceHash:hash,requestId,...(regenerate?{regenerate:true}:{}),...(withoutThinking?{thinking:false}:{})})});const value=await response.json();
           if(!own.live||token!==own.revision)return;if(!response.ok)throw Object.assign(Error(value.error??value.reason),{issue:value.issue});
@@ -437,7 +459,7 @@
         }catch(error){if(own.live&&token===own.revision&&!abort.signal.aborted){
           if(!withoutThinking&&error.message==='report-thinking-unavailable'){setReadableInfo('');setReadableRetry({hash,regenerate});}
           else setReadableInfo(error.message==='report-cancelled'?'已停止整理，原文和已有顺畅稿保留。':error.issue?.code==='readable-all-fallback'?'这次没有可用的润色段落，已保留上次的顺畅稿。':reportReadingError(error.message));setReadableIssue(error.issue??null);}}
-        finally{if(own.live&&token===own.revision){own.abort=null;own.task=null;setReadableBusy(false);}}
+        finally{if(own.live&&token===own.revision){own.task?.untrack?.();own.abort=null;own.task=null;setReadableBusy(false);}}
       };
       const requestReadable=(regenerate=false,retryHash)=>{const own=readableLifetime.current,source=latest.current?.source;
         if(!source||!own.live||own.abort||own.task||readableNoticeRef.current||readableBusy||readableLoading||busy||loading||!latest.current?.available)return;
@@ -455,7 +477,8 @@
       const accept=value=>{
         if(value?.source&&(value.source.sessionId!==sessionId||value.source.seq!==seq||typeof value.source.hash!=='string'||typeof value.source.text!=='string'||!Array.isArray(value.source.blocks)))throw Error('report-source-changed');
         const compatible=value?.result?.schemaVersion===2&&Array.isArray(value.result.annotations);
-        const next={...value,result:compatible?value.result:undefined,cached:compatible&&value.cached===true};setData(next);latest.current=next;
+        const observed=states.get(sessionId);
+        const next={...value,observedState:{instanceId:observed?.instanceId,rev:observed?.rev},result:compatible?value.result:undefined,cached:compatible&&value.cached===true};setData(next);latest.current=next;
       };
       const load=async(refreshReadable=false)=>{stop();const own=lifetime.current,token=own.revision,abort=new AbortController(),previousHash=latest.current?.source?.hash;own.abort=abort;setLoading(true);setInfo('');setIssue(null);
         try{const response=await fetch(ROUTE+'/report-visualization?session='+encodeURIComponent(sessionId)+'&seq='+seq+'&presentation=emphasis',{signal:abort.signal});const value=await response.json();
@@ -479,11 +502,12 @@
         }catch(error){if(own.live&&token===own.revision&&!abort.signal.aborted){setInfo(error.message==='report-cancelled'?'已停止分析，原文和已有导览保留。':reportReadingError(error.message));setIssue(error.issue??null);}}
         finally{if(own.live&&token===own.revision){setBusy(false);own.abort=null;own.task=null;}}
       };
-      const source=data?.source,result=data?.result;
+      React.useEffect(()=>{setComparison(false);},[source?.hash]);
+      React.useEffect(()=>{if(stale){stop();latest.current=null;setData({reason:'report-source-changed'});setBusy(false);setLoading(false);}},[stale]);
       // The opener owns this report's resource scope, even after the main session changes.
       // A changed report must never inherit another source's cwd or callbacks.
       const media=React.useMemo(()=>reportMarkdownMedia(markdownOwner?.sessionId===sessionId&&markdownOwner?.seq===seq
-        &&markdownOwner?.text===source?.text?markdownOwner:undefined,source),[markdownOwner,sessionId,seq,source?.text]);
+        &&(source&&(markdownOwner?.text===source.text||(source.hash&&markdownOwner?.hash===source.hash)))?markdownOwner:undefined,source),[markdownOwner,sessionId,seq,source?.text,source?.hash]);
       const readableResult=source&&readableData?.source?.hash===source.hash&&readableReportMatches(readableData.result,source)?readableData.result:null;
       const readingPlan=React.useMemo(()=>source?createReportReadingPlan(source,result):null,[source,result]);
       React.useEffect(()=>{setFocused(false);setJump(null);setGuidePosition(null);guideCursors.current.clear();stopReadable();readableLifetime.current.loadedHash=null;setReadableData(null);setReadableLoading(false);setReadableBusy(false);setReadableInfo('');setReadableIssue(null);modePositions.current={original:0,readable:0,explanation:0};setView('original');setVisited(false);},[source?.hash]);
@@ -502,15 +526,23 @@
           const {ok,value}=await actionRequest('report-visualization',{action:'cancel',sessionId,seq,presentation:isReadable?'readable':'emphasis',requestId:task.requestId,sourceHash:task.hash});
           if(!own.live||own.task!==task)return;
           if(!ok)throw Error('cancel-request-failed');
-          if(value?.outcome==='saving')show('正在保存，完成后会显示结果。');
-        }catch{if(own.live&&own.task===task){task.stopRequested=false;show('停止请求未送达，仍在等待本次结果。');}}
+          if(value?.outcome==='saving'){show('正在保存，完成后会显示结果。');return false;}
+          return true;
+        }catch{if(own.live&&own.task===task){task.stopRequested=false;show('停止请求未送达，仍在等待本次结果。');}return false;}
       };
       const copy=async()=>{if(!source)return;const notify=explaining?explanation.setInfo:readable?setReadableInfo:setInfo;
         try{await navigator.clipboard.writeText(source.text);notify('已复制完整原文。');}
         catch{notify('当前环境暂不支持复制，请在「完整原文」中选中文字复制。');}};
       const copyReadable=async()=>{if(!readableResult)return;try{await navigator.clipboard.writeText(readableResult.blocks.map(block=>block.text.trim()).join('\n\n'));setReadableInfo('已复制顺畅稿。原始报告仍可在「完整原文」中核对。');}catch{setReadableInfo('当前环境暂不支持复制，请选中顺畅稿后复制。');}};
+      useLayoutEffect(()=>{
+        const restore=reportReadingRuntime.scrollRestore;
+        if(!restore||!surface.current?.contains(restore.content))return;
+        restore.content.scrollTop=restore.top;
+        reportReadingRuntime.scrollRestore=undefined;
+      });
       const close=()=>{stop();stopReadable();explanation.dispose();onClose();};
       const selectView=next=>{
+        setComparison(false);
         if(next!==view){
           clearReadableNotice();explanation.dismiss();
           modePositions.current[view]=surface.current?.querySelector('.rr-content')?.scrollTop??0;
@@ -525,10 +557,24 @@
         surface.current?.querySelector('[data-explain-tab]')?.focus({preventScroll:true});
       };
       const jumpFromExplanation=blockId=>{
-        jumping.current=true;
+        jumping.current=view!=='original';
         selectView('original');setFocused(false);
         setJump({blockId,token:++jumpSequence.current,sourceHash:source.hash,keyboard:true});
       };
+      const usedLocation=React.useRef(null);
+      React.useEffect(()=>{
+        if(!location||!source||usedLocation.current===location)return;
+        usedLocation.current=location;
+        heading.current?.focus({preventScroll:true});
+        if(source.hash===location.hash&&!location.blockId){
+          selectView('original');setFocused(false);setJump(null);
+          setInfo('在这份定稿的人格转述中找到相同文字，请对照完整原文。');return;
+        }
+        if(source.hash!==location.hash||!source.blocks.some(b=>b.id===location.blockId)){
+          selectView('original');setInfo('原文已更新，请重新查找。');return;
+        }
+        jumpFromExplanation(location.blockId);
+      },[location,source]);
       const visibleInfo=explaining?explanation.info:readable?readableInfo:info;
       const visibleIssue=explaining?explanation.issue:readable?readableIssue:issue;
       const visibleData=explaining?explanation.current:readable?readableData:data;
@@ -540,18 +586,20 @@
         readableNotice&&!minimized?h(ReadableGenerationNotice,{onClose:clearReadableNotice,onConfirm:confirmReadable}):null,minimized?h('div',{ref:dockSurface,className:'dsh-report-reading-dock','data-dock-order':1,'data-busy':anyBusy,style:themeStyle,role:'region','aria-label':'已最小化的报告阅读页'},
         h('button',{ref:dock,type:'button','aria-label':'恢复报告阅读页',title:anyBusy?'正在整理报告':'原始报告与阅读导览',onClick:()=>reportReadingRuntime.restore()},h('span',{className:'rr-dock-icon','aria-hidden':true},'▤'),h('span',null,anyBusy?'整理中':'阅读页')),
         h('button',{type:'button','aria-label':'关闭报告阅读页',title:anyBusy?'关闭并停止本页未完成的生成':'关闭报告阅读页',onClick:close},'×')):null,
-        h('section',{ref:surface,className:'dsh-report-reading',role:'dialog','aria-label':'报告阅读页','aria-modal':false,'data-wide':wide,'data-reading-theme':readingTheme.theme.id,'data-reading-appearance':readingTheme.theme.appearance,style:minimized?{...themeStyle,display:'none'}:themeStyle,onKeyDown:event=>{
+        h('section',{ref:surface,className:'dsh-report-reading',role:'dialog','aria-label':'报告阅读页','aria-modal':false,'data-wide':wide,'data-reading-theme':readingTheme.theme.id,'data-reading-appearance':readingTheme.theme.appearance,'data-pinned':pinned,style:minimized?{...themeStyle,display:'none'}:themeStyle,onKeyDown:event=>{
           if(event.key==='Escape'&&!event.nativeEvent?.isComposing){event.preventDefault();event.stopPropagation();close();}}},
-          h(FloatingWindowHandles,{controls:floating,label:'报告阅读页'}),
-          h('header',{...floating.dragProps,className:'rr-head'},h('div',{className:'rr-head-title'},h('h2',{ref:heading,tabIndex:-1},'报告阅读页'),h('small',null,'保留原文 · 按需展开')),
+          pinned?null:h(FloatingWindowHandles,{controls:floating,label:'报告阅读页'}),
+          h('header',{...(pinned?{}:floating.dragProps),className:'rr-head'},h('div',{className:'rr-head-title'},h('h2',{ref:heading,tabIndex:-1},'报告阅读页'),h('small',null,'保留原文 · 按需展开')),
             h('div',{className:'rr-head-actions'},h('button',{type:'button','aria-label':'复制完整原文',disabled:!source,onClick:()=>void copy()},'复制'),
-              h('button',{type:'button','aria-label':'最小化报告阅读页',title:'最小化',onClick:()=>reportReadingRuntime.minimize()},'—'),
-              h('button',{type:'button','aria-label':wide?'还原报告阅读页':'放大报告阅读页',onClick:()=>setWide(!wide)},wide?'还原':'放大'),h('button',{type:'button','aria-label':'关闭报告阅读页',title:anyBusy?'关闭并停止本页未完成的生成':'关闭报告阅读页',onClick:close},'关闭'))),
-          source?h('div',{className:'rr-toolbar'},h('div',{className:'rr-reading-mode',role:'group','aria-label':'阅读范围'},
+              pinned?null:h('button',{type:'button','aria-label':'最小化报告阅读页',title:'最小化',onClick:()=>reportReadingRuntime.minimize()},'—'),
+              pinned?null:h('button',{type:'button','aria-label':wide?'还原报告阅读页':'放大报告阅读页',onClick:()=>setWide(!wide)},wide?'还原':'放大'),h('button',{type:'button','aria-label':'关闭报告阅读页',title:anyBusy?'关闭并停止本页未完成的生成':'关闭报告阅读页',onClick:close},'关闭'))),
+          source?h('div',{className:'rr-toolbar'},h('div',{className:'rr-reading-mode','data-comparing':comparison,role:'group','aria-label':'阅读范围'},
             h('button',{type:'button','aria-pressed':original&&!focused,onClick:()=>{selectView('original');setFocused(false);}},'完整原文'),
             h('button',{type:'button','aria-pressed':original&&focused,onClick:()=>{selectView('original');setFocused(true);}},'重点阅读'),
-            h('button',{type:'button','aria-pressed':readable,onClick:()=>selectView('readable')},'顺畅阅读'),
+            h('button',{type:'button','data-readable-tab':'','aria-pressed':readable,onClick:()=>selectView('readable')},'顺畅阅读'),
             h('button',{type:'button','data-explain-tab':'','aria-pressed':explaining,onClick:()=>selectView('explanation')},'通俗解释')),
+            readerSidebar?h('button',{type:'button',className:'rr-pin',onClick:()=>pinned?placeReader(false):pinReader()},pinned?'移回浮窗':'固定到右栏'):null,
+            view==='original'?h('button',{type:'button','aria-expanded':comparison,onClick:()=>{setComparison(!comparison);const el=surface.current?.querySelector('.rr-content');if(el)el.scrollTop=0;}},comparison?'返回原文':'对照上次'):null,
             h('details',{className:'rr-appearance'},h('summary',null,'阅读外观'),h('div',{className:'rr-appearance-options'},
               h('div',{className:'rr-theme-fields'},h('label',{className:'rr-theme-field'},'阅读主题',h('select',{'aria-label':'阅读主题',value:readingTheme.preference.theme,onChange:event=>readingTheme.change({theme:event.target.value})},...[['system','跟随 DSH'],['catppuccin','Catppuccin'],['nord','Nord'],['rosepine','Rosé Pine']].map(([value,label])=>h('option',{key:value,value},label)))),
                 h('label',{className:'rr-theme-field'},'外观',h('select',{'aria-label':'阅读页外观',disabled:readingTheme.preference.theme==='system',value:readingTheme.preference.theme==='system'?'auto':readingTheme.preference.appearance,title:readingTheme.preference.theme==='system'?'跟随 DSH 主题时，明暗由客户端决定':undefined,onChange:event=>readingTheme.change({appearance:event.target.value})},h('option',{value:'auto'},'跟随客户端'),h('option',{value:'light'},'浅色'),h('option',{value:'dark'},'深色'))),
@@ -559,13 +607,16 @@
                 readingTheme.notice?h('p',{className:'rr-theme-notice',role:'status'},readingTheme.notice):null)))):null,
           original&&guideGroups.length?h('nav',{className:'rr-guide','aria-label':'原文导览'},h('span',null,'跳到'),...guideGroups.map(group=>h('button',{key:group.kind,type:'button','data-kind':group.kind,'aria-pressed':guidePosition?.kind===group.kind,'aria-label':'查看'+guideLabels[group.kind]+'，共 '+group.items.length+' 处',title:'逐处定位原文，保留原顺序',onClick:event=>navigate(group,event)},guideLabels[group.kind],h('span',{'aria-hidden':true},group.items.length))),h('span',{className:'rr-sr-only',role:'status','aria-live':'polite'},guidePosition?'已定位'+guideLabels[guidePosition.kind]+'，第 '+guidePosition.index+' 处，共 '+guidePosition.total+' 处':'')):null,
           h('main',{className:'rr-content','aria-label':'报告阅读内容'},source?h(React.Fragment,null,
+            comparison?h(ReportComparison,{key:source.hash,source,history:record?.hash===source.hash?prior:[],jump:jumpFromExplanation,explain:explainBlock,busy:anyBusy}):null,
+            original&&jump?.sourceHash===source.hash&&!targetIds.has(jump.blockId)
+              ?h('p',{className:'rr-reading-status',role:'status'},'原文第 '+jump.blockId.slice(1)+' 段不便自动定位，请手动核对。'):null,
             original&&focused?h('p',{className:'rr-reading-status',role:'status'},readingStatus.folded?'已收起 '+readingStatus.folded+' 段补充说明；结论、条件与风险仍保留，可逐段展开。':readingStatus.foldable?'补充说明已全部展开，原文顺序保持不变。':!result?'完整原文保持可读。分析阅读重点后，可收起能可靠定位的补充说明。':!Array.isArray(result.reading)?'这份分析没有段落分类，原文保持完整；可按需重新分析。':'没有可安全收起的说明，原文保持完整。'):null,
             original&&!result?h('div',{className:'rr-intro'},h('p',null,'原文已完整载入。分析后可定位重点，点段旁的 ? 可单独解释。'),h('button',{type:'button','data-primary':'',disabled:anyBusy||loading,onClick:()=>void generate()},busy?'正在分析…':'分析阅读重点')):null,
             original&&warnings.length?h('details',{className:'rr-explanation','aria-label':'本次分析说明'},h('summary',null,contentWarnings.length?'部分结果未采用，原文保持完整':'已规范化分析格式'),h('p',null,'只有能与原文可靠对应的段落才会加入导览或收起。无法核对的结果会被忽略，原文保持完整。')):null,
             readable?h(React.Fragment,null,h('div',{className:'rr-readable-note'},h('p',null,'段旁 ↔ 可对照原文；重要事实、条件与风险请核对。'),
               readableResult?h('button',{type:'button',onClick:()=>void copyReadable()},'复制顺畅稿'):null),
               readableResult?h(ReportReadableDocument,{source,result:readableResult,warnings:readableData.warnings,media,onExplain:explainBlock}):h('div',{className:'rr-intro'},h('p',null,readableLoading?'正在读取已有顺畅稿…':'首次生成会调用一次模型，原始报告保持不变。'),h('button',{type:'button','data-primary':'',disabled:anyBusy||loading||readableLoading,onClick:()=>requestReadable()},readableBusy?'正在整理…':'生成顺畅稿'))):null,
-            visited?h('div',{hidden:!explaining},h(ReportExplanationPanel,{key:source.hash,controller:explanation,source,readingPlan,targets:targetIds,jump:jumpFromExplanation})):null,
+            visited?h('div',{hidden:!explaining},h(ReportExplanationPanel,{key:source.hash,visible:explaining&&!minimized,controller:explanation,source,readingPlan,targets:targetIds,jump:jumpFromExplanation})):null,
             h('div',{hidden:!original,'aria-hidden':!original||undefined},h(ReportOriginalDocument,{source,readingPlan,focused,jump,onReadingStatus:readingChanged,active:!minimized&&original,media,onExplain:explainBlock}))):
             h('div',{className:'rr-unavailable'},loading?h('p',{role:'status'},'正在读取原始报告…'):h(React.Fragment,null,h('h3',null,'这份报告暂时无法读取'),h('p',null,reportReadingError(data?.reason)),h('button',{type:'button',onClick:()=>void load()},'重新读取')))),
           visibleInfo||retry?h('div',{className:'rr-status',role:'status','aria-live':'polite'},visibleInfo?h('p',null,visibleInfo):null,

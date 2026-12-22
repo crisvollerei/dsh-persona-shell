@@ -127,6 +127,9 @@ const entry = `
     }
     return respond({});
   };
+  plugin.__testing.mountReportExtensions({slots:{inject(){}}, inject(keys,setup){
+    if(keys[0]==='sessionPanelActivities')setup({effect:fn=>fn(),get:()=>({register(def){window.panel=def;return()=>{};}})});
+  }});
   plugin.__testing.applyControls({ instanceId: 'precision-test', controlRev: 1,
     settings: { enabled: true }, sessionSwitches: { rev: 1, values: {} } }, 1);
   function OfficialReport({ node }) {
@@ -205,12 +208,18 @@ try {
       assert.equal(await button(page, '正在思考转写…').isDisabled(), true);
       await page.evaluate(() => window.advancePrecision('reviewing'));
       await offer(page).getByText(/第 2\/2 步/).waitFor();
-      await button(page, '停止').click();
+      assert.deepEqual(await page.evaluate(()=>{
+        const store=window.panel.observe('work');const [item]=store.getSnapshot();window.oldActivity=item;
+        item.action.onClick();return [item.text, document.activeElement.dataset.personaShell,window.panel.observe('other').getSnapshot().length];
+      }),['正在进行高精度转述','precision-offer',0]);
+      if(width===390)await button(page, '停止').click();
+      else assert.equal(await page.evaluate(()=>window.oldActivity.onStop()),true);
       await button(page, '启用高精度转述').waitFor();
       await offer(page).getByRole('alert').filter({ hasText: '已停止' }).waitFor();
       assert.equal(await page.locator('[data-official-report]').innerText(), original);
       await button(page, '启用高精度转述').click();
       await page.evaluate(() => window.advancePrecision('reviewing'));
+      assert.equal(await page.evaluate(()=>window.oldActivity.onStop()),false);
       const verdict = width === 390 ? 'mismatch' : 'consistent';
       await page.evaluate(verdict => window.finishPrecision(verdict), verdict);
       await card(page).waitFor();
@@ -260,6 +269,8 @@ try {
       await page.keyboard.press('Escape');
       await reader.waitFor({ state: 'detached' });
       const posts = await page.evaluate(() => window.precisionHost.posts);
+      assert.ok(posts[0].requestId && posts[0].requestId===posts[1].requestId && posts[2].requestId!==posts[1].requestId);
+      assert.equal(await page.evaluate(()=>window.panel.observe('work').getSnapshot().length),0);
       assert.deepEqual(posts.map(post => post.action), ['run', 'cancel', 'run']);
       results.push({ theme, width, verdict, geometry, posts: posts.length });
       await page.close();

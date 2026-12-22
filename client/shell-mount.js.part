@@ -20,10 +20,11 @@
         ReportVisualizationWindow,
         reportFileMediaUrl,
         reportMarkdownMedia,
-        reportReadingRuntime,
+        reportReadingRuntime, mountReportExtensions, compareReportBlocks, ReportComparison,
         SessionPersonaSwitch,
         WorkInputBridge,
         PersonaChatWindow,
+        chatInputHistory,
         RoomChatWorkspace,
         ChatSupportStatus,
         RoomAvatar,
@@ -239,10 +240,13 @@
         const removeTimers = () => {
           stopped = true;
           chatRuntime.dispose();
+          reportSearch?.();
           reportReadingRuntime.dispose();
           clientStopped = true;
           if (progressViewerSession !== undefined) announceProgressView(undefined);
           progressEnabled = false;
+          resetCompletionNotices();
+          completionWorkspace = undefined;
           clearTimeout(syncTimer);
           if (heartbeatTimer !== undefined) clearInterval(heartbeatTimer);
           if (inFlightController !== undefined) inFlightController.abort();
@@ -339,15 +343,23 @@
           label: '人格套壳',
         }, SettingsSection));
 
+        if (typeof ctx.inject === 'function') ctx.inject(['uiWorkspace'], owner => {
+          const workspace = owner.get('uiWorkspace');
+          completionWorkspace = workspace;
+          owner.effect(() => () => { if (completionWorkspace === workspace) completionWorkspace = undefined; });
+        });
+
         // Optional: hosts without the account API simply show user bubbles.
         if (typeof ctx.inject === 'function') ctx.inject(['remote', 'remote.account'], (owner) => {
           const remote = owner.get('remote');
           if (typeof remote?.account?.getProfile !== 'function' || typeof remote?.account?.getState !== 'function') return;
-          const release = accountAvatarSource.bind(remote, () => ({ version: 'dsh-persona-shell/0.5.8',
+          const release = accountAvatarSource.bind(remote, () => ({ version: 'dsh-persona-shell/0.5.9',
             locale: typeof navigator !== 'undefined' ? navigator.language : 'zh-CN', timezoneOffsetSeconds: -new Date().getTimezoneOffset() * 60 }));
           owner.effect(() => release);
           if (typeof owner.on === 'function') owner.on('connection/reset', () => { void accountAvatarSource.refresh(); });
         });
+
+        mountReportExtensions(ctx);
 
         // One switch per Session, in the header's right-aligned utilities.
         // It also tells the page-wide takeover which Session is on screen.

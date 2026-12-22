@@ -638,6 +638,36 @@ test('disabled startup retains delegated report tools and unload releases all ob
   assert.equal(app.intervals.size, 0);
 });
 
+test('recall respects room scope and includes pending plain text in newest-first order', async t => {
+  const app = await mount(t);
+  const { chatInputHistory } = app.module.__testing;
+  const group = (head, text) => ({head, parts:[{text}]});
+  const queue = (scopeKey, status, text) => ({scopeKey,status,parts:[{text}]});
+  const groups = [group({scopeKey:null,contextKey:null},'legacy'),group({},'unknown'),
+    group({contextKey:'current'},'old'),group({scopeKey:'other',contextKey:'current'},'foreign'),
+    group({scopeKey:'current'},'new')];
+  const queued = [queue(null,'pending','unknown'),queue('current','sending','sending'),queue('current','failed','failed'),
+    queue('other','pending','foreign'),queue('current','pending','pending'),
+    {scopeKey:'current',status:'pending',parts:[{text:'image',images:[{}]},{text:' '}] }];
+  assert.deepEqual(Array.from(chatInputHistory(groups,queued,'current'), part=>part.text),['pending','sending','new','old']);
+});
+
+test('unavailable reader services cannot prevent mounting the remaining integrations', async t => {
+  const app = await mount(t);
+  const { mountReportExtensions, ProgressNotice } = app.module.__testing;
+  const failure = () => { throw Error('optional host service changed'); };
+  const visited = [];
+  mountReportExtensions({slots:{inject:failure},inject(keys,setup){
+    visited.push(keys[0]);
+    if(keys[0]==='uiSession.sessionStatus') return setup({effect:fn=>fn(),get:()=>({getSnapshot:failure,subscribe:()=>({})})});
+    const broken={register:failure,openTabIn:failure};
+    setup({effect:fn=>fn(),get:()=>broken,slots:{inject:failure}});
+  }});
+  assert.deepEqual(visited,['uiSession.sessionStatus','sessionPanelActivities','sidebarRightTabs']);
+  assert.doesNotThrow(()=>mountReportExtensions({slots:{inject:failure},inject:failure}));
+  assert.equal(app.renderer.render(ProgressNotice,{sessionId:'s1'}),null);
+});
+
 test('progress has a separate list dock and its default-off component starts no poll or view lease', async (t) => {
   const app = await mount(t);
   const dock = app.registrations.find((entry) => entry.options.name === 'conversation.input.dock');
@@ -667,6 +697,17 @@ test('progress subscribes before any assistant exists, prefixes plain text local
   assert.ok(app.requests.some((request) => request.url.includes('/state?') && request.url.includes('viewing=1')));
   const views = () => app.requests.filter((request) => request.url.endsWith('/progress-view')).map((request) => JSON.parse(request.options.body));
   assert.equal(views().at(-1).visible, true);
+  const table = new Map([['other',{pendingInteraction:{}}]]);
+  let update, release;
+  app.module.__testing.mountReportExtensions({slots:{inject(){}},inject(names, install) {
+    if(names[0] !== 'uiSession.sessionStatus')return;
+    install({get:()=>({getSnapshot:()=>table,subscribe:fn=>{update=fn;return()=>{update=null;};}}),effect:fn=>{release=fn();}});
+  }});
+  assert.ok(app.renderer.render());
+  table.set('s1',{pendingInteraction:{}});update();
+  assert.equal(app.renderer.render(), null, 'official pending interaction takes priority');
+  assert.equal(views().at(-1).visible,true);
+  table.clear();update();assert.ok(app.renderer.render());release();
   app.state.progress = undefined; await app.refresh();
   assert.equal(app.renderer.render(), null, 'main output can remove the notice without changing any assistant node');
   app.dispose(); await flush();
@@ -709,7 +750,9 @@ test('cross-language final fallback renders precision offer banner, supports dis
   await reentry.props.onClick();
   const precisionCall = app.requests.find((req) => req.url.endsWith('/precision-rewrite'));
   assert.ok(precisionCall, 'clicking precision rewrite dispatches POST /precision-rewrite');
-  assert.deepEqual(JSON.parse(precisionCall.options.body), {
+  const {requestId,...runBody}=JSON.parse(precisionCall.options.body);
+  assert.ok(requestId);
+  assert.deepEqual(runBody, {
     action: 'run', sessionId: 's1', seq: 7, version: 1, personaId: 'fish',
   });
 

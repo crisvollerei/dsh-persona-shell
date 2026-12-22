@@ -54,6 +54,21 @@
         return cancel;
       }catch{/* Animation support must not affect the window's controls. */}
     }
+    const roomReceipts = new Map();
+    function observeRoomReplies(snapshot) {
+      if (!snapshot?.ready || !Array.isArray(snapshot.rooms)) return;
+      const ids = new Set(snapshot.rooms.map(item => item.id));
+      for (const id of roomReceipts.keys()) if (!ids.has(id)) roomReceipts.delete(id);
+      for (const {id, generation, replyRevision} of snapshot.rooms) {
+        if (!Number.isSafeInteger(replyRevision)) continue;
+        const previous = roomReceipts.get(id);
+        if (!previous || previous.generation !== generation || previous.instance !== snapshot.instanceId) {
+          roomReceipts.set(id, {instance:snapshot.instanceId, generation, revision:replyRevision});
+        } else if (snapshot.room?.id === id && !chatRuntime.minimized && document.visibilityState !== 'hidden') {
+          previous.revision = Math.max(previous.revision, replyRevision);
+        }
+      }
+    }
     const chatRuntime = {
       opened: false, minimized: false, root: undefined, container: undefined, motionStyle:undefined, revision:0,sessionId: undefined, conversation: undefined, focusAt: 0,
       setMinimized(value) {
@@ -89,7 +104,7 @@
       },
       close() {for(const flush of chatUiFlushers.values())flush();this.opened=false;this.minimized=false;const revision=++this.revision;
         changeChatSurface(()=>{if(this.revision!==revision||this.opened)return;this.root?.render(null);chatAnimatedAttempts.clear();for(const update of chatLaunchListeners)update();},'close');},
-      dispose() {this.revision++;this.opened=false;this.minimized=false;cancelChatMotion();this.root?.unmount();this.container?.remove();this.motionStyle?.remove();this.motionStyle=undefined;this.root=undefined;this.container=undefined;this.sessionId=undefined;this.conversation=undefined;chatContextCache=undefined;window.removeEventListener?.('storage',chatUiStorageEvent);},
+      dispose() {roomReceipts.clear();this.revision++;this.opened=false;this.minimized=false;cancelChatMotion();this.root?.unmount();this.container?.remove();this.motionStyle?.remove();this.motionStyle=undefined;this.root=undefined;this.container=undefined;this.sessionId=undefined;this.conversation=undefined;chatContextCache=undefined;window.removeEventListener?.('storage',chatUiStorageEvent);},
     };
     const chatNonce = () => window.crypto?.randomUUID?.() ?? `chat-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
     const emptyChatDraft = () => ({ text: '', requestId: chatNonce() });

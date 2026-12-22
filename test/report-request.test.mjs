@@ -68,6 +68,7 @@ test('trusted child relay instantiates report rules and expression sides without
   assert.deepEqual(prepared.expression.voice, base.voice);
   assert.ok(prepared.expression.report.some(line => line.includes('工作动作与检查结果归小鲸鲸')));
   assert.equal(prepared.expression.report.some(line => line.includes('姐姐')), false);
+  assert.ok(prepared.expression.report.some(line => line.includes('只把报告作者本人的动作归给小鲸鲸') && line.includes('引号内的“我”不换称呼')));
   prepared.expression.samples.forEach((sample, index) => {
     const separator = '\n表达：';
     assert.equal(sample.split(separator)[0], base.samples[index].split(separator)[0]);

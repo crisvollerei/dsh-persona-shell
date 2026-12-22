@@ -74,9 +74,26 @@ const snapshot=(presentation='emphasis')=>{
  if(presentation==='explanation')return {presentation,source:host.source,available:true,cached:!!host.full,result:host.full,model:host.full?{model:'report-model'}:undefined};
  const cached=presentation==='readable'?host.readableCache:host.cache;return{available:!host.unavailable,reason:host.unavailable?'report-unavailable':undefined,source:host.unavailable?undefined:host.source,result:cached?(presentation==='readable'?host.readableResult:host.result):undefined,model:cached?{provider:'local',model:presentation==='readable'&&host.readableModel||'report-model'}:undefined,cached,running:host.readRunning===true,warnings:host.warnings}};
 window.fetch=async(url,options)=>{const parsed=new URL(url,'https://local.invalid'),route=parsed.pathname;
- if(route.endsWith('/state'))return reply({instanceId:'report-test',rev:host.seq,rows:window.fallbackReason?[{seq:host.seq,final:true,status:'skipped',reason:window.fallbackReason,speaker:{id:'test',name:'测试人格'}}]:[],reports:[{seq:host.seq,final:true,available:true,hash:host.source.hash}],settings:{enabled:host.enabled},sessionEnabled:false,switchesReady:true});
+ if(route.endsWith('/state'))return reply({instanceId:'report-test',rev:host.revision??host.seq,rows:window.fallbackReason?[{seq:host.seq,final:true,status:'skipped',reason:window.fallbackReason,speaker:{id:'test',name:'测试人格'}}]:host.rows??[],reports:host.reports??[{seq:host.seq,final:true,available:true,hash:host.source.hash}],settings:{enabled:host.enabled},sessionEnabled:false,switchesReady:true});
+ if(route.endsWith('/report-speech')){
+  const provider={id:'test',name:'测试语音服务',location:'cloud',voice:'试用声音',sampleRate:24000,maxCharacters:600,...host.voice};
+  if(!options?.method){
+   if(host.delayVoiceRead){
+    host.delayVoiceRead=false;
+    options.signal.addEventListener('abort',()=>{host.voiceLookupAborted=true},{once:true});
+    await new Promise(resolve=>window.finishVoiceLookup=resolve);
+   }
+   return reply({provider:host.speech?provider:null});
+  }
+  host.spoken=JSON.parse(options.body);
+  if(!host.speech||Object.keys(provider).some(key=>host.spoken.provider[key]!==provider[key]))return reply({},503);
+  if(host.speech==='hold')return new Promise((resolve,reject)=>options.signal.addEventListener('abort',()=>{host.aborted=true;reject(Error('aborted'))}));
+  return new Response(new Uint8Array(240000),{headers:{'content-type':'application/octet-stream'}});
+ }
  if(route.endsWith('/report-visualization')){
   if(!options?.method){const mode=parsed.searchParams.get('presentation');host.reads.push(parsed.search);
+   if(host.earlier?.seq===Number(parsed.searchParams.get('seq')))return reply({available:true,source:host.earlier,cached:false});
+   if(host.previous?.seq===Number(parsed.searchParams.get('seq')))return reply({available:true,source:host.previous,cached:false});
    if(mode==='readable'&&host.failReadableRead){host.failReadableRead=false;return reply({error:'report-timeout'},503)}
    if(mode==='readable'&&host.delayOneReadableRead){host.delayOneReadableRead=false;const frozen=structuredClone(snapshot(mode));await new Promise(done=>window.finishOldRead=done);return reply(frozen)}
    if(host.holdRead)await new Promise(resolve=>window.releaseRead=resolve);return reply(snapshot(mode))}
@@ -104,8 +121,30 @@ window.fetch=async(url,options)=>{const parsed=new URL(url,'https://local.invali
  if(route.endsWith('/models'))return reply(parsed.searchParams.has('provider')?{models:[{id:'report-model',name:'报告模型'}]}:{providers:[{provider:'local',name:'本地提供方'}]});return reply({});};
 Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async text=>window.copiedText=text}});
 plugin.__testing.applyControls({instanceId:'report-test',controlRev:1,settings:{enabled:false},sessionSwitches:{rev:1,values:{work:false}}},1);
+plugin.__testing.mountReportExtensions({slots:{inject(name,mount){if(name.endsWith('selection-actions'))mount();},register(def,Action){
+ const el=document.createElement('div');document.body.appendChild(el);
+ createRoot(el).render(h(Action,{...def.inject('work'),readText:()=>window.selectionPhrase}));
+}},inject(keys, setup){
+ if(keys[0]==='sessionPanelActivities')setup({effect:fn=>fn(),get:()=>({register(def){window.panel=def;return()=>{};}})});
+}});
+window.mountTestPane=()=>plugin.__testing.mountReportExtensions({slots:{inject(){}},inject(keys,setup){
+ if(keys[0]!=='sidebarRightTabs')return;
+ const pane=document.createElement('aside');pane.style.cssText='position:fixed;top:0;right:0;width:320px;height:760px';document.body.appendChild(pane);
+ const tabs={register(){return()=>{}}},sidebar={openTabIn(){}};
+ setup({effect:fn=>fn(),get:name=>name==='sidebarRight'?sidebar:tabs,slots:{inject:(name,cb)=>cb(),register:(d,Pane)=>{
+  const root=createRoot(pane);root.render(h(React.Fragment,null,h(Pane,{}),h(Pane,d.inject('work'))));return()=>root.unmount();
+ }}});
+}});
 function OfficialReport({node}){React.useEffect(()=>{window.officialMounts=(window.officialMounts??0)+1;return()=>window.officialUnmounts=(window.officialUnmounts??0)+1},[]);return h('pre',{'data-official-report':''},node.data.blocks.map(b=>b.text).join('\\n'))}
 function App(){const[,update]=React.useState(0);window.repaint=()=>{update(n=>n+1);void plugin.__testing.refreshState('work')};const node={key:'assistant:'+host.seq,location:{kind:'step',turn:{status:'closed'}},data:{status:'settled',blocks:[{kind:'text',text:'源工作流的完整最终报告。'}],finalNode:{seq:host.seq},step:1}};return h('article',null,h('h1',null,'正式工作汇报'),h(plugin.__testing.PersonaStep,{delegate:{entry:{component:OfficialReport}},node,sessionId:'work',renderFactorySlot:()=>null}));}
+window.mockInput=()=>{
+ const div=document.createElement('div');document.body.appendChild(div);
+ const state=window.inputState={phase:'plain',draft:'',draftRev:1,occurrences:[],attachmentIds:[]};
+ createRoot(div).render(h(React.Fragment,null,h(plugin.__testing.PersonaChatLauncher,{sessionId:'work'}),
+   h(plugin.__testing.WorkInputBridge,{sessionId:'work',useInput:f=>f(state),inputActions:{
+    captureInsertion:()=>({start:0,end:0,draftRev:state.draftRev}),insertText:text=>{state.draft=text;state.draftRev++;return true;}
+   }})));
+};
 window.readingRuntime=plugin.__testing.reportReadingRuntime;const appRoot=createRoot(document.getElementById('app'));window.showSettings=()=>appRoot.render(h(plugin.__testing.SettingsSection));appRoot.render(h(App));
 `;
 const bundle=buildSync({stdin:{contents:entry,resolveDir:path.dirname(deps.resolve('react'))},bundle:true,write:false,platform:'browser',format:'iife',define:{'process.env.NODE_ENV':'"development"'},logLevel:'silent'}).outputFiles[0].text;
@@ -215,7 +254,11 @@ async function checkReadableStopDuringSave(width,height){
   await reader.getByLabel('原始报告全文',{exact:true}).waitFor();await btn('顺畅阅读').click();await draft.getByText(first,{exact:true}).waitFor();
   for(const failSave of [false,true]){
    await page.evaluate(fail=>Object.assign(window.visualMock,{saving:true,hold:true,failSave:fail}),failSave);
-   await btn('重新生成顺畅稿').click();await btn('停止整理').click();
+   await btn('重新生成顺畅稿').click();await btn('停止整理').waitFor();
+   await btn('完整原文').click();
+   assert.equal(await page.evaluate(()=>{const [job]=window.panel.observe('work').getSnapshot();window.job=job;job.action.onClick();return job.text;}),'正在生成顺畅稿');
+   await draft.waitFor();
+   if(failSave)await btn('停止整理').click();else assert.equal(await page.evaluate(()=>window.job.onStop()),false);
    await reader.locator('.rr-status').filter({hasText:/正在保存/}).waitFor();
    assert.doesNotMatch(await reader.innerText(),/已停止整理/,'stop during an irreversible save cannot confirm cancellation');
    assert.ok(!await btn('停止整理').count()||await btn('停止整理').isDisabled(),'no duplicate stop once the Host reports saving');
@@ -290,6 +333,134 @@ async function checkReadableReviewLinks(width,height){
   assert.equal(await writes(),1,'explicit regeneration is the sole post, with no automatic retry');
  }finally{await page.close();}
 }
+async function checkPinnedReader() {
+ const page=await prepare();page.setDefaultTimeout(5500);
+ const button=name=>page.getByRole('button',{name,exact:true});
+ try {
+  await page.evaluate(()=>{
+    window.mountTestPane();
+    window.panel.observe('work').subscribe(()=>{throw Error('broken third party observer')});
+    window.visualMock.hold=true;
+  });
+  await button('阅读报告').click();await page.locator('.rr-ex-point').first().waitFor();
+  const content=page.locator('.dsh-report-reading .rr-content');
+  const setPosition=()=>content.evaluate(el=>{el.scrollTop=75;return el.scrollTop;});
+  const position=await setPosition();assert.ok(position>0);
+  await button('固定到右栏').click();
+  const reader=page.locator('aside .dsh-report-reading[data-pinned=true]');
+  await reader.waitFor();assert.equal(await content.evaluate(el=>el.scrollTop),position);
+  await page.evaluate(()=>window.readingRuntime.minimize());
+  assert.ok(await reader.isVisible());assert.equal(await page.locator('.dsh-report-reading-dock').count(),0);
+  assert.equal(await page.locator('aside').getByText('在右栏继续阅读').count(),0);
+  const point=reader.locator('[data-explain-ref=b2] .rr-ex-point');await point.waitFor();
+  for(const width of [320,400,450]){
+    await page.locator('aside').evaluate((el,w)=>el.style.width=w+'px',width);
+    await point.scrollIntoViewIfNeeded();
+    assert.ok(await point.evaluate(el=>{
+      const rect=el.getBoundingClientRect(),box=el.closest('.rr-content').getBoundingClientRect();
+      return rect.left>=box.left&&rect.right<=box.right;
+    }),'point is reachable at '+width);
+    assert.ok(await reader.locator('.rr-toolbar').evaluate(el=>el.scrollWidth<=el.clientWidth+1),'toolbar fits at '+width);
+    if(values.output&&width===320)await reader.screenshot({path:path.join(values.output,'pinned-320.png'),animations:'disabled'});
+  }
+  await button('分析阅读重点').click();await page.waitForFunction(()=>!!window.releaseGeneration);
+  await button('通俗解释').click();
+  await page.evaluate(()=>{window.visualMock.hold=false;window.releaseGeneration()});
+  await page.waitForFunction(()=>!!window.visualMock.cache);
+  await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done()))));
+  await button('完整原文').click();await point.waitFor();
+  await reader.getByRole('navigation',{name:'原文导览'}).waitFor();
+  await page.evaluate(()=>window.visualMock.readableCache=true);
+  await button('顺畅阅读').click();
+  const passage=reader.locator('[data-readable-ref=b2]');await passage.waitFor();
+  for(const width of [320,400,450]){
+    await page.locator('aside').evaluate((el,w)=>el.style.width=w+'px',width);
+    await passage.hover();
+    const offsets=await passage.evaluate(el=>{
+      const bounds=el.closest('.rr-content').getBoundingClientRect();
+      return [el.querySelector('.rr-source-toggle').getBoundingClientRect().left-bounds.left,
+        bounds.right-el.querySelector('.rr-ex-point').getBoundingClientRect().right];
+    });
+    assert.ok(offsets.every(px=>px>=0),'both controls fit at '+width+' with margins '+offsets);
+  }
+  await passage.locator('.rr-source-toggle').click();await passage.getByRole('region',{name:'本段原文'}).waitFor();
+  await button('完整原文').click();await point.waitFor();
+  await setPosition();await button('移回浮窗').click();await reader.waitFor({state:'detached'});
+  assert.equal(await content.evaluate(el=>el.scrollTop),position);
+  await page.locator('.dsh-report-reading .rr-ex-point').first().waitFor();
+ } finally {await page.close();}
+}
+async function checkReaderReconnect() {
+ const page=await prepare();page.setDefaultTimeout(5000);
+ try {
+  await page.getByRole('button',{name:'阅读报告',exact:true}).waitFor();
+  await page.evaluate(()=>{window.visualMock.holdRead=true;window.readingRuntime.open('work',10)});
+  await page.waitForFunction(()=>!!window.releaseRead);
+  await page.evaluate(()=>{
+    Object.assign(window.visualMock,{revision:13,reports:[{seq:10,available:true,final:true,hash:'older'}]});window.repaint();
+  });
+  const frames=()=>page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done()))));
+  await frames();
+  await page.evaluate(()=>{window.visualMock.holdRead=false;window.releaseRead()});
+  const original=page.getByLabel('原始报告全文',{exact:true});await original.waitFor();await frames();
+  assert.ok(await original.isVisible(),'a state received before the read completed does not invalidate the newer response');
+  await page.evaluate(()=>{window.visualMock.revision++;window.repaint()});
+  await page.getByText(/这份报告的原文已更新/).waitFor();
+  assert.equal(await original.count(),0,'a subsequent changed index still invalidates the response');
+ } finally {await page.close();}
+}
+async function checkReportLookup() {
+ const page=await prepare();page.setDefaultTimeout(4500);
+ try {
+  await page.setViewportSize({width:320,height:700});
+  const previous=makeReportSource({sessionId:'work',seq:4,text:'第一段。\n\n一样的原句。'});
+  const source=makeReportSource({sessionId:'work',seq:10,text:'新报告。\n\n一样的原句。'});
+  await page.evaluate(({previous,source})=>{
+    window.selectionPhrase='一样的原句';
+    Object.assign(window.visualMock,{previous,source,reports:[source,previous].map(({seq,hash})=>({seq,hash,available:true,final:true}))});
+  },{previous,source});
+  const search=page.getByRole('button',{name:'在报告里查找'}), modal=page.getByRole('dialog',{name:'在报告里查找'});
+  await search.focus();await search.press('Enter');await modal.getByText(/找到 2 段/).waitFor();
+  assert.equal(await page.evaluate(()=>window.readingRuntime.target),null);
+  assert.ok(await modal.evaluate(el=>el.scrollWidth<=el.clientWidth));
+  await page.evaluate(()=>{window.visualMock.reports.shift();window.visualMock.revision=100;window.repaint();});
+  await modal.getByText(/移除过期结果/).waitFor();
+  await modal.getByRole('button',{name:/定稿 #4/}).click();
+  await page.locator('[data-rr-locate]').waitFor();
+  assert.equal(await page.evaluate(()=>window.readingRuntime.target.seq),4);
+  await page.getByRole('button',{name:'关闭报告阅读页'}).click();
+  assert.ok(await search.evaluate(el=>document.activeElement===el),'focus returns to the selection action');
+  await page.evaluate(({source,previous})=>{
+    window.selectionPhrase='咱们的台词';
+    const mock=window.visualMock;mock.revision++;
+    mock.reports=[source,previous].map(({seq,hash})=>({seq,hash,available:true,final:true}));
+    mock.rows=[source,previous].map(({seq,hash})=>({seq,sourceHash:hash,final:true,status:'ready',version:1,text:'咱们的台词，说给你听'}));
+  },{source,previous});
+  await search.click();await modal.getByText(/在 2 份人格转述/).waitFor();
+  await page.evaluate(()=>{window.visualMock.rows[0].sourceHash='stale';window.visualMock.revision++;window.repaint()});
+  await modal.getByText(/移除过期结果/).waitFor();assert.equal(await modal.locator('.rr-hit').count(),1);
+  await modal.getByRole('button',{name:/定稿 #4 的人格转述/}).click();
+  await page.getByText(/在这份定稿的人格转述中找到/).waitFor();
+  assert.equal(await page.locator('[data-rr-locate]').count(),0);
+  await page.getByRole('button',{name:'关闭报告阅读页'}).click();
+  await page.evaluate(()=>window.selectionPhrase='私人的新句子');await search.click();
+  await modal.getByText(/没有相同原句/).waitFor();await page.keyboard.press('Escape');await modal.waitFor({state:'detached'});
+  assert.ok(await search.evaluate(el=>document.activeElement===el),'pointer invocation returns focus on Escape');
+  const phrase='这句话有点长。'.repeat(20);
+  const extended=makeReportSource({sessionId:'work',seq:10,text:'开头。'+phrase+'结尾。'});
+  await page.evaluate(({extended,phrase})=>{
+    window.selectionPhrase=phrase;
+    Object.assign(window.visualMock,{source:extended,revision:105,reports:[{seq:10,hash:extended.hash,available:true,final:true}]});
+  },{extended,phrase});
+  await search.click();const hit=modal.locator('.rr-hit');await hit.waitFor();
+  assert.ok((await hit.innerText()).includes(phrase));
+  await page.evaluate(()=>{window.visualMock.source={...window.visualMock.source,hash:'changed-after-search'}});
+  await hit.click();await page.getByText('原文已更新，请重新查找。',{exact:true}).waitFor();
+  assert.ok(await page.evaluate(()=>!!document.activeElement.closest('.dsh-report-reading')));
+  assert.equal(await page.evaluate(()=>window.visualMock.posts.length),0);
+  assert.ok(await page.evaluate(()=>!window.visualMock.reads.some(url=>decodeURIComponent(url).includes('私人的新句子'))));
+ } finally {await page.close();}
+}
 async function checkExplanation(width) {
  const page=await prepare({touch:width<500});
  page.setDefaultTimeout(5000);
@@ -298,7 +469,7 @@ async function checkExplanation(width) {
   await page.evaluate(dark=>{
    if(dark)document.documentElement.dataset.theme='dark';
    Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async text=>window.copied=text}});
-   window.visualMock.readableCache=true;
+   window.visualMock.readableCache=true;window.visualMock.speech=dark?false:'hold';window.mockInput();
   },width<500);
   const reader=page.getByRole('dialog',{name:'报告阅读页',exact:true}),button=name=>page.getByRole('button',{name,exact:true});
   const count=()=>page.evaluate(()=>window.visualMock.generations);
@@ -320,6 +491,10 @@ async function checkExplanation(width) {
   await reader.getByText('还没有发出去的文字。',{exact:true}).waitFor();
   await reader.locator('.rr-ex-more>summary').last().click();
   await reader.getByText('还没有发布。',{exact:true}).waitFor();
+  const place=button('填入工作输入框');await place.first().click();
+  const draftText=await page.evaluate(()=>window.inputState.draft);assert.match(draftText,/核对实际表现/);
+  await place.first().click();await reader.getByText(/输入框已有内容/).waitFor();
+  assert.equal(await page.evaluate(()=>window.inputState.draft),draftText);
   await button('复制解释').click();
   assert.match(await page.evaluate(()=>window.copied),/通俗解释[\s\S]+草稿/);
   await button('复制完整原文').click();
@@ -355,6 +530,36 @@ async function checkExplanation(width) {
   await reader.getByText(/之前没发出去的草稿还在/).waitFor();
   const post=await page.evaluate(()=>window.visualMock.posts.at(-1));
   assert.equal(post.focusRef,'b2');assert.equal(post.question,'客户端重启呢？');assert.equal(post.sourceHash,reportSource.hash);
+  if(width===1200){
+    await button('朗读简答').click();await reader.getByText(/测试语音服务.*云端/).waitFor();
+    await button('取消朗读').click();assert.equal(await page.evaluate(()=>window.visualMock.spoken),undefined);
+    await page.evaluate(()=>window.visualMock.delayVoiceRead=true);
+    await button('朗读简答').click();await reader.getByText('正在核对语音设置…').waitFor();
+    await button('停止朗读').click();
+    assert.ok(await page.evaluate(()=>window.visualMock.voiceLookupAborted));
+    await page.evaluate(()=>window.finishVoiceLookup());await button('朗读简答').waitFor();
+    assert.equal(await button('确认朗读').count(),0);
+    assert.equal(await page.evaluate(()=>window.visualMock.spoken),undefined);
+    await button('朗读简答').click();await button('确认朗读').click();
+    await page.waitForFunction(()=>window.visualMock.spoken);await button('停止朗读').click();
+    await page.waitForFunction(()=>window.visualMock.aborted);
+    const speech=await page.evaluate(()=>{window.visualMock.speech=true;return window.visualMock.spoken});
+    assert.equal(speech.requestId,post.requestId);assert.equal(speech.text,undefined);assert.equal(speech.question,undefined);
+    await page.evaluate(()=>window.visualMock.voice={id:'second',name:'本机服务',location:'host-local',voice:'新声音'});
+    await button('朗读简答').click();await button('确认朗读').waitFor();
+    assert.match(await reader.innerText(),/本机服务.*本地.*新声音/);
+    await page.evaluate(()=>window.visualMock.voice.voice='更换后的声音');
+    await button('确认朗读').click();await reader.getByText(/朗读暂不可用/).waitFor();
+    assert.equal(await page.evaluate(()=>window.visualMock.spoken.provider.voice),'新声音');
+    await button('朗读简答').click();await reader.getByText(/本机服务.*更换后的声音/).waitFor();
+    await button('取消朗读').click();
+    await page.evaluate(()=>window.visualMock.voice.maxCharacters=1);
+    await button('朗读简答').click();await reader.getByText(/朗读暂不可用/).waitFor();
+    assert.equal(await button('确认朗读').count(),0);
+    await page.evaluate(()=>delete window.visualMock.voice.maxCharacters);
+    await button('朗读简答').click();await button('确认朗读').click();
+    await reader.getByText('正在合成…',{exact:true}).waitFor({state:'hidden'});await button('停止朗读').click();
+  }else assert.equal(await button('朗读简答').count(),0);
   assert.ok(await fit());
   if(values.output)await reader.screenshot({path:path.join(values.output,'explanation-focused-'+width+'.png'),animations:'disabled'});
   await page.evaluate(()=>window.visualMock.fail=true);
@@ -378,11 +583,25 @@ async function checkExplanation(width) {
   assert.equal(await page.evaluate(()=>window.visualMock.posts.at(-1).thinking),false);
   await page.evaluate(()=>{window.visualMock.thinkingUnavailable=false;window.visualMock.hold=true;});
   await button('重新解释这段').click();
-  await button('停止解释').click();
+  await button('停止解释').waitFor();
+  const activity=await page.evaluate(()=>{
+    const [item]=window.panel.observe('work').getSnapshot();window.activity=item;
+    return [item.text,item.status,window.panel.observe('other').getSnapshot().length];
+  });
+  assert.deepEqual(activity,['正在解释报告','running',0]);
+  await button('最小化报告阅读页').click();
+  await button('恢复报告阅读页').waitFor();
+  await page.evaluate(()=>window.activity.action.onClick());
+  await button('停止解释').waitFor();
+  if(width===1200)await button('停止解释').click();
+  else await page.evaluate(()=>{window.activity.onStop();window.activity.onStop();});
   await page.waitForFunction(()=>window.visualMock.cancels===1);
   await page.evaluate(()=>{window.visualMock.hold=false;window.releaseGeneration();});
   await reader.getByText(/这次整理已停止/).waitFor();
   assert.equal(await count(),6);
+  await page.waitForFunction(()=>window.panel.observe('work').getSnapshot().length===0);
+  assert.equal(await page.evaluate(()=>window.activity.onStop()),false);
+  assert.equal(await page.evaluate(()=>window.visualMock.cancels),1);
   await button('关闭报告阅读页').click();
   await button('阅读报告').click();
   await button('通俗解释').click();
@@ -432,13 +651,26 @@ async function checkExplanation(width) {
   await history.selectOption({index:8});
   assert.equal(await question.inputValue(),'同一段的第 2 个问题');
   assert.equal(await count(),18);
+  for(const [name,pattern] of [['换个例子',/生活/],['从头讲步骤',/按顺序/]]){
+    const before=await count();await button(name).click();await reader.locator('.rr-ex-question').filter({hasText:pattern}).waitFor();
+    assert.equal(await count(),before+1);assert.equal(await page.evaluate(()=>window.visualMock.posts.at(-1).focusRef),'b2');
+    assert.equal(await page.evaluate(()=>window.visualMock.posts.at(-1).previousQuestion),'同一段的第 2 个问题');
+    assert.ok(await reader.getByText('接着问「同一段的第 2 个问题」',{exact:true}).isVisible());
+  }
   await page.evaluate(()=>window.visualMock.fail='conflict');
-  await button('重新回答').click();
+  await button('重新生成详解').click();
   const conflict=reader.locator('.rr-ex-item').filter({hasText:'本次结论未通过核对'});
   await conflict.locator('summary').click();
   assert.equal(await conflict.locator('.rr-ex-quote').count(),1);
   assert.equal(await history.locator('option:not([disabled])').count(),8);
-  assert.equal(await question.inputValue(),'同一段的第 2 个问题');
+  assert.match(await question.inputValue(),/按顺序/);
+  await scope.selectOption('b3');
+  await button('生成本段解释').click();await button('从头讲步骤').waitFor();
+  for (const [title,pattern] of [['从头讲步骤',/按顺序/],['换个例子',/生活/]]) {
+    await button(title).click();await reader.locator('.rr-ex-question').filter({hasText:pattern}).waitFor();
+    assert.equal(await page.evaluate(()=>window.visualMock.posts.at(-1).previousQuestion),undefined);
+    assert.equal(await reader.getByText(/^接着问「/).count(),0);
+  }
   await button('回到整篇解释').click();
   await reader.locator('.rr-ex-evidence').first().locator('summary').click();
   const changed=makeReportSource({sessionId:'work',seq:10,text:'全新的报告。'});
@@ -448,12 +680,51 @@ async function checkExplanation(width) {
   await button('通俗解释').click();
   await button('生成通俗解释').waitFor();
   assert.doesNotMatch(await reader.innerText(),/重启后还能接着写草稿|是否发布仍由你来决定/);
-  assert.equal(await count(),19);
+  assert.equal(await count(),24);
   assert.equal(await history.count(),0);
  } finally { await page.close(); }
 }
 try{
- await checkExplanation(1200);await checkExplanation(320);
+ await checkPinnedReader();await checkReaderReconnect();await checkReportLookup();await checkExplanation(1200);await checkExplanation(320);
+ for(const width of [320,1200]){
+  const page=await prepare(); await page.setViewportSize({width,height:800});
+  const previous=makeReportSource({sessionId:'work',seq:8,text:'旧档仍未验证。\n\n同一段。\n\n同一段。'});
+  const current=makeReportSource({sessionId:'work',seq:10,text:'旧档做过读档测试。\n\n同一段。'});
+  const earlier=makeReportSource({sessionId:'work',seq:7,text:'更早的历史定稿。'});
+  await page.evaluate(({previous,current,earlier})=>{
+    const mock=window.visualMock;mock.earlier=earlier;
+    mock.source=current;mock.previous=previous;mock.revision=12;
+    mock.reports=[{seq:7,hash:earlier.hash},{seq:8,hash:previous.hash},{seq:10,hash:current.hash},{seq:12,hash:'newer'}].map(r=>({...r,available:true,final:true}));
+    window.repaint();
+  },{previous,current,earlier});
+  const button=name=>page.getByRole('button',{name,exact:true});
+  await button('阅读报告').click();
+  await page.evaluate(()=>{window.visualMock.previous.hash='changed'});
+  await button('对照上次').click();
+  const retry=page.locator('.rr-intro').getByRole('button',{name:'重新读取'});await retry.waitFor();
+  await page.evaluate(()=>{const mock=window.visualMock;mock.reports[1].hash=mock.previous.hash;mock.revision++});
+  await retry.click();
+  const compare=page.getByLabel('定稿原文对照');await compare.waitFor();
+  assert.equal(await page.locator('.rr-reading-mode').evaluate(el=>getComputedStyle(el,'::before').display),'none');
+  assert.equal(await compare.getByText('同一段。',{exact:true}).count(),1);
+  assert.ok(await compare.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+  if(values.output)await page.locator('.dsh-report-reading').screenshot({path:path.join(values.output,'compare-'+width+'.png'),animations:'disabled'});
+  await button('展开完整上下文').click();assert.equal(await compare.getByText('同一段。',{exact:true}).count(),3);
+  assert.equal(await compare.getByRole('button',{name:'解释这段'}).count(),1);
+  await page.getByLabel('选择对照定稿').selectOption('7');await compare.getByText('更早的历史定稿。').waitFor();
+  await compare.getByRole('button',{name:'解释这段'}).first().click();
+  assert.equal(await page.getByLabel('解释范围',{exact:true}).inputValue(),'b1');
+  assert.doesNotMatch(await page.locator('.rr-ex-selected').textContent(),/更早的历史/);
+  await button('完整原文').click();await button('对照上次').click();
+  await page.evaluate(()=>{const mock=window.visualMock;mock.reports[1]={seq:8,final:true,available:false,reason:'report-too-long'};mock.revision++;window.repaint();});
+  await page.getByText(/上次定稿过长/).waitFor();assert.equal(await compare.count(),0);
+  await page.evaluate(()=>{const mock=window.visualMock;mock.reports[2]={seq:10,final:true,available:false,reason:'report-too-long'};mock.revision++;window.repaint();});
+  await page.getByText(/这份报告的原文已更新/).waitFor();
+  assert.equal(await page.getByLabel('原始报告全文',{exact:true}).count(),0);
+  assert.equal(await page.evaluate(()=>window.visualMock.generations),0);
+  assert.ok(await page.evaluate(()=>window.visualMock.reads.every(url=>!/[?&]seq=12&/.test(url))));
+  await page.close();
+ }
  const page=await prepare(),dialog=()=>page.getByRole('dialog',{name:'报告阅读页',exact:true}),button=name=>page.getByRole('button',{name,exact:true});await button('阅读报告').waitFor();
  assert.equal(await page.evaluate(()=>window.visualMock.reads.length),0,'an untouched final report makes no visualization calls');assert.equal(await page.locator('[data-official-report]').innerText(),'源工作流的完整最终报告。');
  await button('阅读报告').click();await button('分析阅读重点').waitFor();await dialog().getByLabel('原始报告全文',{exact:true}).waitFor();assert.equal(await page.evaluate(()=>window.visualMock.generations),0,'opening displays the full source before any generation');assert.match(await page.evaluate(()=>window.visualMock.reads[0]),/presentation=emphasis/);
@@ -694,7 +965,12 @@ try{
  const fallback=await prepare({fallbackReason:'source-quantity-change'}),fallbackInfo=fallback.locator('[data-persona-shell="fallback-reason"]');
  await fallbackInfo.locator('summary').waitFor();assert.equal(await fallbackInfo.evaluate(element=>element.open),false,'fallback details stay collapsed');
  assert.equal(await fallbackInfo.locator('span').isVisible(),false);await fallbackInfo.locator('summary').click();
- await fallbackInfo.getByText('这次转述的数值表达、工作归属或执行条件未通过现有检查，未采用改写。原始汇报仍可阅读；这些检查不构成完整语义核验。',{exact:true}).waitFor();
+ await fallbackInfo.getByText('这次转述的数字或数量与原文未能对应，已保留原文。',{exact:true}).waitFor();
+ const headerReader=fallback.locator('[data-persona-shell="controls"]').getByRole('button',{name:'阅读报告',exact:true});
+ assert.equal(await fallback.getByRole('button',{name:'阅读报告',exact:true}).count(),1);
+ assert.ok(await headerReader.evaluate(el=>!!(el.compareDocumentPosition(document.querySelector('[data-official-report]'))&Node.DOCUMENT_POSITION_FOLLOWING)));
+ await headerReader.click();await fallback.getByLabel('原始报告全文',{exact:true}).waitFor();
+ await fallback.getByRole('button',{name:'关闭报告阅读页',exact:true}).click();
  assert.equal(await fallback.evaluate(()=>window.visualMock.generations),0,'opening a fallback explanation makes no model request');
  assert.equal(await fallback.locator('[data-official-report]').innerText(),'源工作流的完整最终报告。');
  await fallback.setViewportSize({width:390,height:700});assert.equal(await fallback.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,'fallback details fit a narrow report');

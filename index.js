@@ -22,6 +22,7 @@ import { createHostReportRows } from './lib/host-report-rows.js';
 import { createHostStorage } from './lib/host-storage.js';
 import { createHostMemoryPresets } from './lib/host-memory-presets.js';
 import { createHostChatRoutes } from './lib/host-chat-routes.js';
+import { createReportSpeech } from './lib/report-speech.js';
 import { createHostReportRoutes } from './lib/host-report-routes.js';
 import { detectTranslationFallback } from './lib/report-precision.js';
 import { createHostSettingsRoutes } from './lib/host-settings-routes.js';
@@ -33,10 +34,11 @@ import {planAssetImport} from './lib/asset-backup.js';
 import { createHostChat } from './lib/host-chat.js';
 import { mask } from './lib/mask.js';
 import { BUILTIN_PRESETS, normalizePack } from './lib/pack.js';
+import { createCompletionNotices } from './lib/completion-notices.js';
 import { Config, resolveConfig } from './lib/config.js';
 import { observeMessage, emptyProfile } from './lib/memory.js';
 import { buildProgressPrompt, createProgress, validateProgress } from './lib/progress.js';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { createRemoteContract } from './lib/remote-contract.js';
 import { createStateStream, ROW_REV, versionReportRow } from './lib/state-stream.js';
 import { createToolUsage } from './lib/tool-usage.js';
@@ -92,7 +94,7 @@ const MAX_SESSION_SWITCHES = 500;
  * loaded" are indistinguishable from the transcript alone; the public probe
  * publishes both ids so a restart can be verified with one request.
  */
-const HOST_BUILD = 2026121303;
+const HOST_BUILD = 2026122205;
 const DIRECTOR_REASONS = new Set(['wire-type','wire-size','control','json','duplicate-key','shape','choice','goal','contribution','actor','event','evidence',
   'stale-event','author','normal-ineligible','peer-ineligible','peer-call','non-stop','tool-call','too-long','scene','support']);
 const DIRECTOR_FINISHES = new Set(['stop','max-tokens','tool-calls','error','aborted']);
@@ -240,6 +242,7 @@ export function apply(ctx, rawConfig, runtime = {}) {
     reviewHints: cfg.reviewHints,
     reviewThreshold: cfg.reviewThreshold,
     progressNotices: cfg.progressNotices,
+    completionNotifications: cfg.completionNotifications,
     progressMinutes: cfg.progressMinutes,
     /** Subagent conversations: mid-task narration, then the final answer. */
     subagentSteps: cfg.subagentSteps === true,
@@ -471,6 +474,10 @@ export function apply(ctx, rawConfig, runtime = {}) {
   }
   const activeModelMetadata = new Set();
   const modelTasks = new Set();
+  const completionNotices = createCompletionNotices({
+    allowed: id => settings.completionNotifications === true && publicPersonaReady() && rewriteAllowedFor(id),
+    personaFor, changed: () => notifySession(''),
+  });
   const reportViews = createReportViews({ store: () => store, changed: id => notifySession(id),
     warn: error => warn('report view persistence failed', error) });
   const reportViewJobs = createReportViewJobs({
@@ -1208,7 +1215,8 @@ export function apply(ctx, rawConfig, runtime = {}) {
         const draft=parseWorkDraft(wire);if(!draft)throw Error('chat-draft-format');
         const thinkingStatus=!thinking?'off':thinkingDecision?.mode==='thinking'?'enabled'
           :thinkingDecision?.reason==='thinking-unavailable'?'unavailable':'unknown';
-        return{requestId:body.requestId,basis:prepared.basis,draft,thinking,thinkingStatus};
+        const reviewRequired=prepared.discussionState.some(e=>e.selected&&['deferred','rejected'].includes(e.status));
+        return{requestId:body.requestId,basis:prepared.basis,draft,thinking,thinkingStatus,...(reviewRequired?{reviewRequired}: {})};
       }finally{
         clearTimeout(timer);entry.done=true;
         if(activeWorkDrafts.get(body.roomId)===entry)activeWorkDrafts.delete(body.roomId);
@@ -1387,7 +1395,7 @@ export function apply(ctx, rawConfig, runtime = {}) {
   async function resolveChatRouteAsync(sessionId,options,signal) {return routePair(await modelRoutes.resolve(sessionId,options,{signal}));}
 
   const {
-    isSubagent, isUserMessage, reportText, hasToolCall, enqueue, skip, rewrite, precisionRewrite, cancelPrecisionRewrite,
+    isSubagent, isUserMessage, reportText, hasToolCall, enqueue, skip, rewrite, precisionRewrite, cancelPrecisionRewrite, relaySpeaker,
   } = createHostRewrite({
     emitRewrite, memories, finishRelayCard,
     getReportAddress: () => { ensureChatProfile(); const profile = chatProfile.read(); return profile.reportAddress ? profile.userAddress : ''; },
@@ -1442,6 +1450,7 @@ export function apply(ctx, rawConfig, runtime = {}) {
   const {
     onSessionEvent,
   } = createHostSessionEvents({
+    completionNotices, relaySpeaker,
     activeRewrites, candidates, chatContext, getDiagnostics: () => diagnostics,
     getEnabledRestored: () => enabledRestored, enqueue, hasToolCall, isSubagent, isUserMessage,
     latestSourceSeq, looksLikePastedPersona, noteSessionActivity, observeUserText, personaFor,
@@ -1551,6 +1560,7 @@ export function apply(ctx, rawConfig, runtime = {}) {
       settings,
       conversation: sessionId ? conversationState(sessionId) : undefined,
       sessionSwitches: sessionId === '' ? sessionSwitchState() : undefined,
+      completions: sessionId === '' ? completionNotices.snapshot() : undefined,
       // The effective value for this session; `sessionEnabled` alone would
       // misreport the global switch as on. The full map arrives in /settings.
       sessionEnabled,
@@ -1579,7 +1589,8 @@ export function apply(ctx, rawConfig, runtime = {}) {
           : undefined;
         const view={
         seq: row.seq,
-        sourceHash: row.sourceHash,
+        sourceHash: row.sourceHash ?? (row.final && row.original
+          ? createHash('sha256').update(row.original).digest('hex') : undefined),
         status: row.status,
         text: row.text,
         // Streaming text, still masked: the page unmasks it with the table
@@ -1657,6 +1668,8 @@ export function apply(ctx, rawConfig, runtime = {}) {
     waitWithSignal,
   });
 
+  const reportSpeech = createReportSpeech({ service: () => ctx.get('textToSpeech'), jobs: reportViewJobs,
+    sendJson, waitWithSignal, closing: () => storeClosing });
   const reportRoutePaths = new Set([
     ROUTE + '/report-visualization', ROUTE + '/conversation', ROUTE + '/feedback', ROUTE + '/precision-rewrite',
   ]);
@@ -1674,6 +1687,7 @@ export function apply(ctx, rawConfig, runtime = {}) {
     ROUTE + '/models', ROUTE + '/presets', ROUTE + '/settings',
   ]);
   const handleSettingsRoutes = createHostSettingsRoutes({
+    completionNotices,
     checkGlobalSwitch, previewPersona, recoverRelayCards,
     activeModelMetadata, activePresetId, activeProcessRewrites, activeRewrites,
     builtinAvatarOverrides, candidates, cfg, chats, chatSupport, commitPresetChange, conversations,
@@ -1738,10 +1752,12 @@ export function apply(ctx, rawConfig, runtime = {}) {
   });
 
   const statusRoutePaths = new Set([
+    ROUTE + '/completion-notification',
     ROUTE + '/model-usage', ROUTE + '/progress-view', ROUTE + '/state', ROUTE + '/session-switch',
     ROUTE + '/diagnostics',
   ]);
   const handleStatusRoutes = createHostStatusRoutes({
+    completionNotices,
     emitSwitched,
     activeRewrites, candidates, setDiagnostics: value => { diagnostics = value; },
     getDiagnostics: () => diagnostics, getEnabledRestored: () => enabledRestored,
@@ -1804,6 +1820,7 @@ export function apply(ctx, rawConfig, runtime = {}) {
     if (chatRoutePaths.has(path)) return handleChatRoutes(req, res, url, path);
     if (settingsRoutePaths.has(path) || path.startsWith(ROUTE + '/avatar/')) return handleSettingsRoutes(req, res, url, path);
     if (memoryRoutePaths.has(path)) return handleMemoryRoutes(req, res, url, path);
+    if (path === ROUTE + '/report-speech') return reportSpeech.handle(req, res);
     if (reportRoutePaths.has(path)) return handleReportRoutes(req, res, url, path);
     sendJson(res, 404, { error: 'not found' });
   }
@@ -1874,6 +1891,7 @@ export function apply(ctx, rawConfig, runtime = {}) {
 
   ctx.effect(() => () => {
     storeClosing = true;
+    completionNotices.clear();
     rewriteListeners.clear();
     modelRoutes.dispose();
     for(const timer of chatInputTimers.values())clearTimeout(timer);chatInputTimers.clear();
@@ -1893,6 +1911,7 @@ export function apply(ctx, rawConfig, runtime = {}) {
     cancelCandidateJobs();
     for (const controller of activeExtractions) controller.abort(new Error('disposed'));
     for (const controller of activeModelMetadata) controller.abort(new Error('disposed'));
+    reportSpeech.stop();
     reportViewJobs.dispose();
     for (const pending of activeChats.values()) pending.abort.abort(new Error('disposed'));
     for(const round of chatRounds.values())round.abort.abort(Error('disposed'));

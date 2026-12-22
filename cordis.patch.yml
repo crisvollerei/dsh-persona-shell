@@ -7,6 +7,7 @@
         processToolUsage: false
         memoryExtraction: false
         progressNotices: false
+        completionNotifications: false
         progressMinutes: 5
         provider: ''
         model: ''

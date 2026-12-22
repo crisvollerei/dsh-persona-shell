@@ -17,6 +17,7 @@
       if (retiredInstances.has(instance) || request < instanceRequestFloor) return false;
       if (hostInstance !== undefined) retiredInstances.add(hostInstance);
       hostInstance = instance;
+      resetCompletionNotices();
       instanceRequestFloor = request;
       states.clear();
       freshDecided.clear();
@@ -344,6 +345,7 @@
       for (const [sessionId, value] of Object.entries(values)) {
         if (value === false) sessionOff.set(sessionId, false);
       }
+      syncCompletionSwitches();
       for (const listener of switchListeners) listener();
       refreshTakeover();
     }
@@ -358,6 +360,7 @@
       if (typeof value.settings?.enabled === 'boolean') setGlobalEnabled(value.settings.enabled);
       setProgressEnabled(value.settings?.progressNotices === true);
       if (value.switchesReady !== false) applySessionSwitches(value.sessionSwitches, request);
+      acceptCompletionNotices(value);
       return true;
     }
 

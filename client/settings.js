@@ -361,6 +361,8 @@
       const [failedSettingsSave, setFailedSettingsSave] = React.useState(false);
       const [reviewThresholdDraft, setReviewThresholdDraft] = React.useState(undefined);
       const [progressMinutesDraft, setProgressMinutesDraft] = React.useState(undefined);
+      const [notificationIssue, setNotificationIssue] = React.useState('');
+      const [notificationBusy, setNotificationBusy] = React.useState(false);
       /** What long-term memory currently claims, so it can be inspected. */
       const [memoryLines, setMemoryLines] = React.useState([]);
       const [memoryStats, setMemoryStats] = React.useState(undefined);
@@ -713,6 +715,39 @@
           h('span', { style: hintStyle },
             '将本段工作的分类统计随转述请求一并提供，可补充一句运行情况。'),
         );
+      const permission = notificationPermission();
+      async function updateNotification(checked, localOnly = false) {
+        setNotificationBusy(true);
+        setNotificationIssue('');
+        try {
+          if (checked && notificationPermission() !== 'granted') {
+            if (notificationPermission() !== 'default' || await window.Notification.requestPermission() !== 'granted') {
+              if (mounted.current) setNotificationIssue('未获通知权限，请在系统或浏览器设置中允许通知。');
+              return;
+            }
+            if (!mounted.current) return;
+          }
+          if (localOnly) return;
+          if (!checked) resetCompletionNotices();
+          await save({ completionNotifications: checked });
+        } catch {
+          if (mounted.current) setNotificationIssue('无法更新通知设置，请检查通知权限后重试。');
+        } finally {
+          if (mounted.current) setNotificationBusy(false);
+        }
+      }
+      const notificationControls = h('div', { className: 'dsh-persona-setting-field', style: fieldStyle },
+        h('label', { style: toggleRowStyle },
+          h('input', { type: 'checkbox', checked: settings.completionNotifications === true,
+            disabled: notificationBusy || (permission === 'unsupported' && settings.completionNotifications !== true),
+            onChange: event => updateNotification(event.target.checked) }),
+          h('span', { style: labelStyle }, '人格化任务完成通知')),
+        h('span', { style: hintStyle }, '主会话收到最终汇报时，用当前人格发一条系统通知。只显示人格名和简短提醒，不额外调用模型。'),
+        settings.completionNotifications === true && permission === 'default' ? h('button', {type:'button', disabled:notificationBusy,
+          onClick:()=>updateNotification(true,true)}, '允许本机通知') : null,
+        notificationIssue || permission !== 'granted' ? h('span', { role: 'status', style: hintStyle }, notificationIssue ||
+          (permission === 'unsupported' ? '当前客户端不支持系统通知。' : permission === 'denied'
+            ? '通知权限已关闭，请在系统或浏览器设置中允许通知。' : '开启时需要允许系统通知。')) : null);
       const quietControls = h('div', { className: 'dsh-persona-setting-field', style: fieldStyle },
           h('label', { style: toggleRowStyle },
             h('input', { type: 'checkbox', checked: settings.progressNotices === true,
@@ -896,6 +931,7 @@
             h('span', { style: hintStyle }, '聊天顶部可以单独选择人格、范围或安排接力；独立选择的会话不随全局切换。')),
           h('div', { className: 'dsh-persona-process-options', style: { display: 'grid', gap: '16px' } }, colloquialControls, processControls),
           h('div', { className: 'dsh-persona-common-grid' }, reviewControls, quietControls),
+          notificationControls,
           settingsFold('rewrite-help', '这些选项如何工作', '调用用量与原文边界',
             h('div', { className: 'dsh-persona-help-copy' },
               h('p', null, '阶段性输出关闭后跳过带工具调用的步骤。要严格只改最终汇报，请将转述范围设为仅最终汇报。'),

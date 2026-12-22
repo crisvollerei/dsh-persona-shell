@@ -28,6 +28,7 @@
 | `reviewHints` | `true` · 是否显示本地改写变化提示。 |
 | `reviewThreshold` | `0.55` · 措辞变化提示阈值，范围 `0..1`；数字与明确局部工作状态反转可独立提示，关闭 `reviewHints` 可关闭全部提示。 |
 | `progressNotices` | `false` · 是否在当前查看的主会话静默时，额外生成带 `◈` 前缀的状态播报。 |
+| `completionNotifications` | `false` · 主会话收到最终汇报时发送人格化系统通知。在「人格套壳 → 转述」中开启，需允许客户端显示通知。 |
 | `progressMinutes` | `5` · 静默阈值，范围 `1..60` 的整数分钟；无新观测不重复调用。 |
 | `subagentSteps` | `false` · 是否改写子代理的过程输出。 |
 | `subagentReports` | `false` · 是否改写子代理的结论输出。 |

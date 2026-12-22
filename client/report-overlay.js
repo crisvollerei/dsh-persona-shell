@@ -114,6 +114,9 @@
       const unavailable=!row.canRetry||!target.personaId;
       const quickChoices=[['短一点','这次短一点，保留结论、必要条件和风险。'],['先说结论','先说结论，再按需要补充依据。'],
         ['少些调侃','少些调侃，直接说明结果和需要注意的事。'],['更正式','表达更正式一些，保留事实与不确定性。']];
+      if (row.reason === 'source-quantity-change' || row.reason === 'source-quantity-attribution') {
+        quickChoices.push(['保留原文数字','保留原文中的每个数字、单位、版本号和对应对象，包括所有零值。只调整措辞，不合并或重复数值。']);
+      }
       const choose=text=>{
         const old=draft.content.trim(),content=!old||quickChoices.some(([,value])=>value===old)?text:old.includes(text)?old:old+'\n'+text;
         if(content.length>240){setMessage('输入已接近上限，请先精简一些，再添加这项要求。');return;}
@@ -883,6 +886,7 @@
       return h('section', {
         className: 'dsh-persona-precision-offer',
         'data-persona-shell': 'precision-offer',
+        'data-precision-key': rowKey(sessionId, row.seq), tabIndex: -1,
         'aria-label': '跨语言高精度转述提示',
       },
       h('style', null, PRECISION_UI_CSS),
@@ -1254,7 +1258,11 @@
     function reportFallbackReason(row) {
       if (!row || !['failed', 'skipped'].includes(row.status)) return '';
       const reason = row.reason;
-      if (['source-quantity-change', 'source-quantity-attribution', 'source-worker-change', 'source-permission-change', 'source-scope-change', 'source-status-change'].includes(reason)) {
+      if (reason === 'source-quantity-change' || reason === 'source-quantity-attribution') {
+        const issue = reason === 'source-quantity-change' ? '数字或数量与原文未能对应' : '数量与对应的对象或结果未能匹配';
+        return '这次转述的' + issue + '，已保留原文。' + (row.canRetry ? '可在「调整表达」中选择「保留原文数字」再重新转述。' : '');
+      }
+      if (['source-worker-change', 'source-permission-change', 'source-scope-change', 'source-status-change'].includes(reason)) {
         return '这次转述的数值表达、工作归属或执行条件未通过现有检查，未采用改写。原始汇报仍可阅读；这些检查不构成完整语义核验。';
       }
       if (['dropped-marker', 'unknown-marker', 'duplicate-marker', 'invented-fence'].includes(reason)) {
@@ -1285,6 +1293,15 @@
       const readingEligible=data?.status==='settled'&&groupPart!=='reasoning'&&(groupPart===undefined||groupPart==='response')
         &&Number.isSafeInteger(seq)&&usableSessionId(sessionId)&&textBlocks.length>0;
       const key = rowKey(sessionId, seq);
+      // Selection search uses the original renderer’s resource directory when available.
+      // The reader also verifies the exact source text before using this owner.
+      const ownerText = readingEligible ? textBlocks.map(block => block.text).join('\n\n') : '';
+      useLayoutEffect(() => {
+        if (!readingEligible) return;
+        const owner = { sessionId, seq, text:ownerText, cwd:props.cwd, openFile:props.openFile };
+        readerOwners.set(key, owner);
+        return () => { if (readerOwners.get(key) === owner) readerOwners.delete(key); };
+      }, [readingEligible, sessionId, seq, key, ownerText, props.cwd, props.openFile]);
       const liveKey = rowKey(sessionId, node?.key);
       if (typeof node?.key === 'string' && data?.status === 'running') liveSeen.add(liveKey);
       const { state } = useHostState(sessionId, readingEligible ? seq : undefined);
@@ -1355,13 +1372,21 @@
       const runPrecision = async () => {
         if (!allowed || !row || precisionRequestRef.current || row.retrying || !row.speaker?.id) return;
         precisionOfferDismissed.delete(precisionOfferKey);
-        const request = { key };
+        const request = { key, requestId: chatNonce(), ids: { sessionId, seq: row.seq } };
         precisionRequestRef.current = request;
+        trackReaderActivity(request, '正在进行高精度转述', () => {
+          const banner = Array.from(document.querySelectorAll('[data-precision-key]')).find(node => node.dataset.precisionKey === key);
+          if (!banner) return;
+          reportReadingRuntime.minimize();
+          if (chatRuntime.opened) chatRuntime.setMinimized(true);
+          banner.scrollIntoView({ block: 'center' });
+          banner.focus({ preventScroll: true });
+        }, () => cancelPrecision(request));
         setPrecisionRunning(true);
         setPrecisionError('');
         try {
           const { ok, value } = await actionRequest('precision-rewrite', {
-            action: 'run',
+            action: 'run', requestId: request.requestId,
             sessionId,
             seq: row.seq,
             version: row.version,
@@ -1374,15 +1399,22 @@
         } catch {
           if (precisionMountedRef.current && precisionRequestRef.current === request) setPrecisionError(actionError());
         } finally {
+          request.untrack();
           if (precisionRequestRef.current === request) {
             precisionRequestRef.current = null;
             if (precisionMountedRef.current) setPrecisionRunning(false);
           }
         }
       };
-      const cancelPrecision = () => {
-        if (!row) return;
-        void actionRequest('precision-rewrite', { action: 'cancel', sessionId, seq: row.seq }).catch(() => {});
+      const cancelPrecision = async request => {
+        if (!row || request?.stopping) return false;
+        if (request) request.stopping = true;
+        try {
+          const { ok, value } = await actionRequest('precision-rewrite', { action: 'cancel', sessionId, seq: row.seq, requestId: request?.requestId });
+          if (ok && value.cancelled) return true;
+        } catch { /* allow another attempt while the rewrite is running */ }
+        if (request) request.stopping = false;
+        return false;
       };
       const dismissPrecision = () => {
         if (precisionOfferKey) precisionOfferDismissed.add(precisionOfferKey);
@@ -1413,7 +1445,7 @@
           }, t('shell.showOriginal') ?? 'origin'):null,
           showHeader?h('button', { type: 'button', style: toggleStyle, 'aria-haspopup': 'dialog',
             onClick: () => setFeedbackOpen({key,row}) }, row.retrying ? (row.precisionStage ? '高精度转述中…' : '正在调整…') : '调整表达'):null,
-          showReading?h('button',{type:'button',style:toggleStyle,'aria-haspopup':'dialog',onClick:()=>{try{reportReadingRuntime.open(sessionId,seq,{sessionId,seq,text:original,cwd:props.cwd,openFile:props.openFile});setReadingError('');}catch(error){setReadingError(error.message);}}},'阅读报告'):null,
+          showReading?h('button',{type:'button',style:toggleStyle,'aria-haspopup':'dialog',onClick:()=>{try{reportReadingRuntime.open(sessionId,seq,{sessionId,seq,text:ownerText,cwd:props.cwd,openFile:props.openFile});setReadingError('');}catch(error){setReadingError(error.message);}}},'阅读报告'):null,
         ) : null,
         showHeader && !ready && reportFallbackReason(row) ? h('details', { 'data-persona-shell': 'fallback-reason',
           style: { color: 'var(--dsw-alias-label-secondary)', fontSize: '12px', lineHeight: 1.6, marginBottom: '6px' } },
@@ -1430,7 +1462,7 @@
             running: precisionRunning,
             error: precisionError || row.feedbackError || '',
             onRun: () => void runPrecision(),
-            onCancel: cancelPrecision,
+            onCancel: () => void cancelPrecision(precisionRequestRef.current),
             onDismiss: dismissPrecision,
           }) : null,
         readingError?h('small',{role:'status',style:{display:'block',color:'var(--dsw-alias-label-secondary)'}},readingError):null,

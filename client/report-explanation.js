@@ -65,6 +65,10 @@
         && value.terms.every(item => text(item.term)) && value.questions.every(item => text(item.question));
     }
 
+    const explanationShortcuts = [
+      ['换个例子', '请用一个日常生活中的例子解释这段，说明哪些只是类比。'],
+      ['从头讲步骤', '请按顺序从头讲这段涉及的步骤，区分已做和待做，原文没写的步骤不要补。'],
+    ];
     const answerKey = ({ hash, focusRef, question, previousQuestion, detail }) =>
       JSON.stringify([hash, focusRef || '', question || '', previousQuestion || '', !!detail]);
 
@@ -120,6 +124,7 @@
       function dispose() {
         const job = pending.current;
         pending.current = null;
+        job?.untrack?.();
         job?.abort.abort();
         if (job?.requestId && !job.stopping) void cancelRequest(job).catch(() => {});
       }
@@ -149,12 +154,13 @@
           const { ok, value } = await cancelRequest(job);
           if (pending.current !== job) return;
           if (!ok) throw Error();
-          if (value?.outcome === 'saving') setInfo('解释正在保存，完成后会显示结果。');
+          if (value?.outcome === 'saving') { setInfo('解释正在保存，完成后会显示结果。'); return false; }
+          return true;
         } catch {
           if (pending.current !== job) return;
           job.stopping = false;
           setPhase('generate');
-          setInfo('停止请求未送达，仍在等待本次结果。');
+          setInfo('停止请求未送达，仍在等待本次结果。'); return false;
         }
       }
       async function run(options) {
@@ -162,6 +168,7 @@
         const ids = { sessionId: source.sessionId, seq: source.seq, sourceHash: source.hash, presentation: 'explanation' };
         const job = { ids, abort: new AbortController(), requestId: options ? chatNonce() : null };
         pending.current = job;
+        if (job.requestId) trackReaderJob(job, stop);
         clearStatus();
         setPhase(options ? 'generate' : 'read');
         const scoped = options && (options.focusRef || options.question);
@@ -217,6 +224,7 @@
           } else setInfo(reportReadingError(error.message));
           setIssue(error.issue ?? null);
         } finally {
+          job?.untrack?.();
           if (pending.current === job) {
             pending.current = null;
             setPhase('');
@@ -268,10 +276,10 @@
         stop, dispose, refresh: () => run() };
     }
 
-    function ExplanationEvidence({ refs, context }) {
-      const [open, setOpen] = React.useState(false);
-      return h('details', { className: 'rr-ex-evidence', onToggle: event => setOpen(event.currentTarget.open) },
-        h('summary', null, '原文依据 · ' + refs.map(id => '第 ' + id.slice(1) + ' 段').join('、')),
+    function ExplanationEvidence({ refs, context, expanded = false }) {
+      const [open, setOpen] = React.useState(expanded);
+      return h('details', { className: 'rr-ex-evidence', open },
+        h('summary', { onClick:event=>{event.preventDefault();setOpen(value=>!value);} }, '原文依据 · ' + refs.map(id => '第 ' + id.slice(1) + ' 段').join('、')),
         open ? refs.map(id => {
           const block = context.blocks.get(id);
           return h('div', { key: id, className: 'rr-ex-quote' },
@@ -306,12 +314,36 @@
         omitted.length && '还需核对原文　' + omitted.map(id => '第 ' + id.slice(1) + ' 段').join('、'),
       ].filter(Boolean).join('\n\n');
     }
+    function ReportActionDraft({ source, item }) {
+      const [message, setMessage] = React.useState('');
+      const insert = () => {
+        const id = source.sessionId, adapter = workInputBindings.get(id);
+        const unchanged = () => id === chatForegroundSession && adapter && workInputBindings.get(id) === adapter &&
+          states.get(id)?.reports?.some(r => r.final && r.available && r.seq === source.seq && r.hash === source.hash);
+        if (!unchanged()) return setMessage('请回到这份报告的工作会话，核对原文和输入框。');
+        const state = adapter.state;
+        if (!emptyWorkInput(state)) return setMessage('输入框已有内容、附件或正在发送，未填入。');
+        try {
+          const span = adapter.actions.captureInsertion();
+          const text = '关于定稿 #' + source.seq + ' 的「' + explanationLabel(item) + '」，请帮我核对下面这条建议的依据和影响，先不要执行。\n' + item.text;
+          if (!unchanged() || !emptyWorkInput(adapter.state) || span?.start !== 0 || span.end !== 0 ||
+              span.draftRev !== state.draftRev || adapter.state.draftRev !== state.draftRev ||
+              adapter.actions.insertText(text, span) !== true) throw Error();
+        } catch { return setMessage('工作输入框已变化或暂不可用，请核对后再试。'); }
+        try { adapter.actions.persistDraft?.(); } catch { /* the insertion already succeeded */ }
+        setMessage('已填入这份报告的工作输入框，尚未发送。');
+      };
+      return h('div', { className:'rr-ex-row' },
+        h('button', { type:'button', onClick:insert, title:'只把这条解释作为待核对的问题填入本会话的空输入框，不自动发送' }, '填入工作输入框'),
+        message ? h('small', { role:'status' }, message) : null);
+    }
     function ExplanationItem({ item, context, label }) {
       const content = h(React.Fragment, null,
         item.term ? h('span', { className: 'rr-ex-muted' }, '背景知识 · 原文依据标出术语出现的位置') : null,
         h('p', { className: 'rr-ex-text' }, item.text),
         item.example ? h('p', { className: 'rr-ex-example' }, h('strong', null, '举个例子　'), item.example) : null,
-        h(ExplanationEvidence, { refs: item.refs, context }));
+        ['confirm','suggestion'].includes(item.kind) ? h(ReportActionDraft, { key:item.text, source:context.source, item }) : null,
+        h(ExplanationEvidence, { refs: item.refs, context, expanded: /^原文(?:只说明执行过测试|包含不同范围)/u.test(item.text) }));
       return item.term || item.question
         ? h('details', { className: 'rr-ex-more' }, h('summary', null,
           h('span', { className: 'rr-ex-muted' }, item.term ? '术语' : '再讲讲'), explanationLabel(item)), content)
@@ -319,7 +351,7 @@
           label || item.kind ? h('h3', null, label ?? EXPLANATION_ACTIONS[item.kind]) : null, content);
     }
 
-    function ReportExplanationPanel({ controller: c, source, readingPlan, targets, jump }) {
+    function ReportExplanationPanel({ controller: c, source, readingPlan, targets, jump, visible }) {
       const root = React.useRef(null);
       const blocks = React.useMemo(() => new Map(source.blocks.map(block => [block.id, block])), [source]);
       const selected = blocks.get(c.ref), result = c.current?.result, custom = !!c.draft.trim();
@@ -335,7 +367,7 @@
         if (content) content.scrollTop = 0;
         root.current?.querySelector('select')?.focus({ preventScroll: true });
       };
-      const context = { blocks, targets, busy: c.busy, ref: c.ref, jump, pick };
+      const context = { source, blocks, targets, busy: c.busy, ref: c.ref, jump, pick };
       const related = selected && !result && c.full ? explanationItems(c.full.result).filter(item => item.refs.includes(c.ref)) : [];
       const omitted = [];
       if (result) {
@@ -409,6 +441,8 @@
           c.temporary?.previousQuestion ? h('p', { className: 'rr-ex-muted' }, '接着问「' + c.temporary.previousQuestion + '」') : null,
           changed ? h('p', { className: 'rr-ex-muted' }, '关注点已修改，下方仍是上次的解释。') : null,
           h(ExplanationItem, { item: result.summary, context }),
+          visible && c.temporary && !c.temporary.detail && !changed && !c.busy
+            ? h(ReportBriefSpeech, { source, answer:c.temporary }) : null,
           c.temporary && !changed ? h('div', { className: 'rr-ex-row' },
             h('button', { type: 'button', disabled: c.disabled, onClick: c.switchDetail },
               (c.temporary.detail ? '回到简答' : '展开讲讲') + (c.alternate ? '（已生成）' : '（调用一次模型）')),
@@ -417,7 +451,14 @@
               const ask = root.current.querySelector('.rr-ex-ask');
               ask.open = true;
               ask.querySelector('textarea').focus();
-            } }, '接着这句问') : null) : null,
+            } }, '接着这句问') : null,
+            selected ? h('div', { className:'rr-ex-row' },
+              ...explanationShortcuts.map(([title,question]) =>
+                h('button', { key:title, type:'button', disabled:c.disabled, style:{borderRadius:20},
+                  onClick:()=>c.request({ hash:source.hash, focusRef:c.ref, question,
+                    previousQuestion:explanationShortcuts.some(([,text]) => text === c.temporary.question)
+                      ? c.temporary.previousQuestion : c.temporary.question, detail:true }) }, title)),
+              h('small', { className:'rr-ex-muted' }, '每次调用一次模型')) : null) : null,
           ...result.limits.map((item, i) => h(ExplanationItem, { key: 'limit' + i, item, context, label: '需要留意' })),
           ...result.actions.map((item, i) => h(ExplanationItem, { key: 'action' + i, item, context })),
           !result.actions.length && !removed && !omitted.length && !c.temporary

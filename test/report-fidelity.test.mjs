@@ -169,6 +169,20 @@ test('formal ordinal repetition is separate from cardinal occurrences and preser
     assert.deepEqual(checkReportFidelity({ original, candidate, allowEquivalentQuantities: true }).reasons, ['quantity-change']);
   }
 });
+test('a descriptive 是一个 can contract to 是个 beside unrelated counts without dropping a fact', () => {
+  const original='这是一个“只改显示层”的插件，内置五款人格。共 132 个文件，0 fork、0 open issue。';
+  const check = candidate => checkReportFidelity({original,candidate,allowEquivalentQuantities:true});
+  for (const phrase of ['是个','是一款','是款']) {
+    const candidate=original.replace('是一个',phrase).replace('五款','5 款');
+    assert.ok(check(candidate).ok, candidate);
+    assert.ok(checkReportFidelity({original:candidate,candidate:original,allowEquivalentQuantities:true}).ok);
+    for(const bad of [candidate.replace('132','133'),candidate.replace('5 款','6 款'),candidate.replace('0 fork、',''),candidate+'新增一个文件。']){
+      assert.ok(check(bad).reasons.includes('quantity-change'),bad);
+    }
+  }
+  for(const bad of ['是两个','是三款','是'])assert.ok(check(original.replace('是一个',bad)).reasons.includes('quantity-change'),bad);
+  assert.ok(checkReportFidelity({original:'本次新增一个文件，共 132 个文件。',candidate:'共 132 个文件。',allowEquivalentQuantities:true}).reasons.includes('quantity-change'));
+});
 test('formal counts remain a multiset so repeated values cannot hide a changed result', () => {
   const original = '通过2项，失败1项；另有1条提醒。';
   assert.deepEqual(checkReportFidelity({ original, candidate: '通过2项，失败2项；另有1条提醒。',

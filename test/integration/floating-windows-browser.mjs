@@ -5,12 +5,20 @@ import {createRequire} from 'node:module';
 import {parseArgs} from 'node:util';
 import path from 'node:path';
 import {fixture,newRoom,whale,dragon} from '../helpers/persona-chat-host.mjs';
-import {makeReportSource} from '../../lib/report-visualization.js';
 const {values}=parseArgs({options:{deps:{type:'string'},'browser-deps':{type:'string'},executable:{type:'string'},output:{type:'string'}}});
 const deps=createRequire(path.resolve(values.deps)),bd=createRequire(path.resolve(values['browser-deps']??values.deps));
 const {buildSync}=deps('esbuild'),{chromium}=bd('playwright'),cleanup=[],errors=[],checks=[];
 const f=fixture({after:fn=>cleanup.push(fn)});await f.ready();await newRoom(f,[whale,dragon],'自由窗口','floating-room');
-const report=makeReportSource({sessionId:'work',seq:10,text:Array.from({length:40},(_,i)=>'## 段落 '+i+'\n\n完整原文与条件保持不变。这里用于验证本地窗口调整和阅读位置。').join('\n\n')});
+// Use a single committed report for both the Host index and the reader.
+await f.request('settings',{enabled:false,memory:false});
+const report=Array.from({length:40},(_,i)=>'## 段落 '+i+'\n\n完整原文与条件保持不变。这里用于验证本地窗口调整和阅读位置。').join('\n\n');
+const session={id:'work',header:{}};
+for (const [type,seq,data] of [
+  ['turn/start',9,{turn:1}],
+  ['assistant/message',10,{turn:1,message:{content:[{type:'text',text:report}]}}],
+  ['turn/end',11,{turn:1,reason:{kind:'completed'}}],
+]) f.bus.emit('session/event',session,{type,seq,data});
+assert.equal((await f.request('report-visualization?session=work&seq=10&presentation=emphasis')).value.source?.text,report);
 const source=readFileSync(new URL('../../client.js',import.meta.url),'utf8');
 const entry=[
  'import * as React from '+JSON.stringify(deps.resolve('react'))+';',
@@ -30,7 +38,6 @@ try{
    const url=new URL(route.request().url());
    if(url.pathname==='/')return route.fulfill({contentType:'text/html',body:'<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>:root{--dsw-alias-label-primary:#243244;--dsw-alias-label-secondary:#687788;--dsw-alias-bg-layer-1:#fff;--dsw-alias-bg-layer-2:#f5f7fa;--dsw-alias-border-l1:#dce3eb}body{margin:0;font:14px system-ui}</style></head><body><div id="app"></div></body></html>'});
    if(url.pathname==='/persona-shell/chat/live'||!url.pathname.startsWith('/persona-shell/'))return route.abort();
-   if(url.pathname==='/persona-shell/report-visualization')return route.fulfill({contentType:'application/json',body:JSON.stringify({available:true,source:report,result:{schemaVersion:2,annotations:[]},cached:true})});
    const body=route.request().method()==='POST'?route.request().postDataJSON():undefined;
    try{const response=await f.request(url.pathname.slice('/persona-shell/'.length)+url.search,body);await route.fulfill({status:response.status,contentType:Buffer.isBuffer(response.value)?'image/webp':'application/json',body:Buffer.isBuffer(response.value)?response.value:JSON.stringify(response.value)});}catch{await route.abort();}
  });
@@ -64,7 +71,9 @@ try{
  await page.setViewportSize({width:1280,height:900});await motion();equal(await box(chat),savedChat);checks.push('viewport clamp preserves desired bounds');
  const handleBox=await chat.locator('.dsh-persona-room-avatar-display').boundingBox();await page.mouse.move(handleBox.x+10,handleBox.y+10);await page.mouse.down();await page.mouse.move(handleBox.x-50,handleBox.y+30);await page.keyboard.press('Escape');await page.mouse.up();await motion();equal(await box(chat),savedChat);assert.equal(await chat.count(),1);checks.push('Escape cancels drag without closing');
  await chat.getByRole('button',{name:'关闭聊天室',exact:true}).click();await motion();await launch.click();await input.waitFor();await motion();equal(await box(chat),savedChat);checks.push('close and reopen retain chat bounds');
- await page.getByRole('button',{name:'打开阅读页',exact:true}).click();const reader=page.getByRole('dialog',{name:'报告阅读页',exact:true});await reader.waitFor();await page.waitForFunction(()=>document.querySelector('.rr-content')?.textContent.includes('段落 0'));await motion();
+ await page.getByRole('button',{name:'打开阅读页',exact:true}).click();const reader=page.getByRole('dialog',{name:'报告阅读页',exact:true});await reader.waitFor();
+ await page.waitForFunction(()=>/段落 0|这份报告的原文已更新/.test(document.querySelector('.rr-content')?.textContent));await motion();
+ assert.match(await reader.locator('.rr-content').innerText(),/段落 0/);
  await resize(reader,-210,-250);await pointer(reader.locator('.rr-head-title'),-200,50);const savedReader=await box(reader);await inView(reader);
  await resize(reader,-1000,-1000);assert.equal((await box(reader)).width,320);assert.equal(await reader.evaluate(el=>{const b=el.getBoundingClientRect(),close=el.querySelector('[aria-label="关闭报告阅读页"]').getBoundingClientRect();return el.scrollWidth<=el.clientWidth&&close.right<=b.right&&close.bottom<=b.bottom;}),true);await capture('reader-small-desktop');
  const smallReader=await box(reader);await resize(reader,savedReader.width-smallReader.width,savedReader.height-smallReader.height);equal(await box(reader),savedReader);checks.push('reader compact controls stay reachable');

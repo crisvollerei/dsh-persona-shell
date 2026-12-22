@@ -145,6 +145,9 @@ test('verification badges need matching source wording and cannot turn a plan or
     ['测试通过。', 'passed', true], ['Unit tests passed.', 'passed', true], ['尚未测试。', 'passed', false],
     ['测试未通过。', 'passed', false], ['预计测试通过。', 'passed', false], ['如果验证通过再上线。', 'passed', false],
     ['测试失败。', 'failed', true], ['检查未通过。', 'failed', true], ['没有错误。', 'failed', false],
+    ['No tests failed.', 'failed', false], ['没有测试通过。', 'passed', false],
+    ['No tests failed.', 'passed', false], ['Tests passed and 0 failed.', 'passed', true],
+    ['Tests passed and 0 failed.', 'failed', false], ['测试失败 0 项。', 'failed', false],
     ['未验证真实模型。', 'not-run', true], ['测试通过。', 'not-run', false], ['状态不确定。', 'unknown', true],
   ];
   for (const [original, state, expected] of cases) {

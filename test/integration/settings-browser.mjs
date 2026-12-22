@@ -102,7 +102,7 @@ const entry = [
   'if(route.endsWith("/presets")){if(options){const body=JSON.parse(options.body);host.presetPosts.push(body);',
   'if(body.action==="preview"){if(host.holdPreview)await new Promise(resolve=>host.resumePreview=resolve);',
   'if(body.original==="https://example.com/help")return reply({original:body.original,text:body.original,fallback:"no-prose",reasons:[]});',
-  'return reply({original:body.original??"试说样板",text:body.pack.identity,...(body.mode==="strict"?{fallback:"dropped-marker",reasons:[]}:{reasons:["self-reference","quantity-change"]})})}',
+  'return reply({provider:host.trialProvider??"demo",model:"preview-model",original:body.original??"试说样板",text:body.pack.identity,...(body.mode==="strict"?{fallback:"dropped-marker",reasons:[]}:{reasons:["self-reference","quantity-change"]})})}',
   'if(host.failPreset){host.failPreset=false;return reply({error:"storage-not-ready"},false)}',
   'if(body.action==="generate"){if(host.holdGenerate)await new Promise(r=>host.resumeGenerate=r);if(host.failGenerate){host.failGenerate=false;return reply({ok:false,reason:"generation-invalid-jsonl"})}return reply(parseFixtureGenerated(generationWire(host.generatedPreset),body.prompt))}',
   'if(body.action==="save"){const pack=normalizeFixturePack(body.pack),existing=host.presets.find(p=>!p.builtin&&p.name===body.name),entry={id:existing?.id||"generated",name:body.name,pack,builtin:false};if(existing)host.presets=host.presets.map(p=>p.id===existing.id?entry:p);else host.presets.push(entry);host.settings.pack=pack;host.settings.presetName=body.name}',
@@ -1026,7 +1026,10 @@ try {
   await trial.getByRole('button',{name:'恢复对照原句'}).click();
   assert.equal(await messageField.inputValue(),message);
   assert.equal((await previewPosts()).length,pinnedCount);
+  await page.evaluate(()=>window.settingsMock.trialProvider='another');
   await tryOriginal.click();
+  await trial.getByText(/两次使用的提供方或模型不同/).waitFor();
+  await trial.getByText(/another \/ preview-model/).waitFor();
   await trial.getByRole('region',{name:'本次试说'}).waitFor();
   assert.deepEqual(await trial.locator('blockquote').allTextContents(),[message,message]);
   if(values.output){mkdirSync(values.output,{recursive:true});await trial.screenshot({path:path.join(values.output,'trial-compare.png'),animations:'disabled'});}

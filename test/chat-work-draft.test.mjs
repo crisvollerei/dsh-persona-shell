@@ -1,7 +1,8 @@
 import {readChatInput} from './helpers/chat-input.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { prepareWorkDraft, buildWorkDraftPrompt, parseWorkDraft } from '../lib/chat-work-draft.js';
+import { changeDiscussion } from '../lib/chat-discussion.js';
+import { localWorkDraft, prepareWorkDraft, buildWorkDraftPrompt, parseWorkDraft } from '../lib/chat-work-draft.js';
 import { fixture, domain, flush, reply, preference, newRoom, roomSend, roomState, settledRoom, whale, dragon } from './helpers/persona-chat-host.mjs';
 
 const bodyOf = options => readChatInput(options);
@@ -142,7 +143,9 @@ test('pausing a reference filters draft choices and discussion evidence and reti
   assert.equal((await generate(f, { ...body, referenceRevision: paused.referenceRevision, refs: [pause] })).status, 409);
   assert.equal(f.calls.length, before);
   const fresh = await generate(f, { ...body, referenceRevision: paused.referenceRevision, requestId: 'fresh' });
-  assert.equal(fresh.status, 200); assert.doesNotMatch(JSON.stringify(bodyOf(f.calls.at(-1))), /PAUSED_/);
+  assert.equal(fresh.status, 409, 'a missing decision requires rechecking the selection');
+  assert.equal(f.calls.length, before);
+  assert.doesNotMatch(JSON.stringify(paused.discussion), /PAUSED_/);
   assert.equal((await setPaused(paused.referenceRevision, false)).status, 200);
   assert.equal((await generate(f, { ...body, action: 'validate' })).status, 409, 'restoring a reference still requires a fresh basis');
   assert.ok((await get(f, room)).choices.some(q => q.text === 'PAUSED_ORIGINAL'));
@@ -338,4 +341,86 @@ test('unloading after the POST ready check but before its body finishes cannot c
   Object.defineProperty(body, 'action', { enumerable: true, get() { shutdown ??= f.dispose(); return 'generate'; } });
   const result = await generate(f, body); await shutdown; await flush();
   assert.notEqual(result.status, 200); assert.equal(modelLists, 0); assert.equal(f.calls.length, 0);
+});
+
+function decisionRoom(count, status, shared = false) {
+  const room = unitRoom(), evidence = userRef('m' + (count + 1));
+  const ref = n => ({roomId:'r',generation:0,kind:'assistant',turnId:'m'+n,attemptId:'a'+n,index:0});
+  for (let n = 2; n <= count + 1; n++) room.turns.push({ ...room.turns[0], id:'m'+n, messageId:'m'+n, attemptId:'a'+n,
+    user:n === count + 1 ? '我的决定原话' : '继续', assistant:['其他话题' + n] });
+  for (let n = 1; n <= count; n++) room.discussion = changeDiscussion(room, {action:'add', discussionRevision:n-1,
+    requestId:'item'+n, title:'相同标题', source:ref(n), status:n === 1 || shared ? status : 'proposal', evidence}, roomScope, n);
+  return { room, evidence, ref, prepare: (...refs) => prepareWorkDraft(room, unitBody({discussionRevision:count, refs}), roomScope) };
+}
+
+for (const [count, status] of [[1,'confirmed'],[8,'rejected'],[9,'deferred'],[16,'rejected']]) {
+  test('work drafts preserve the linked ' + status + ' decision among ' + count + ' items, from either end', () => {
+    const {prepare, evidence, ref} = decisionRoom(count, status);
+    for (const refs of [[ref(1)], [evidence], [evidence, ref(1)]]) {
+      const prepared = prepare(...refs);
+      const {discussionState:rows} = JSON.parse(buildWorkDraftPrompt(prepared).user);
+      assert.equal(rows.length, Math.min(8,count));
+      assert.deepEqual(rows.filter(r => r.selected).map(r => r.status), [status]);
+      assert.equal(rows[0].evidence.text, '我的决定原话');
+      const list = localWorkDraft(prepared);
+      assert.match(list, status === 'confirmed' ? /^已确定/ : /^暂缓或否决（不要执行）/);
+      assert.equal(list.split('我的决定原话').length, 2);
+      assert.doesNotMatch(list, /其他话题/);
+    }
+    assert.throws(() => prepare({...ref(1),attemptId:'new'}), /context-changed/);
+  });
+}
+
+test('all directly linked decisions must fit in both budgets and still have available evidence', () => {
+  const small = decisionRoom(2, 'rejected', true);
+  assert.equal(small.prepare(small.evidence).discussionState.filter(r => r.selected).length, 2);
+  small.room.excludedReferences = [small.evidence];
+  assert.throws(() => small.prepare(small.ref(2)), /context-changed/);
+  const many = decisionRoom(9, 'deferred', true);
+  assert.throws(() => many.prepare(many.evidence), /discussion-too-large/);
+  const long = decisionRoom(4, 'confirmed', true);
+  long.room.turns.at(-1).user = '限'.repeat(800);
+  assert.throws(() => long.prepare(long.evidence), /discussion-too-large/);
+});
+
+test('local list resolves original words with no model, and vetoes require review even if the model forgets them', async t => {
+  const f = fixture(t, {script}); await f.ready();
+  const room = await newRoom(f, [whale]);
+  await roomSend(f, room, whale, '不要执行这个方案。', 'veto'); await settledRoom(f, room);
+  const info = await get(f,room), source = info.choices.find(q => q.ref.kind === 'user').ref;
+  assert.equal((await f.request('chat-discussion',{action:'add',roomId:room.roomId,epoch:info.epoch,discussionRevision:0,
+    requestId:'veto',title:'发布',status:'rejected',source,evidence:source})).status,200);
+  const before = f.calls.length, body = await generateBody(f,room);
+  assert.equal((await get(f,room)).discussion.entries[0].status,'rejected');
+  const local = await generate(f,{...body, action:'local',refs:[{...source,text:'假原话'}]});
+  assert.equal(local.status,200); assert.equal(local.value.local,true);
+  assert.match(local.value.draft,/已否决.+不要执行这个方案/); assert.doesNotMatch(local.value.draft,/假原话/);
+  assert.equal((await generate(f,{...body,action:'local',discussionRevision:0})).status,409);
+  assert.equal(f.calls.length,before);
+  const generated = await generate(f,body);
+  assert.equal(generated.value.reviewRequired,true); assert.equal(f.calls.length,before+1);
+});
+
+test('a self-confirmed statement uses one copy in the budget, model input and local list',()=>{
+  const room=unitRoom(), source=userRef('m1');
+  room.turns[0].user='甲'.repeat(1700);
+  room.discussion=changeDiscussion(room,{action:'add',discussionRevision:0,requestId:'self',source,evidence:source,title:'同一句',status:'confirmed'},roomScope,1);
+  const prepare=action=>prepareWorkDraft(room,unitBody({discussionRevision:1,action}),roomScope);
+  const prepared=prepare('generate');
+  assert.equal(JSON.parse(buildWorkDraftPrompt(prepared).user).discussionState[0].evidence.sameAsSource,true);
+  assert.equal(localWorkDraft(prepared),localWorkDraft(prepare('local')));
+  assert.equal(localWorkDraft(prepare('local')).split(room.turns[0].user).length,2);
+  room.turns[0].user='乙'.repeat(3100);
+  assert.throws(()=>prepare('generate'),/discussion-too-large/);
+  assert.ok(localWorkDraft(prepare('local')).includes(room.turns[0].user));
+  assert.deepEqual(prepare('validate').basis,prepare('local').basis);
+});
+
+test('a local list and its validation can include nine short directly linked decisions',()=>{
+  const {room,evidence}=decisionRoom(9,'rejected',true);
+  for(const action of ['local','validate']){
+    const prepared=prepareWorkDraft(room,unitBody({discussionRevision:9,refs:[evidence],action}),roomScope);
+    assert.equal(prepared.discussionState.length,9);
+    assert.equal(localWorkDraft(prepared).match(/已否决/gu).length,9);
+  }
 });

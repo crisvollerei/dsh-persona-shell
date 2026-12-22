@@ -57,7 +57,8 @@
         return h('section', { 'aria-label': label, style: { minWidth: 0, padding: '10px', border: '1px solid var(--dsh-persona-border)', borderRadius: '8px' } },
           h('strong', null, label),
           h('div', { style: hintStyle }, ({ report: '工作汇报', strict: '严格转述', chat: '日常闲聊' })[value.mode],
-            typeof value.model === 'string' ? ' · ' + value.model : ''),
+            typeof value.model === 'string' ? ' · ' + [value.provider,value.model].filter(Boolean).join(' / ') : '',
+            value.fallback ? (value.fallback==='no-prose'?' · 未调用模型':' · 已回退原文') : ' · 模型输出'),
           h('blockquote', { style: { ...proseStyle, margin: '8px 0', color: 'var(--dsh-persona-muted)' } }, value.original),
           noChatText ? h('p', { role: 'status' }, '请在链接或代码之外补一句想聊的话。这次没有调用模型。')
             : h('p', { style: proseStyle }, value.text),
@@ -77,6 +78,8 @@
           pinned ? '用本次替换对照' : '保留作对照') : null,
         pinned ? h('button', { type:'button', style:toggleStyle, onClick:()=>setPinned(null) }, '清除对照') : null,
         pinned ? h('p', { style:hintStyle }, sameInput ? '已保留对照。修改人格后再试说同一句，切卡或关闭后清空。' : '样板或输入已更改，两次结果使用的条件不同。') : null,
+        pinned && result && result!==pinned && (pinned.provider!==result.provider||pinned.model!==result.model) && pinned.model && result.model
+          ? h('p',{role:'status',style:hintStyle},'两次使用的提供方或模型不同，差异也可能来自模型。') : null,
         pinned && !sameInput ? h('button', { type:'button', style:toggleStyle, onClick:()=>{
           clearTrial(); setMode(pinned.mode);
           (pinned.mode === 'chat' ? setChatCustom : setCustom)(true);

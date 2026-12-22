@@ -79,8 +79,16 @@ JavaScript 使用两个空格缩进、单引号和显式分号。独立语句各
 ```text
 index.js              Host 入口：依赖组装、服务生命周期与统一 HTTP 鉴权
 client/               客户端源码：状态同步、浮窗、聊天室、报告和设置
+  completion-notifications.js 系统通知权限、领取与会话跳转
+  report-native.js    选区操作、会话活动和右栏的可选接入
+  report-speech.js     经确认的通俗解释简答语音播放
+  report-compare.js   前后两份定稿的本地段落对照
+  report-search.js    会话选区查找及原文定位
 client.js             组装后的单文件客户端，供 DSH 加载
 lib/
+  completion-notices.js 完成通知短句与限时领取
+  report-status.js    测试、发布和部署的状态核对
+  report-speech.js    复核临时简答与 DSH 语音服务，按需合成音频
   host-chat.js        聊天输入排空、角色生成与房间判断循环
   host-rewrite.js     转述请求、运行校验与改写队列
   host-session-events.js 按源会话顺序处理工作事件
@@ -166,6 +174,8 @@ ctx.inject(['personaShell'], owner => {
   }));
 });
 ```
+
+[桌宠联动示例](../examples/pet-rewrite-status.mjs)在 Host 内按会话订阅并去重。消费方在自己的作用域中调用 `watchPetRewrite(shell, sessionId, show)` 并在卸载或切换会话时调用返回的退订函数。`show` 只接收「正在转述」「可以阅读」「回到原文」之一。示例不会启动桌宠、发送系统通知或向页面转发事件。
 
 ## 文档与分发
 

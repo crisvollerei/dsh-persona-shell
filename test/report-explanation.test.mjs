@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { EventEmitter } from 'node:events';
 import assert from 'node:assert/strict';
 import { literalsGrounded, makeReportSource } from '../lib/report-visualization.js';
 import { buildReportExplanationPrompt, validateReportExplanation } from '../lib/report-explanation.js';
@@ -432,4 +433,91 @@ test('rejected answers return only safe metadata and canonical references',async
   assert.equal(reply.status,422);
   assert.deepEqual(reply.value.issue,{code:'explanation-status-change',path:'$.summary',refs:['b5']});
   assert.doesNotMatch(JSON.stringify(reply.value),/模型附加的私密内容/);
+});
+
+test('execution-only evidence replaces unsupported results before storage, copying and cache restore', async t => {
+  const f = await setup(t, {script:()=>jsonReply({schemaVersion:4,summary:entry('集成测试全部通过。','b1'),
+    limits:[entry('集成测试失败了。','b1')]})}, false);
+  const report = makeReportSource({sessionId:'work',seq:10,text:'Integration tests were run.'});
+  const session = {id:'work',header:{}};
+  for (const [type,seq,data] of [['turn/start',9,{turn:1}],['assistant/message',10,{turn:1,message:{content:[{type:'text',text:report.text}]}}],
+    ['turn/end',11,{turn:1,reason:{kind:'completed'}}]]) f.bus.emit('session/event',session,{type,seq,data});
+  const first = await generate(f,'only-ran',{sourceHash:report.hash});
+  assert.equal(first.status,200); assert.match(first.value.result.summary.text,/没有给出结果/);
+  assert.deepEqual(first.value.warnings.map(n=>n.path),['$.summary','$.limits[0]']);
+  const temporary = await generate(f,'only-ran-temp',{sourceHash:report.hash,focusRef:'b1'});
+  assert.equal(temporary.value.persistence,'temporary');
+  assert.deepEqual(temporary.value.result,first.value.result);
+  assert.doesNotMatch(JSON.stringify(first.value),/全部通过|测试失败/);
+  await f.dispose();
+  const storage = f.storage;
+  assert.doesNotMatch(JSON.stringify([...storage.tables.values()].flatMap(table=>[...table.values()])),/全部通过|测试失败/);
+  const after = await setup(t,{storage},false), saved=(await read(after)).value;
+  assert.equal(saved.cached,true);assert.deepEqual(saved.result,first.value.result);
+  assert.deepEqual(saved.warnings,first.value.warnings);assert.equal(after.calls.length,0);
+});
+
+
+test('speech only synthesizes a validated temporary brief through the confirmed DSH voice', async t => {
+  const info = {id:'provider',name:'语音',location:'cloud',audio:{encoding:'pcm-s16le',sampleRate:24000},maxCharacters:500};
+  const calls = [];
+  const tts = {
+    snapshot:()=>({selected:info.id,providers:[{...info,voice:'voice',availability:{phase:'ready'}}]}),
+    resolve:input=>({...input,provider:{info}}),
+    async *synthesize({text}, signal) { calls.push(text); assert.ok(!signal.aborted); yield new Uint8Array([0,1,2,3]); },
+  };
+  const f=await setup(t,{extraServices:[['textToSpeech',tts]]});
+  const speech='report-speech';
+  assert.equal((await f.request(speech,undefined,false)).status,403);
+  const snapshot=tts.snapshot;
+  tts.snapshot=undefined;
+  assert.deepEqual((await f.request(speech)).value,{provider:null});
+  tts.snapshot=snapshot;
+  for (const limit of [0,-1]) {
+    info.maxCharacters=limit;
+    assert.deepEqual((await f.request(speech)).value,{provider:null});
+  }
+  info.maxCharacters=500;
+  const {provider}=(await f.request(speech)).value;
+  assert.equal(provider.name,'语音');assert.deepEqual(calls,[]);
+  await generate(f,'whole');await generate(f,'brief',{question:'隐私问题',focusRef:'b1'});
+  await generate(f,'detail',{question:'详细问题',detail:true});
+  const request={provider,requestId:'brief',sourceHash:source.hash,sessionId:'work',seq:10};
+  for(const patch of [{requestId:'detail'},{requestId:'whole'},{sessionId:'other'},{seq:11},{sourceHash:'stale'},
+    {provider:{...provider,location:'host-local'}},{text:'不朗读请求中提供的文本'}]){
+    assert.notEqual((await f.request(speech,{...request,...patch})).status,200);
+  }
+  assert.deepEqual(calls,[]);
+  const response=await f.request(speech,request);
+  assert.equal(response.status,200);assert.deepEqual([...response.value],[0,1,2,3]);
+  assert.deepEqual(calls,['临时解释内容。']);
+  const resolveVoice = tts.resolve;
+  tts.resolve = input => ({...input, provider:{info:{...info, id:'replacement'}}});
+  assert.equal((await f.request(speech,request)).status,503);
+  tts.resolve = resolveVoice;
+  const started = new EventEmitter();
+  const running = new Promise(resolve => started.once('started', resolve));
+  let aborted = false;
+  tts.synthesize = async function* (_, signal) {
+    yield new Uint8Array([1, 2]);
+    await new Promise(resolve => {
+      signal.addEventListener('abort', () => { aborted = true; resolve(); }, {once:true});
+      started.emit('started');
+    });
+  };
+  const res = Object.assign(new EventEmitter(), {
+    writeHead(){ assert.fail('wrote headers after disconnect'); },
+    end(){ assert.fail('sent incomplete audio'); },
+  });
+  const pending = f.handler({url:'/persona-shell/report-speech', method:'POST', headers:{authorization:'owner'},
+    async *[Symbol.asyncIterator](){ yield JSON.stringify(request); }}, res);
+  await running;
+  assert.equal((await f.request(speech, request)).status,409);
+  res.destroyed = true;
+  res.emit('close');
+  await pending;
+  assert.equal(aborted,true);
+  assert.equal(res.listenerCount('close'),0);
+  info.name='另一服务';assert.equal((await f.request(speech,request)).status,503);
+  assert.equal(calls.length,1);
 });

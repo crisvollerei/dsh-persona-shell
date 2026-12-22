@@ -1,6 +1,8 @@
+
     function ProgressNotice({ sessionId, t }) {
       const master = useGlobalEnabled();
       const sessionOn = useSessionSwitch(sessionId);
+      const pendingInteraction = usePendingInteraction(sessionId);
       const enabled = master && progressEnabled && sessionOn;
       const [visible, setVisible] = React.useState(typeof document === 'undefined' || document.visibilityState !== 'hidden');
       React.useEffect(() => {
@@ -20,7 +22,7 @@
       }, [sessionId, enabled]);
       // This subscriber exists even before the first assistant node is committed.
       const { state } = useHostState(sessionId, enabled && visible ? PROGRESS_WATCH : undefined);
-      const notice = enabled && visible && state?.settings?.progressNotices === true
+      const notice = enabled && visible && !pendingInteraction && state?.settings?.progressNotices === true
         && state?.settings?.enabled !== false && state?.sessionEnabled !== false ? state?.progress : undefined;
       if (typeof notice?.text !== 'string' || notice.text === '') return null;
       const label = shellTranslate(t)('shell.progressNotice') ?? '静默状态播报（插件生成，不是主模型消息）';
@@ -139,6 +141,9 @@
 
     const chatDrafts = new Map();
     const chatWorkDrafts = new Map();
+    const emptyWorkInput = value => value?.phase === 'plain' && value.draft === ''
+      && Array.isArray(value.attachmentIds) && !value.attachmentIds.length
+      && Array.isArray(value.occurrences) && !value.occurrences.length;
     const workInputBindings = new Map(), workInputListeners = new Set();
     const notifyWorkInput = () => { for(const update of workInputListeners)update(); };
     function WorkInputBridge(props){
