@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { createServer } from 'node:http';
 import { apply } from '../../index.js';
 const { values } = parseArgs({ options: { deps: { type: 'string' }, 'browser-deps': { type: 'string' },
-  'daily-memory-only': {type:'boolean'}, 'discussion-only': {type:'boolean'},
+  'daily-memory-only': {type:'boolean'}, 'discussion-only': {type:'boolean'}, 'updates-only': {type:'boolean'}, 'search-only': {type:'boolean'},
   executable: { type: 'string' }, output: { type: 'string' }, 'ui-only': { type: 'boolean' }, 'settings-panel-only': { type: 'boolean' } } });
 const deps = createRequire(path.resolve(values.deps));
 const browserDeps = createRequire(path.resolve(values['browser-deps'] ?? values.deps));
@@ -501,7 +501,23 @@ try {
     if(values.output){mkdirSync(values.output,{recursive:true});const {writeFileSync}=await import('node:fs');writeFileSync(path.join(values.output,'checks.json'),JSON.stringify(result,null,2));}
     console.log(JSON.stringify({result:result.result,calls:0,judgements:0,pageErrors:errors,geometryChecks:geometry.length}));
   };
-  if(values['discussion-only']){
+  if(values['search-only']){
+    finishOpening();for(let i=0;i<20;i++)await new Promise(setImmediate);
+    const { checkRoomSearch } = await import('../helpers/chat-search.mjs');
+    await checkRoomSearch({page,open,input,dialog,state,sourceControl,send,settled,capture,sourceReads,calls,workspaceList,waitSources});
+    assert.deepEqual(errors,[]);assert.deepEqual(external,[]);
+    console.log(JSON.stringify({result:'passed-search',pageErrors:errors,external}));
+  }else if(values['updates-only']){
+    finishOpening();for(let i=0;i<20;i++)await new Promise(setImmediate);
+    sourceHeaders.child.parentSession='work';
+    const { checkChatUpdates } = await import('../helpers/chat-updates.mjs');
+    await checkChatUpdates({page,open,input,dialog,state,sourceControl,waitSources,routeReads,sourceReads,capture,
+      end: (id, seq, kind) => bus.emit('session/event', { id, header: sourceHeaders[id] },
+        { type:'turn/end', seq, time:Date.now(), data:{ turn:seq, reason:{kind,message:'PRIVATE_ERROR'} } }) });
+    assert.deepEqual(errors,[]);assert.deepEqual(external,[]);
+    assert.deepEqual([calls.length,contextSelections.length,judgements.length],[0,0,0]);
+    console.log(JSON.stringify({result:'passed-updates',calls:0,sourceReads,pageErrors:errors}));
+  }else if(values['discussion-only']){
     finishOpening();for(let i=0;i<20;i++)await new Promise(setImmediate);
     await owner('settings',{enabled:true,memory:true});await open();
     await send('给我一个备选方案');await settled();
@@ -566,6 +582,65 @@ try {
     await localPanel.getByText('保留当前草稿',{exact:true}).click();
     assert.equal(await draft.inputValue(),'保留这份手动编辑。');
     assert.ok(await localPanel.getByRole('button',{name:'按原话生成清单'}).evaluate(el=>el===document.activeElement));
+    // The fill receipt should name the original destination even after a
+    // different native session takes focus. Navigation cannot repeat a fill.
+    const fillReceipt=localPanel.locator('.dsh-chat-work-receipt');
+    const workTarget=localPanel.locator('[data-work-draft-target=manual]');
+    await page.setViewportSize({width:320,height:850});
+    await page.evaluate(()=>{
+      window.chatUiAPI.mountWorkNavigation({inject:(_,fn)=>fn({get:()=>({openSession:id=>window.switchWorkSession(id)}),effect:setup=>setup()})});
+      window.setNativeWorkInput('');
+    });
+    await localPanel.getByRole('button',{name:'填入当前工作输入框'}).click();
+    await fillReceipt.getByText('当前任务',{exact:true}).waitFor();
+    assert.ok(await fillReceipt.evaluate(n=>{
+      const bounds=n.closest('.dsh-persona-work-draft').getBoundingClientRect();
+      const row=n.getBoundingClientRect();
+      return row.bottom<=bounds.bottom+1 && row.top>=bounds.top;
+    }),'a successful manual fill reveals its entire receipt');
+    assert.equal(await fillReceipt.locator('time[datetime]').count(),1);
+    await page.evaluate(()=>window.switchWorkSession('other'));
+    await workTarget.filter({hasText:'填入目标：后台任务'}).waitFor();
+    assert.match(await workTarget.innerText(),/与主要参考「当前任务」不同/);
+    assert.match(await fillReceipt.innerText(),/当前任务/);
+    assert.doesNotMatch(await fillReceipt.innerText(),/后台任务|已发送|已验收/);
+    await fillReceipt.scrollIntoViewIfNeeded();
+    await capture('draft-destination',320,true);
+    assert.ok(await localPanel.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+    await fillReceipt.getByRole('button',{name:'打开会话'}).click();
+    await page.getByRole('button',{name:/还原聊天室/}).click();
+    await workTarget.filter({hasText:'填入目标：当前任务'}).waitFor();
+    assert.equal(await workTarget.locator('[data-other-target]').count(),0);
+    await fillReceipt.waitFor();
+    assert.equal(await page.getByLabel('工作会话输入',{exact:true}).inputValue(),'保留这份手动编辑。');
+    assert.deepEqual(await page.evaluate(()=>[window.nativeFills,window.nativePersists]),[1,1]);
+    assert.equal(await page.evaluate(()=>JSON.stringify(localStorage).includes('lastFill')),false);
+    // During a pending confirmation the fixed destination must never be used
+    // to label a separate manual insert into a newly focused, empty session.
+    const callsAtConfirmation=calls.length;
+    await page.evaluate(()=>window.setNativeWorkInput(''));
+    await localPanel.getByRole('button',{name:'整理结论并填入',exact:true}).click();
+    const confirmReplace=localPanel.getByRole('button',{name:'确认重新整理'});
+    await confirmReplace.waitFor();
+    await page.evaluate(()=>window.switchWorkSession('other'));
+    await page.waitForFunction(()=>window.currentWorkSession==='other');
+    await page.evaluate(()=>window.setNativeWorkInput(''));
+    await page.waitForFunction(()=>document.querySelector('[aria-label="工作会话输入"]').value==='');
+    await localPanel.getByText('工作页已切换，请取消后重新核对填入目标。').waitFor();
+    assert.match(await workTarget.innerText(),/填入目标：当前任务/);
+    for(const name of ['整理草稿','整理结论并填入','按原话生成清单'])
+      assert.ok(await localPanel.getByRole('button',{name,exact:true}).isDisabled());
+    assert.ok(await localPanel.getByRole('button',{name:'填入当前工作输入框'}).isDisabled(),
+      'manual fill must be unavailable until the active confirmation is resolved');
+    await confirmReplace.click();
+    await localPanel.getByText('工作会话或输入框已变化，没有开始整理。请重新核对目标。').waitFor();
+    await workTarget.filter({hasText:'填入目标：后台任务'}).waitFor();
+    assert.equal(calls.length,callsAtConfirmation);
+    assert.deepEqual(await page.evaluate(()=>[window.nativeFills,window.nativePersists]),[1,1]);
+    await page.evaluate(()=>window.switchWorkSession('work'));
+    await workTarget.filter({hasText:'填入目标：当前任务'}).waitFor();
+    await draft.fill('这是另外一份草稿。');
+    assert.equal(await fillReceipt.count(),0);
     // Simulate a newer discussion revision arriving on refresh, with the original draft still editable.
     await page.route('**/chat-work-draft?room=*',async route=>{
       const snapshot=await owner('chat-work-draft?room='+encodeURIComponent((await state()).room.id));
@@ -735,9 +810,15 @@ try {
   const initial=await state(),roomA=initial.room.id;assert.deepEqual(initial.room.memberIds,['大肥鱼（默认）']);
   const currentViewer=routeReads.findLast(r=>r.context?.action==='open'&&r.context.roomId===roomA).context.viewer;
   const contextGet='**/persona-shell/chat-context?*';
-  await page.route(contextGet,route=>route.fulfill({status:409,json:{error:'context-not-open'}}),{times:1});
-  await dialog().getByText('参考服务需要重新连接，正在重试。').waitFor({timeout:25000});
-  await page.waitForRequest(r=>r.url().endsWith('/chat-context')&&r.method()==='POST'&&r.postDataJSON().action==='open'&&r.postDataJSON().viewer===currentViewer,{timeout:25000});
+  let disconnectedAt;
+  const reconnect = Promise.withResolvers();
+  await page.route(contextGet,route=>{disconnectedAt=Date.now();return route.fulfill({status:409,json:{error:'context-not-open'}});},{times:1});
+  await page.route('**/persona-shell/chat-context',async route=>{await reconnect.promise;await route.fallback();},{times:1});
+  try {
+    await page.waitForRequest(r=>r.url().endsWith('/chat-context')&&r.method()==='POST'&&r.postDataJSON().action==='open'&&r.postDataJSON().viewer===currentViewer,{timeout:25000});
+    assert.ok(Date.now()-disconnectedAt<3000, 'the existing viewer must not wait for another 15s poll');
+    await dialog().getByText('参考服务需要重新连接，正在重试。').waitFor({timeout:3000});
+  } finally { reconnect.resolve(); }
   await waitSources(1);
   assert.ok((await page.locator('.dsh-persona-chat-top').boundingBox()).height<65);
   assert.ok((await page.locator('.dsh-persona-chat-compose').boundingBox()).height<145);
@@ -1360,7 +1441,7 @@ try {
   assert.match(await workDraft.locator('[data-work-draft-target="conclusion"]').innerText(),new RegExp(currentWorkTitle));
   assert.match(await workDraft.locator('[data-work-draft-target="manual"]').innerText(),new RegExp(currentWorkTitle));
   assert.equal(await workDraft.getByRole('button',{name:'整理结论并填入',exact:true}).evaluate(button=>button.parentElement.previousElementSibling.dataset.workDraftTarget),'conclusion','the automatic-fill action has its target immediately above it');
-  assert.equal(await workDraft.getByRole('button',{name:'填入当前工作输入框',exact:true}).evaluate(button=>button.parentElement.nextElementSibling.dataset.workDraftTarget),'manual','manual fill keeps its target beside the action');
+  assert.equal(await workDraft.getByRole('button',{name:'填入当前工作输入框',exact:true}).evaluate(button=>button.parentElement.previousElementSibling.dataset.workDraftTarget),'manual','the manual-fill action has its target immediately above it');
   const continueThinking=async(enabled=false)=>{const options=workDraft.getByRole('group',{name:'本次结论思考设置',exact:true});
     await options.waitFor();await options.getByRole('button',{name:enabled?'开启思考并继续':'保持关闭并继续',exact:true}).click();};
   await workDraft.getByText('暂时无法读取原话，草稿保留。请重试。',{exact:true}).waitFor();
@@ -1405,7 +1486,7 @@ try {
   await workDraft.getByText('工作会话或输入框已变化，没有填入。草稿保留，可重新核对或复制。',{exact:true}).waitFor();
   assert.equal(await page.evaluate(()=>window.nativeFills),0);assert.equal(await page.getByLabel('工作会话输入',{exact:true}).inputValue(),'验证期间刚输入的内容');
   await page.evaluate(()=>window.setNativeWorkInput(''));await workDraft.getByRole('button',{name:'填入当前工作输入框',exact:true}).click();
-  await workDraft.getByText('已填入工作会话输入框，请在工作区检查后发送。',{exact:true}).waitFor();
+  await workDraft.getByText(/上次填入/).waitFor();
   assert.equal(await page.evaluate(()=>window.nativeFills),1);assert.equal(await page.evaluate(()=>window.nativePersists),1);
   assert.equal(await page.getByLabel('工作会话输入',{exact:true}).inputValue(),'这是我编辑后的工作指令，请先画草图。');
   await page.evaluate(()=>window.setNativeWorkInput(''));
@@ -1596,7 +1677,7 @@ try {
   assert.equal(await dialog().count(),0);assert.equal(await page.evaluate(()=>window.nativeFills),fillsBeforeConclusions+1);
   assert.match(await page.getByLabel('工作会话输入',{exact:true}).inputValue(),/待确认/);
   assert.equal(calls.at(-1).reasoningEffort,'low');assert.equal((await owner('settings')).settings.chatThinking,false);
-  await reopenConclusion();await page.evaluate(()=>window.setNativeWorkInput(''));
+  await reopenConclusion();await conclusion.getByText(/上次填入/).waitFor();await page.evaluate(()=>window.setNativeWorkInput(''));
   await startQuick();await conclusionThinking.getByRole('button',{name:'保持关闭并继续',exact:true}).click();await dock.waitFor();
   assert.equal(calls.at(-1).reasoningEffort,'off');assert.equal(await page.evaluate(()=>window.nativeFills),fillsBeforeConclusions+2);
   await reopenConclusion();await owner('settings',{chatThinking:true});await page.evaluate(()=>window.setNativeWorkInput(''));
@@ -1781,9 +1862,23 @@ try {
   await page.evaluate(()=>{document.startViewTransition=window.__chatMotionSaved;delete window.__chatMotionSaved;});
   // A hidden page must not keep a deferred visual callback responsible for the state change.
   const beforeHidden=await countMotion();
-  await page.evaluate(()=>Object.defineProperty(document,'visibilityState',{configurable:true,get:()=> 'hidden'}));
-  await minimizeForMotion();await restoreForMotion();
-  assert.equal(await countMotion(),beforeHidden);await page.evaluate(()=>delete document.visibilityState);
+  const beforeHiddenReads = sourceReads.length;
+  const openCount = () => routeReads.filter(row => row.context?.action === 'open').length;
+  const beforeHiddenOpens = openCount();
+  await page.evaluate(()=>{
+    Object.defineProperty(document,'visibilityState',{configurable:true,get:()=> 'hidden'});
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await minimizeForMotion();await restore.click();await input().waitFor();
+  assert.equal(await countMotion(),beforeHidden);
+  assert.equal(openCount(),beforeHiddenOpens,'restoring while hidden cannot renew the lease');
+  assert.equal(sourceReads.length,beforeHiddenReads);
+  const foregroundOpen = page.waitForResponse(r => r.url().endsWith('/chat-context') && r.request().method()==='POST'
+    && r.request().postDataJSON()?.action==='open' && r.request().postDataJSON()?.visible===true);
+  await page.evaluate(()=>{delete document.visibilityState;document.dispatchEvent(new Event('visibilitychange'));});
+  await foregroundOpen;motionRestores++;
+  assert.equal(openCount(),beforeHiddenOpens+1);
+  assert.ok(sourceReads.length<=beforeHiddenReads+1);
   // Reverse and close during the visual transition, rather than waiting for a timer.
   await page.evaluate(()=>document.querySelector('[aria-label="最小化聊天室"]').click());await dock.waitFor();
   if(nativeMotion)assert.equal(await page.evaluate(()=>window.__chatMotionProbe.operations.at(-1).finished),false,'rapid reversal interrupts a running transition');

@@ -140,9 +140,9 @@
       '.dsh-persona-inline-fold{border:0;margin:0}.dsh-persona-inline-fold>summary{min-height:30px;padding:2px 25px 2px 0}.dsh-persona-inline-fold .dsh-persona-fold-note{display:none}.dsh-persona-inline-fold .dsh-persona-fold-title{font-size:12px;font-weight:400;color:var(--dsh-persona-muted)}.dsh-persona-inline-fold>.dsh-persona-fold-body{padding:12px 0 0}.dsh-persona-inline-fold>summary::after{right:3px;font-size:15px}',
       '.dsh-persona-editor-grid,.dsh-persona-advanced-grid,.dsh-persona-common-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:15px 20px;min-width:0}',
       '.dsh-persona-editor-field:first-child,.dsh-persona-editor-field:last-child,.dsh-persona-wide{grid-column:1/-1}',
-      '.dsh-persona-settings textarea,.dsh-persona-settings select,.dsh-persona-settings input:not([type=checkbox]):not([type=range]):not([type=number]){max-width:100%;min-width:0;width:100%}',
+      '.dsh-persona-settings textarea,.dsh-persona-settings select,.dsh-persona-settings input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=number]){max-width:100%;min-width:0;width:100%}',
       '.dsh-persona-settings textarea{line-height:1.7;resize:vertical}',
-      '.dsh-persona-settings input[type=checkbox],.dsh-persona-memory input[type=checkbox]{accent-color:var(--dsh-persona-accent);flex-shrink:0;width:15px;height:15px;margin:1px 0}',
+      '.dsh-persona-settings input[type=checkbox],.dsh-persona-settings input[type=radio],.dsh-persona-memory input[type=checkbox]{accent-color:var(--dsh-persona-accent);flex-shrink:0;width:15px;height:15px;margin:1px 0}',
       '.dsh-persona-settings .dsh-persona-setting-field{margin-bottom:0!important;gap:7px!important;min-width:0}',
       '.dsh-persona-settings .dsh-persona-setting-field>label>span{font-size:13px!important;font-weight:550;color:var(--dsh-persona-text)!important}',
       '.dsh-persona-process-options{padding-bottom:17px;margin-bottom:17px;border-bottom:1px solid var(--dsh-persona-border)}',
@@ -224,7 +224,7 @@
       .dsh-persona-settings .dsh-persona-common-grid>div{min-width:0}
       .dsh-persona-settings .dsh-persona-advanced-grid{gap:22px}
       .dsh-persona-settings input,.dsh-persona-settings select,.dsh-persona-settings textarea{font-size:13px!important}
-      .dsh-persona-settings textarea,.dsh-persona-settings select,.dsh-persona-settings input:not([type=checkbox]):not([type=range]):not([type=file]){border-radius:7px!important;min-height:34px}
+      .dsh-persona-settings textarea,.dsh-persona-settings select,.dsh-persona-settings input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=file]){border-radius:7px!important;min-height:34px}
       .dsh-persona-settings .dsh-persona-footer-note{padding-top:14px;margin-top:22px;border-top:1px solid var(--dsh-persona-border);font-size:11px}
       .dsh-persona-settings .dsh-persona-avatar-editor{background:var(--dsh-persona-soft)}
       .dsh-persona-settings .dsh-persona-memory-toolbar{margin-top:18px}
@@ -363,6 +363,12 @@
       const [progressMinutesDraft, setProgressMinutesDraft] = React.useState(undefined);
       const [notificationIssue, setNotificationIssue] = React.useState('');
       const [notificationBusy, setNotificationBusy] = React.useState(false);
+      const [notificationReceipt, setNotificationReceipt] = React.useState(lastCompletionReceipt);
+      React.useEffect(() => {
+        receiptListeners.add(setNotificationReceipt);
+        setNotificationReceipt(lastCompletionReceipt);
+        return () => { receiptListeners.delete(setNotificationReceipt); };
+      }, []);
       /** What long-term memory currently claims, so it can be inspected. */
       const [memoryLines, setMemoryLines] = React.useState([]);
       const [memoryStats, setMemoryStats] = React.useState(undefined);
@@ -595,6 +601,12 @@
             showStatus('当前已生效，但保存失败。');
           } else showStatus('保存失败，请重试');
         }
+        // Reset only when the Host actually applied an opt-out. On a rejected
+        // write the last receipt, pending claim and active mode remain valid.
+        const applied = result?.settings ?? result?.appliedSettings;
+        if ((patch.completionNotifications === false && applied?.completionNotifications === false)
+          || (patch.completionNotificationMode === 'preset' && applied?.completionNotificationMode === 'preset'))
+          resetCompletionNotices();
         return result;
       };
       const save = (patch) => queueWrite(() => writeSettings(patch));
@@ -728,7 +740,6 @@
             if (!mounted.current) return;
           }
           if (localOnly) return;
-          if (!checked) resetCompletionNotices();
           await save({ completionNotifications: checked });
         } catch {
           if (mounted.current) setNotificationIssue('无法更新通知设置，请检查通知权限后重试。');
@@ -736,13 +747,40 @@
           if (mounted.current) setNotificationBusy(false);
         }
       }
+      async function updateNotificationMode(mode) {
+        setNotificationBusy(true);
+        setNotificationIssue('');
+        try { await save({ completionNotificationMode: mode }); }
+        finally { if (mounted.current) setNotificationBusy(false); }
+      }
+      const summaryMode = settings.completionNotificationMode === 'brief';
+      const notificationHint = tabsId.current + '-notification-hint';
       const notificationControls = h('div', { className: 'dsh-persona-setting-field', style: fieldStyle },
         h('label', { style: toggleRowStyle },
           h('input', { type: 'checkbox', checked: settings.completionNotifications === true,
             disabled: notificationBusy || (permission === 'unsupported' && settings.completionNotifications !== true),
             onChange: event => updateNotification(event.target.checked) }),
           h('span', { style: labelStyle }, '人格化任务完成通知')),
-        h('span', { style: hintStyle }, '主会话收到最终汇报时，用当前人格发一条系统通知。只显示人格名和简短提醒，不额外调用模型。'),
+        h('span', { style: hintStyle }, '主会话收到最终汇报时，用当前人格发一条系统通知。'),
+        settings.completionNotifications === true ? h('fieldset', {
+          disabled: notificationBusy, style: { minWidth: 0, border: 0, margin: '4px 0 4px 23px', padding: 0 },
+        },
+          h('legend', { style: { ...labelStyle, padding: 0, marginBottom: '4px' } }, '通知文案'),
+          ...[['preset', '预设短句', '随机选取，不调用模型'], ['brief', '模型概述', '最多额外调用 1 次，可能计费']].map(([mode, label, cost]) =>
+            h('label', { key: mode, style: { ...toggleRowStyle, paddingBlock: '4px' } },
+              h('input', { type: 'radio', name: tabsId.current + '-notification-mode', value: mode,
+                checked: mode === (summaryMode ? 'brief' : 'preset'), 'aria-describedby': notificationHint,
+                onChange: () => updateNotificationMode(mode) }),
+              h('span', null, label, h('span', { style: hintStyle }, ' · ' + cost)))),
+          h('div', { style: { ...hintStyle, marginTop: '4px' }, id: notificationHint },
+            '模型概述会把定稿中筛选的短句（最多 180 字）和语气提示交给转述模型。短回复可能全部入选，锁屏可能显示工作细节。',
+            h('div', null, '最多等 5 秒，超时或文案不合适会改用预设。已发出的请求仍可能计费。'),
+            summaryMode ? '关闭通知后恢复预设。' : ''),
+          summaryMode && notificationReceipt ? h('div', { role: 'status', style: { ...labelStyle, marginTop: '6px' } }, notificationReceipt) : null,
+          h('details', { style: { ...hintStyle, marginTop: '6px' } },
+            h('summary', { style: { cursor: 'pointer' } }, '如何核对通知用量'),
+            '各端共享此设置。会尝试跳过代码、路径和敏感信息，过滤可能有遗漏。没有合适的内容时不调用模型。生成时优先关闭思考，不支持时使用最低档或提供方默认值。'
+              + '在「用量 → 模型明细」中展开转述模型，查看「任务完成通知」。实际费用以提供方账单为准。')) : null,
         settings.completionNotifications === true && permission === 'default' ? h('button', {type:'button', disabled:notificationBusy,
           onClick:()=>updateNotification(true,true)}, '允许本机通知') : null,
         notificationIssue || permission !== 'granted' ? h('span', { role: 'status', style: hintStyle }, notificationIssue ||

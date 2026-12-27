@@ -8,9 +8,12 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
+import { startRelatedSessionFixture } from '../helpers/desktop-related-sessions.mjs';
 
 const { values } = parseArgs({ options: { executable: { type: 'string' }, 'browser-deps': { type: 'string' },
-  translation: { type: 'boolean' }, 'package-root': { type: 'string' } } });
+  translation: { type: 'boolean' }, 'related-sessions': { type: 'boolean' }, 'completion-notifications': { type: 'boolean' },
+  'chat-search': { type:'boolean' },
+  'package-root': { type: 'string' } } });
 assert.ok(values.executable && values['browser-deps'], 'Pass --executable <installed Desktop.exe> --browser-deps <playwright package.json>');
 const { chromium } = createRequire(path.resolve(values['browser-deps']))('playwright');
 const output = mkdtempSync(path.join(os.tmpdir(), 'persona-shell-desktop-'));
@@ -25,7 +28,11 @@ writeFileSync(path.join(profile, 'package.json'), JSON.stringify({ name: 'person
   dependencies: { 'dsh-persona-shell': `link:${packageRoot.replaceAll('\\', '/')}` },
 }));
 writeFileSync(path.join(profile, 'cordis.yml'), '[]\n');
+const sessions = !!values['related-sessions'], notifications = !!values['completion-notifications'];
+const search = !!values['chat-search'];
+const related = sessions || notifications || search ? await startRelatedSessionFixture({ sessions, notifications, search }) : null;
 writeFileSync(path.join(profile, 'cordis.patch.yml'), `
+${related?.patch ?? ''}
 - id: persona-shell
   config:
     enabled: true
@@ -47,7 +54,7 @@ writeFileSync(path.join(profile, 'cordis.patch.yml'), `
 const port = 39000 + Math.floor(Math.random() * 9000);
 const log = openSync(path.join(output, 'desktop.log'), 'w');
 const child = spawn(values.executable, [`--user-data-dir=${path.join(output, 'electron')}`, `--remote-debugging-port=${port}`], {
-  env: { ...process.env, DSH_HOME: home }, windowsHide: true, stdio: ['ignore', log, log],
+  env: { ...process.env, DSH_HOME: home, ...related?.env }, windowsHide: true, stdio: ['ignore', log, log],
 });
 closeSync(log);
 let browser;
@@ -114,6 +121,16 @@ try {
     observations.push({phase:'document-picture-in-picture',...await page.evaluate(()=>globalThis.__personaPipProbe)});
   }
   assert.equal((await request('settings')).value.settings.memory, false);
+  const initialSettings = (await request('settings')).value.settings;
+  assert.equal(initialSettings.completionNotifications, false);
+  assert.equal(initialSettings.completionNotificationMode, 'preset');
+  const optIn = await request('settings', { completionNotifications: true, completionNotificationMode: 'brief' });
+  assert.equal(optIn.status, 200);
+  assert.equal((await request('settings')).value.settings.completionNotificationMode, 'brief');
+  const optOut = await request('settings', { completionNotifications: false });
+  assert.equal(optOut.value.settings.completionNotificationMode, 'preset');
+  assert.deepEqual((await request('settings')).value.completions, []);
+  observations.push({ phase: 'completion-notifications', enabledMode: 'brief', resetMode: 'preset' });
   const base = await page.evaluate(() => globalThis.__DSH_TRANSPORT__?.streamBaseUrl);
   assert.ok(base, 'Desktop supplied its official Host stream carrier');
   const unauthenticated = await fetch(`${base}/persona-shell/settings`);
@@ -168,6 +185,7 @@ try {
   assert.equal(ping.stateSync.client, 'ready');
   observations.push({ phase: 'page-reload-and-carrier-reconnect', ping });
   await renderer('official-assistant-after-reload');
+  if (related) observations.push(await related.verify(page, request, output));
   await page.screenshot({ path: path.join(output, 'desktop.png') });
   writeFileSync(path.join(output, 'result.json'), JSON.stringify({ result: 'passed', observations,
     limitations: 'No real model or user transcript; native reasoning/image delegation has a separate renderer integration.' }, null, 2));
@@ -183,6 +201,7 @@ try {
   }
   throw error;
 } finally {
+  related?.close();
   // This is only the process launched above with a fresh isolated profile.
   try { const session = await browser?.newBrowserCDPSession();
     await Promise.race([session?.send('Browser.close').catch(() => {}), pause(2000)]); } catch {}

@@ -249,6 +249,72 @@ test('unsupported clients explain why completion notifications are unavailable',
   assert.match(ui.text(), /当前客户端不支持系统通知/);
 });
 
+test('completion summary is a separate opt-in with cost and lock screen disclosure before selection', async t => {
+  const host = makeHost();
+  host.Notification = class { static permission = 'granted'; };
+  const ui = await mount(t, host);
+  const radio = value => nodes(ui.render()).find(node => node.props.type === 'radio' && node.props.value === value);
+  assert.equal(radio('brief'), undefined);
+  await ui.checkbox('人格化任务完成通知').props.onChange({ target: { checked: true } });
+  assert.equal(radio('preset').props.checked, true);
+  assert.equal(radio('brief').props.checked, false);
+  assert.match(ui.text(), /最多额外调用 1 次，可能计费/);
+  assert.match(ui.text(), /定稿中筛选的短句.*180 字.*锁屏可能显示工作细节/);
+  assert.match(ui.text(), /最多等 5 秒.*已发出的请求仍可能计费/);
+  assert.match(ui.text(), /用量 → 模型明细/);
+  await radio('brief').props.onChange();
+  assert.equal(radio('brief').props.checked, true);
+  assert.match(ui.text(), /关闭通知后恢复预设/);
+  await radio('preset').props.onChange();
+  assert.equal(radio('preset').props.checked, true);
+  assert.deepEqual(host.settingsCalls, [{ completionNotifications: true },
+    { completionNotificationMode: 'brief' }, { completionNotificationMode: 'preset' }]);
+});
+
+test('only the last window receipt is shown, without any report content or extra lookup', async t => {
+  const host = makeHost();
+  Object.assign(host.settings, { completionNotifications: true, completionNotificationMode: 'brief' });
+  const shown = [], paths = [], fetch = host.fetch;
+  host.Notification = class {
+    static permission = 'granted';
+    constructor(title, options) { shown.push({ title, ...options }); }
+    close() {}
+  };
+  let receipt;
+  host.fetch = async (url, options) => {
+    paths.push(url);
+    if (!url.endsWith('/completion-notification')) return fetch(url, options);
+    return { ok: true, json: async () => ({
+      receipt, notice: { sessionId: 'work', title: '发信人', body: '这段提醒不出现在设置里' },
+    }) };
+  };
+  const ui = await mount(t, host);
+  paths.length = 0;
+  let rev = 0;
+  const deliver = async (outcome, dispatched) => {
+    receipt = { outcome, dispatched, private: 'PRIVATE' };
+    rev++;
+    const instanceId = 'local';
+    ui.module.__testing.applyControls({ instanceId, rev, settings: host.settings,
+      sessionSwitches: { instanceId, rev, values: {} }, completions: ['event-' + rev] }, rev);
+    await flush();
+    return ui.text();
+  };
+  assert.match(await deliver('no-facts', false), /本窗口最近一次.*没有适合概述的内容，已用预设 · 未调用模型/);
+  assert.match(await deliver('timeout', true), /等待超时，已用预设 · 已请求 1 次/);
+  assert.match(await deliver('invalid', true), /文案未通过检查，已用预设 · 已请求 1 次/);
+  assert.match(await deliver('generated', true), /已生成概述 · 已请求 1 次/);
+  assert.doesNotMatch(ui.text(), /没有适合概述的内容|等待超时|文案未通过检查|PRIVATE|这段提醒不出现在设置里/);
+  assert.equal(paths.length, 4);
+  assert.ok(paths.every(path => path.endsWith('/completion-notification')));
+  assert.equal(shown.length, 4);
+  assert.doesNotMatch(JSON.stringify(shown), /已请求|最近一次|PRIVATE/);
+  const mode = value => nodes(ui.render()).find(n => n.props.type === 'radio' && n.props.value === value);
+  await mode('preset').props.onChange();
+  await mode('brief').props.onChange();
+  assert.doesNotMatch(ui.text(), /本窗口最近一次/);
+});
+
 test('model catalogues wait for visible selectors and abort a provider superseded in flight', async (t) => {
   const host = makeHost(), requests = [], originalFetch = host.fetch;
   Object.assign(host.settings, { provider: 'rewrite-old', chatProvider: 'chat-only', visualizationProvider: 'reading-only' });

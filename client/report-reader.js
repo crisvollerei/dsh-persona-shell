@@ -192,15 +192,25 @@
         if(!this.root){this.container=document.createElement('div');this.container.dataset.personaShell='report-reading-runtime';document.body.appendChild(this.container);this.root=createChatRoot(this.container);}
         if(readerPinned&&this.target?.sessionId!==sessionId)placeReader(false);
         if(this.target?.sessionId!==sessionId||this.target?.seq!==seq)this.scrollRestore=undefined;
-        this.previousFocus=document.activeElement;this.minimized=false;this.target={sessionId,seq};
+        this.returnDock=location?.workSearch?chatRuntime.revision:undefined;
+        this.previousFocus=location?.workSearch?null:document.activeElement;
+        this.minimized=false;this.target={sessionId,seq};
         this.root.render(h(ReportVisualizationWindow,{key:rowKey(sessionId,seq),sessionId,seq,markdownOwner,location,onClose:()=>this.close()}));
         if(readerPinned)pinReader();else notifyReaders();
         for(const notify of reportReadingListeners)notify(false);
       },
       minimize(){if(readerPinned||!this.target||this.minimized)return;this.minimized=true;for(const notify of reportReadingListeners)notify(true);},
       restore(){if(!this.target)return;if(chatRuntime.opened&&!chatRuntime.minimized)chatRuntime.setMinimized(true);this.minimized=false;for(const notify of reportReadingListeners)notify(false);},
-      close(){this.root?.render(null);this.target=null;placeReader(false);this.scrollRestore=undefined;this.minimized=false;if(this.previousFocus?.isConnected)this.previousFocus.focus({preventScroll:true});},
-      dispose(){clearReaderPinTimer();readerPinned=false;this.scrollRestore=undefined;readerActivities.clear();notifyReaders();this.root?.unmount();this.container?.remove();this.root=null;this.container=null;this.target=null;this.minimized=false;reportReadingListeners.clear();}
+      close(){
+        this.root?.render(null);this.target=null;placeReader(false);this.scrollRestore=undefined;this.minimized=false;
+        if(this.returnDock===chatRuntime.revision&&chatRuntime.opened&&chatRuntime.minimized){
+          // Escape may arrive before the minimize transition has mounted the dock.
+          if(!chatRuntime.container?.querySelector('.dsh-persona-chat-dock'))cancelChatMotion();
+          chatRuntime.container?.querySelector('.dsh-persona-chat-dock > button')?.focus({preventScroll:true});
+        }else if(this.previousFocus?.isConnected)this.previousFocus.focus({preventScroll:true});
+        this.previousFocus=null;this.returnDock=undefined;
+      },
+      dispose(){clearReaderPinTimer();readerPinned=false;this.scrollRestore=undefined;readerActivities.clear();notifyReaders();this.root?.unmount();this.container?.remove();this.root=null;this.container=null;this.target=null;this.minimized=false;this.previousFocus=null;this.returnDock=undefined;reportReadingListeners.clear();}
     };
     const reportReadingError=reason=>({
       'report-not-found':'这份报告尚未保留完整原文。可以在后续任务的最终汇报中使用阅读页。',
@@ -568,7 +578,7 @@
         heading.current?.focus({preventScroll:true});
         if(source.hash===location.hash&&!location.blockId){
           selectView('original');setFocused(false);setJump(null);
-          setInfo('在这份定稿的人格转述中找到相同文字，请对照完整原文。');return;
+          setInfo(location.workSearch?'已打开匹配的定稿，请对照完整原文。':'在这份定稿的人格转述中找到相同文字，请对照完整原文。');return;
         }
         if(source.hash!==location.hash||!source.blocks.some(b=>b.id===location.blockId)){
           selectView('original');setInfo('原文已更新，请重新查找。');return;
@@ -598,7 +608,7 @@
             h('button',{type:'button','aria-pressed':original&&focused,onClick:()=>{selectView('original');setFocused(true);}},'重点阅读'),
             h('button',{type:'button','data-readable-tab':'','aria-pressed':readable,onClick:()=>selectView('readable')},'顺畅阅读'),
             h('button',{type:'button','data-explain-tab':'','aria-pressed':explaining,onClick:()=>selectView('explanation')},'通俗解释')),
-            readerSidebar?h('button',{type:'button',className:'rr-pin',onClick:()=>pinned?placeReader(false):pinReader()},pinned?'移回浮窗':'固定到右栏'):null,
+            pinned||canPinReader(sessionId)?h('button',{type:'button',className:'rr-pin',onClick:()=>pinned?placeReader(false):pinReader()},pinned?'移回浮窗':'固定到右栏'):null,
             view==='original'?h('button',{type:'button','aria-expanded':comparison,onClick:()=>{setComparison(!comparison);const el=surface.current?.querySelector('.rr-content');if(el)el.scrollTop=0;}},comparison?'返回原文':'对照上次'):null,
             h('details',{className:'rr-appearance'},h('summary',null,'阅读外观'),h('div',{className:'rr-appearance-options'},
               h('div',{className:'rr-theme-fields'},h('label',{className:'rr-theme-field'},'阅读主题',h('select',{'aria-label':'阅读主题',value:readingTheme.preference.theme,onChange:event=>readingTheme.change({theme:event.target.value})},...[['system','跟随 DSH'],['catppuccin','Catppuccin'],['nord','Nord'],['rosepine','Rosé Pine']].map(([value,label])=>h('option',{key:value,value},label)))),

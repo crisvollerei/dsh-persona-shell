@@ -1,4 +1,62 @@
 
+    // Both entry points use the native work-area navigation. Selecting a
+    // session must never attach a source, mark a notice read or invoke a model.
+    let workWorkspace, workJumpHint, workJumpTimer, workJumpSequence = 0;
+    function clearWorkJumpHint() {
+      clearTimeout(workJumpTimer);
+      workJumpHint?.remove();
+      workJumpHint = undefined;
+    }
+    function mountWorkNavigation(ctx) {
+      optionalReaderCallback(() => ctx.inject(['uiWorkspace'], optionalReaderCallback(owner => {
+        const workspace = owner.get('uiWorkspace');
+        if (typeof workspace?.openSession !== 'function') return;
+        owner.effect(() => {
+          workWorkspace = workspace;
+          return () => { if (workWorkspace === workspace) workWorkspace = undefined; };
+        });
+      })))();
+    }
+    function showWorkJumpFailure() {
+      if (typeof document === 'undefined' || !document.body) return;
+      clearWorkJumpHint();
+      const node = document.createElement('div');
+      node.setAttribute('role', 'status');
+      node.dataset.personaShell = 'session-jump';
+      Object.assign(node.style, {
+        position: 'fixed', zIndex: '2147483647', top: 'max(52px, env(safe-area-inset-top))',
+        left: '50%', transform: 'translateX(-50%)', width: 'max-content', maxWidth: 'calc(100vw - 32px)',
+        boxSizing: 'border-box', padding: '9px 14px', borderRadius: '10px', pointerEvents: 'none',
+        background: 'var(--dsw-alias-label-primary,#203044)', color: 'var(--dsw-alias-bg-layer-1,#fff)',
+        fontSize: '13px', lineHeight: '1.5', boxShadow: '0 4px 18px #0002',
+      });
+      workJumpHint = node;
+      document.body.appendChild(node);
+      node.textContent = '未能直接打开工作会话，请在 DSH 的会话列表中查看。';
+      workJumpTimer = setTimeout(clearWorkJumpHint, 5000);
+    }
+    async function openWorkSession(sessionId, current = () => true) {
+      if (clientStopped || !usableSessionId(sessionId)) return false;
+      const ticket = ++workJumpSequence, workspace = workWorkspace;
+      clearWorkJumpHint();
+      let timer, accepted = false;
+      try {
+        // DSH 0.3 opens synchronously and returns void. Also tolerate async
+        // adapters, including a hung or rejecting one, without hiding the room.
+        if (typeof workspace?.openSession === 'function') {
+          let result = workspace.openSession(sessionId);
+          if (typeof result?.then === 'function') result = await Promise.race([
+            result, new Promise(resolve => { timer = setTimeout(() => resolve(false), 5000); }),
+          ]);
+          accepted = result !== false && workspace === workWorkspace;
+        }
+      } catch { /* Keep native errors and session identifiers out of the UI. */ }
+      finally { clearTimeout(timer); }
+      if (ticket !== workJumpSequence || clientStopped || !current()) return false;
+      if (!accepted) showWorkJumpFailure();
+      return accepted;
+    }
+
     function ProgressNotice({ sessionId, t }) {
       const master = useGlobalEnabled();
       const sessionOn = useSessionSwitch(sessionId);
@@ -66,7 +124,7 @@
       useLayoutEffect(() => {
         if (typeof sessionId !== 'string') return undefined;
         setActiveSession(sessionId);
-        return () => setActiveSession(undefined);
+        return () => { if (activeSessionId === sessionId) setActiveSession(undefined); };
       }, [sessionId]);
       const toggle = async () => {
         if (pending || global !== true || typeof sessionId !== 'string') return;

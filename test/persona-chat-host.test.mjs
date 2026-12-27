@@ -5,6 +5,35 @@ import { makeAvatar } from './helpers/avatar-fixture.mjs';
 import { BUILTIN_PRESETS } from '../lib/pack.js';
 import { flush, whale, dragon, claude, reply, directorReply, domain, fixture, preference, newRoom, roomSend, roomState, settledRoom } from './helpers/persona-chat-host.mjs';
 
+test('cold context routes distinguish a persisted room from a missing one without exposing global sources', async t => {
+  const storage = domain(), f = fixture(t, { storage });
+  await f.ready();
+  const { roomId } = await newRoom(f);
+  await f.dispose();
+  for (const method of ['GET', 'POST']) {
+    const next = fixture(t, { storage });
+    await next.ready();
+    const read = id => method === 'GET'
+      ? next.request('chat-context?viewer=check&sequence=3&room=' + encodeURIComponent(id))
+      : next.request('chat-context', { roomId: id, action: 'refresh' });
+    const cold = await read(roomId);
+    assert.equal(cold.status, 409);
+    assert.equal(cold.value.error, 'context-not-open');
+    assert.equal(cold.value.state.initialized, false);
+    const base = await next.request('chat-context', { action: 'open', viewer: 'global', sequence: 1, sessionId: 'hidden-source' });
+    assert.equal(base.value.initialized, true);
+    const missing = await read('missing-room');
+    assert.equal(missing.status, 404);
+    assert.equal(missing.value.error, 'chat-room-not-found');
+    assert.equal(missing.value.state?.initialized ?? false, false);
+    assert.doesNotMatch(JSON.stringify(missing.value), /hidden-source/);
+    const reopened = await next.request('chat-context', { action: 'open', viewer: 'check', roomId, sequence: 2 });
+    assert.equal(reopened.value.initialized, true);
+    assert.deepEqual(reopened.value.sources.map(s => s.sessionId), ['work']);
+    assert.equal((await read(roomId)).status, 200);
+    await next.dispose();
+  }
+});
 
 // Native director fixtures select from actual public events; no legacy plan DTOs.
 const directorInput = options => readChatInput(options);
@@ -422,6 +451,34 @@ test('chat model and thinking settings default to rewrite routing but remain ind
   const settings=(await f.request('settings')).value.settings;assert.equal(settings.provider,'p');assert.equal(settings.reasoningEffort,'high');assert.equal(settings.chatThinking,true);
   await f.dispose();const restored=fixture(t,{storage});await restored.ready();const saved=(await restored.request('settings')).value.settings;
   assert.equal(saved.chatProvider,'chat-p');assert.equal(saved.chatModel,'chat-m');assert.equal(saved.chatThinking,true);
+});
+
+test('context operations renew their own visible window and never borrow another window’s presence',async t=>{
+  const realNow=Date.now;
+  let elapsed=0;
+  Date.now=()=>realNow()+elapsed;
+  t.after(()=>{Date.now=realNow;});
+  const f=fixture(t);
+  await f.ready();
+  const act=(viewer,sequence,action,fields)=>f.request('chat-context',{viewer,sequence,action,...fields});
+  const opened=await act('one',1,'open',{sessionId:'work'});
+  assert.equal(opened.status,200);
+  for (let sequence=2;sequence<=9;sequence++) {
+    elapsed+=10000;
+    assert.equal((await act('one',sequence,'refresh')).status,200);
+  }
+  elapsed+=10000;
+  const attached=await act('one',10,'attach',{sessionId:'other',revision:opened.value.revision});
+  assert.equal(attached.status,200);
+  assert.deepEqual(attached.value.sources.map(s=>s.sessionId),['work','other']);
+  await act('two',1,'open');
+  await act('one',11,'presence',{visible:false});
+  for (const [viewer,sequence] of [['two',0],['one',12],['unknown',1]]) {
+    const lost=await act(viewer,sequence,'detach',{sessionId:'other',revision:attached.value.revision});
+    assert.equal(lost.status,409);
+    assert.equal(lost.value.error,'context-not-open');
+  }
+  assert.equal((await act('two',2,'refresh')).value.sources.length,2);
 });
 
 test('startup and ordinary settings do not restore chat records or owner avatars; explicit opening restores once globally',async t=>{

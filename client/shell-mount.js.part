@@ -20,10 +20,14 @@
         ReportVisualizationWindow,
         reportFileMediaUrl,
         reportMarkdownMedia,
-        reportReadingRuntime, mountReportExtensions, compareReportBlocks, ReportComparison,
+        reportReadingRuntime, mountReportExtensions, setActiveSession, compareReportBlocks, ReportComparison,
+        mountWorkNavigation,
+        mountWorkSearch, workSearchItem, searchWorkSessions, WorkSessionSearch,
+        createRoomTextSearch, findRoomMessages,
         SessionPersonaSwitch,
         WorkInputBridge,
         PersonaChatWindow,
+        createChatContextClient,
         chatInputHistory,
         RoomChatWorkspace,
         ChatSupportStatus,
@@ -246,7 +250,9 @@
           if (progressViewerSession !== undefined) announceProgressView(undefined);
           progressEnabled = false;
           resetCompletionNotices();
-          completionWorkspace = undefined;
+          workWorkspace = undefined;
+          workJumpSequence++;
+          clearWorkJumpHint();
           clearTimeout(syncTimer);
           if (heartbeatTimer !== undefined) clearInterval(heartbeatTimer);
           if (inFlightController !== undefined) inFlightController.abort();
@@ -343,17 +349,16 @@
           label: '人格套壳',
         }, SettingsSection));
 
-        if (typeof ctx.inject === 'function') ctx.inject(['uiWorkspace'], owner => {
-          const workspace = owner.get('uiWorkspace');
-          completionWorkspace = workspace;
-          owner.effect(() => () => { if (completionWorkspace === workspace) completionWorkspace = undefined; });
-        });
+        if (typeof ctx.inject === 'function') {
+          mountWorkNavigation(ctx);
+          mountWorkSearch(ctx);
+        }
 
         // Optional: hosts without the account API simply show user bubbles.
         if (typeof ctx.inject === 'function') ctx.inject(['remote', 'remote.account'], (owner) => {
           const remote = owner.get('remote');
           if (typeof remote?.account?.getProfile !== 'function' || typeof remote?.account?.getState !== 'function') return;
-          const release = accountAvatarSource.bind(remote, () => ({ version: 'dsh-persona-shell/0.5.9',
+          const release = accountAvatarSource.bind(remote, () => ({ version: 'dsh-persona-shell/0.6.0',
             locale: typeof navigator !== 'undefined' ? navigator.language : 'zh-CN', timezoneOffsetSeconds: -new Date().getTimezoneOffset() * 60 }));
           owner.effect(() => release);
           if (typeof owner.on === 'function') owner.on('connection/reset', () => { void accountAvatarSource.refresh(); });

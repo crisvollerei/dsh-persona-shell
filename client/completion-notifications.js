@@ -2,7 +2,29 @@
     const completionSeen = new Set();
     const completionShown = new Map();
     const completionClaims = new Map();
-    let completionWorkspace;
+    let completionMode = 'preset';
+    // Only the most recent receipt in this window. Never retain the model
+    // output, topic, session id or an error string for this indicator.
+    const receiptListeners = new Set();
+    let lastCompletionReceipt = '';
+    function updateCompletionReceipt(receipt) {
+      let next = '';
+      if (receipt) {
+        const labels = {
+          generated: '已生成概述', 'no-facts': '没有适合概述的内容', unavailable: '报告或模型不可用',
+          busy: '同时生成的提醒过多', timeout: '等待超时', invalid: '文案未通过检查', error: '生成出错',
+        };
+        if (!Object.hasOwn(labels, receipt.outcome) || typeof receipt.dispatched !== 'boolean') return;
+        const now = new Date();
+        const time = [now.getHours(), now.getMinutes()].map(n => String(n).padStart(2, '0')).join(':');
+        next = '本窗口最近一次 · ' + time + ' · ' + labels[receipt.outcome]
+          + (receipt.outcome === 'generated' ? '' : '，已用预设')
+          + (receipt.dispatched ? ' · 已请求 1 次' : ' · 未调用模型');
+      }
+      if (next === lastCompletionReceipt) return;
+      lastCompletionReceipt = next;
+      for (const listener of receiptListeners) listener(next);
+    }
 
     function notificationPermission() {
       try { return typeof window.Notification === 'function' ? window.Notification.permission : 'unsupported'; }
@@ -18,6 +40,8 @@
     }
 
     function resetCompletionNotices() {
+      completionMode = 'preset';
+      updateCompletionReceipt();
       for (const controller of completionClaims.keys()) controller.abort();
       completionClaims.clear();
       completionSeen.clear();
@@ -39,16 +63,18 @@
         timeout = setTimeout(() => controller.abort(), 10000);
         const response = await fetch(ROUTE + '/completion-notification', {
           signal: controller.signal,
-          method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id }),
+          method: 'POST', headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(completionMode === 'brief' ? { id, mode: 'brief' } : { id }),
         });
         if (!response.ok) return;
-        const { notice } = await response.json();
+        const { notice, receipt } = await response.json();
         if (controller.signal.aborted || clientStopped || !globalEnabled || !notice
           || !usableSessionId(notice.sessionId) || revoked.has(notice.sessionId)
           || notificationPermission() !== 'granted') return;
+        if (completionMode === 'brief' && receipt) updateCompletionReceipt(receipt);
         // A long Web Notification tag silently prevents delivery in Windows Electron.
         // Deduplication is already atomic on the Host, so no platform tag is needed.
-        const notification = new window.Notification(notice.title + ' · 汇报已到', { body: notice.body });
+        const notification = new window.Notification(notice.title, { body: notice.body });
         if (completionShown.size >= 16) dismissCompletion(completionShown.keys().next().value);
         completionShown.set(id, { notification, sessionId: notice.sessionId });
         notification.onclose = notification.onerror = () => completionShown.delete(id);
@@ -56,8 +82,7 @@
           dismissCompletion(id);
           if (clientStopped || !globalEnabled || sessionOff.has(notice.sessionId)) return;
           try { window.focus(); } catch { /* Platform may handle focus itself. */ }
-          try { Promise.resolve(completionWorkspace?.openSession?.(notice.sessionId)).catch(() => {}); }
-          catch { /* Session was removed or the workspace is unavailable. */ }
+          void openWorkSession(notice.sessionId, () => globalEnabled && !sessionOff.has(notice.sessionId));
         };
       } catch { /* Notifications must never interrupt report rendering or state sync. */ }
       finally {
@@ -71,6 +96,9 @@
         resetCompletionNotices();
         return;
       }
+      const mode = value.settings.completionNotificationMode === 'brief' ? 'brief' : 'preset';
+      if (mode !== completionMode && mode === 'preset') resetCompletionNotices();
+      completionMode = mode;
       if (!switchReady || value.switchesReady === false || notificationPermission() !== 'granted'
         || !Array.isArray(value.completions)) return;
       for (const id of value.completions) {

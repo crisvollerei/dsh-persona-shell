@@ -23,6 +23,7 @@ import { createHostStorage } from './lib/host-storage.js';
 import { createHostMemoryPresets } from './lib/host-memory-presets.js';
 import { createHostChatRoutes } from './lib/host-chat-routes.js';
 import { createReportSpeech } from './lib/report-speech.js';
+import { createReportSearch } from './lib/report-search.js';
 import { createHostReportRoutes } from './lib/host-report-routes.js';
 import { detectTranslationFallback } from './lib/report-precision.js';
 import { createHostSettingsRoutes } from './lib/host-settings-routes.js';
@@ -35,6 +36,7 @@ import { createHostChat } from './lib/host-chat.js';
 import { mask } from './lib/mask.js';
 import { BUILTIN_PRESETS, normalizePack } from './lib/pack.js';
 import { createCompletionNotices } from './lib/completion-notices.js';
+import { generateCompletionSummary } from './lib/completion-summary.js';
 import { Config, resolveConfig } from './lib/config.js';
 import { observeMessage, emptyProfile } from './lib/memory.js';
 import { buildProgressPrompt, createProgress, validateProgress } from './lib/progress.js';
@@ -94,7 +96,7 @@ const MAX_SESSION_SWITCHES = 500;
  * loaded" are indistinguishable from the transcript alone; the public probe
  * publishes both ids so a restart can be verified with one request.
  */
-const HOST_BUILD = 2026122205;
+const HOST_BUILD = 2026122703;
 const DIRECTOR_REASONS = new Set(['wire-type','wire-size','control','json','duplicate-key','shape','choice','goal','contribution','actor','event','evidence',
   'stale-event','author','normal-ineligible','peer-ineligible','peer-call','non-stop','tool-call','too-long','scene','support']);
 const DIRECTOR_FINISHES = new Set(['stop','max-tokens','tool-calls','error','aborted']);
@@ -193,8 +195,7 @@ export function apply(ctx, rawConfig, runtime = {}) {
    * DSH 0.2 instead asks individual handlers to check the request headers.
    * Never fall back to headers or the legacy opt-out for a non-owner Peer.
    */
-  const requestRejection = (req, peer) => {
-    const connection = peer === undefined ? getConnection() : undefined;
+  const requestRejection = (req, peer, connection) => {
     if (peer === undefined && typeof connection?.requestRejection !== 'function') {
       if (cfg.allowUnauthenticatedRoutes === true) {
         diagnostics.authStatus = 'unavailable';
@@ -243,6 +244,7 @@ export function apply(ctx, rawConfig, runtime = {}) {
     reviewThreshold: cfg.reviewThreshold,
     progressNotices: cfg.progressNotices,
     completionNotifications: cfg.completionNotifications,
+    completionNotificationMode: cfg.completionNotifications ? cfg.completionNotificationMode : 'preset',
     progressMinutes: cfg.progressMinutes,
     /** Subagent conversations: mid-task narration, then the final answer. */
     subagentSteps: cfg.subagentSteps === true,
@@ -477,6 +479,19 @@ export function apply(ctx, rawConfig, runtime = {}) {
   const completionNotices = createCompletionNotices({
     allowed: id => settings.completionNotifications === true && publicPersonaReady() && rewriteAllowedFor(id),
     personaFor, changed: () => notifySession(''),
+    summaryEnabled: () => settings.completionNotificationMode === 'brief',
+    timeoutMs: runtime.completionTimeoutMs ?? 5000,
+    generate(sessionId, seq, voice, signal, onDispatch) {
+      const text = reportViews.read(sessionId, seq).source?.text;
+      // A later turn can already have a different model by the time a client
+      // claims the alert. Prefer the captured route when following the session.
+      const captured = !settings.provider && !settings.model ? reportViews.route(sessionId, seq) : undefined;
+      return trackModelTask(generateCompletionSummary({
+        text, voice, signal, streamWithSignal,
+        resolveRoute: signal => waitWithSignal(modelRoutes.resolve(sessionId, captured, { signal }), signal),
+        createLlm: () => expressionLlm('completion-notification', onDispatch, { thinking: false, retryUnsupportedEffort: false }),
+      }));
+    },
   });
   const reportViews = createReportViews({ store: () => store, changed: id => notifySession(id),
     warn: error => warn('report view persistence failed', error) });
@@ -808,6 +823,7 @@ export function apply(ctx, rawConfig, runtime = {}) {
   const revisionFor = (id) => sessionPersonaRevisions.get(id) ?? 0;
 
   function invalidatePersona(reason = 'persona-changed', affected = () => true, requestPersonaId) {
+    if (reason === 'persona-deleted') completionNotices.cancelPersona(requestPersonaId);
     const ids = new Set([...revisions.keys(), ...samples.keys(), ...turnState.keys()]);
     for (const key of activeRewrites.keys()) ids.add(key.slice(0, key.lastIndexOf(':')));
     for (const id of ids) if (affected(id)) {
@@ -868,6 +884,7 @@ export function apply(ctx, rawConfig, runtime = {}) {
     const llm = getLlm();
     return llm === undefined ? undefined : createExpressionLlm(llm, { reasoningEffort: chatOptions ? chatOptions.reasoningEffort??'' : settings.reasoningEffort,
       thinking: chatOptions?.thinking,thinkingRequired:chatOptions?.thinkingRequired===true, beforeAttempt:chatOptions?.beforeAttempt, onDispatch,
+      retryUnsupportedEffort: chatOptions?.retryUnsupportedEffort,
       onAttempt: route => modelUsage.begin({ purpose, ...route }),
       onDecision: (decision) => { if (!storeClosing) diagnostics.expressionModel = { purpose, ...decision }; onDecision?.(decision); } });
   }
@@ -1670,6 +1687,11 @@ export function apply(ctx, rawConfig, runtime = {}) {
 
   const reportSpeech = createReportSpeech({ service: () => ctx.get('textToSpeech'), jobs: reportViewJobs,
     sendJson, waitWithSignal, closing: () => storeClosing });
+  const reportSearch = createReportSearch({
+    service: () => ctx.get('sessionSearch'), views: reportViews, waitWithSignal, sendJson,
+    archived: id => ctx.get('workspaceRegistry')?.archivedSessionIds?.includes(id) === true,
+    closing: () => storeClosing || !settingsRestored || storeState === 'opening',
+  });
   const reportRoutePaths = new Set([
     ROUTE + '/report-visualization', ROUTE + '/conversation', ROUTE + '/feedback', ROUTE + '/precision-rewrite',
   ]);
@@ -1809,18 +1831,26 @@ export function apply(ctx, rawConfig, runtime = {}) {
       return;
     }
 
-    const rejection = requestRejection(req, peer);
+    const connection = peer === undefined ? getConnection() : undefined;
+    const rejection = requestRejection(req, peer, connection);
     if (rejection !== undefined) {
       sendJson(res, rejection, { error: rejection === 401 ? 'unauthorized' : 'forbidden' });
       return;
     }
 
-    if (statusRoutePaths.has(path)) return handleStatusRoutes(req, res, url, path);
+    // Capture how this request was admitted before a body read can yield and
+    // a legacy connection service may appear or disappear.
+    const authenticated = peer !== undefined || typeof connection?.requestRejection === 'function';
+    if (statusRoutePaths.has(path)) return handleStatusRoutes(req, res, url, path, { authenticated, signal: peer?.signal });
     if (path===ROUTE+'/backup') return handleAssets(req,res,url);
     if (chatRoutePaths.has(path)) return handleChatRoutes(req, res, url, path);
-    if (settingsRoutePaths.has(path) || path.startsWith(ROUTE + '/avatar/')) return handleSettingsRoutes(req, res, url, path);
+    if (settingsRoutePaths.has(path) || path.startsWith(ROUTE + '/avatar/')) return handleSettingsRoutes(req, res, url, path, authenticated);
     if (memoryRoutePaths.has(path)) return handleMemoryRoutes(req, res, url, path);
     if (path === ROUTE + '/report-speech') return reportSpeech.handle(req, res);
+    if (path === ROUTE + '/report-search') {
+      if (!authenticated) return sendJson(res, 403, { error: 'forbidden' });
+      return reportSearch.handle(req, res, peer?.signal);
+    }
     if (reportRoutePaths.has(path)) return handleReportRoutes(req, res, url, path);
     sendJson(res, 404, { error: 'not found' });
   }
@@ -1912,6 +1942,7 @@ export function apply(ctx, rawConfig, runtime = {}) {
     for (const controller of activeExtractions) controller.abort(new Error('disposed'));
     for (const controller of activeModelMetadata) controller.abort(new Error('disposed'));
     reportSpeech.stop();
+    reportSearch.stop();
     reportViewJobs.dispose();
     for (const pending of activeChats.values()) pending.abort.abort(new Error('disposed'));
     for(const round of chatRounds.values())round.abort.abort(Error('disposed'));

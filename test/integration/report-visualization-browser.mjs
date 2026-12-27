@@ -127,6 +127,7 @@ plugin.__testing.mountReportExtensions({slots:{inject(name,mount){if(name.endsWi
 }},inject(keys, setup){
  if(keys[0]==='sessionPanelActivities')setup({effect:fn=>fn(),get:()=>({register(def){window.panel=def;return()=>{};}})});
 }});
+window.setTestSession=plugin.__testing.setActiveSession;
 window.mountTestPane=()=>plugin.__testing.mountReportExtensions({slots:{inject(){}},inject(keys,setup){
  if(keys[0]!=='sidebarRightTabs')return;
  const pane=document.createElement('aside');pane.style.cssText='position:fixed;top:0;right:0;width:320px;height:760px';document.body.appendChild(pane);
@@ -339,11 +340,21 @@ async function checkPinnedReader() {
  try {
   await page.evaluate(()=>{
     window.mountTestPane();
+    window.setTestSession('other');
     window.panel.observe('work').subscribe(()=>{throw Error('broken third party observer')});
     window.visualMock.hold=true;
   });
   await button('阅读报告').click();await page.locator('.rr-ex-point').first().waitFor();
   const content=page.locator('.dsh-report-reading .rr-content');
+  assert.equal(await button('固定到右栏').count(),0,'a cached background pane cannot take the reader');
+  await page.evaluate(()=>window.setTestSession('work'));
+  await button('固定到右栏').click();
+  await page.locator('aside .dsh-report-reading[data-pinned=true]').waitFor();
+  await page.evaluate(()=>window.setTestSession('other'));
+  await page.locator('body > [data-persona-shell="report-reading-runtime"] .dsh-report-reading').waitFor();
+  assert.equal(await button('固定到右栏').count(),0);
+  await page.evaluate(()=>window.setTestSession('work'));
+  await button('固定到右栏').waitFor();
   const setPosition=()=>content.evaluate(el=>{el.scrollTop=75;return el.scrollTop;});
   const position=await setPosition();assert.ok(position>0);
   await button('固定到右栏').click();

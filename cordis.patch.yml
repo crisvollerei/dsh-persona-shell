@@ -8,6 +8,7 @@
         memoryExtraction: false
         progressNotices: false
         completionNotifications: false
+        completionNotificationMode: preset # preset 随机预设短句。brief 按定稿片段生成概述，最多额外调用一次转述模型
         progressMinutes: 5
         provider: ''
         model: ''

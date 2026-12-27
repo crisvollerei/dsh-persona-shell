@@ -359,7 +359,66 @@
       .dsh-persona-chat-message[data-chat-persona] .dsh-persona-chat-speaker{color:color-mix(in srgb,var(--chat-text) 65%,var(--chat-persona-color,var(--chat-brand)))}
       .dsh-persona-chat{--chat-bg:var(--dsw-alias-bg-layer-1,#fff);--chat-soft:var(--dsw-alias-bg-layer-2,#f3f5f8);--chat-border:var(--dsw-alias-border-l1,#d6dfe9);--chat-text:var(--dsw-alias-label-primary,#203044);--chat-muted:var(--dsw-alias-label-secondary,#65758a);--chat-brand:${CHAT_THEMES[0].color};position:fixed;right:20px;bottom:20px;width:min(430px,calc(100vw - 32px));height:min(650px,calc(100dvh - 40px));z-index:1100;display:flex;flex-direction:column;min-width:0;border:1px solid var(--chat-border);border-radius:16px;background:var(--chat-bg);color:var(--chat-text);box-shadow:0 18px 70px #0003;font:14px/1.65 system-ui,sans-serif;overflow:hidden}
       .dsh-persona-chat[data-wide=true]{width:min(740px,calc(100vw - 32px));height:min(780px,calc(100dvh - 40px))}
-      .dsh-persona-chat-sources{max-height:36%;overflow:auto;flex:none}.dsh-persona-chat-sources p{font-size:11px;margin:8px 0}.dsh-persona-chat-sources button{font-size:11px;min-height:26px;padding:2px 7px}.dsh-persona-source-item{display:flex;align-items:center;gap:8px;margin:7px 0}.dsh-persona-source-item>span{flex:1;min-width:0;overflow-wrap:anywhere}.dsh-persona-chat-source-actions{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}.dsh-persona-chat-source-actions select{min-width:0;max-width:100%;font-size:12px;border:1px solid var(--chat-border);border-radius:6px;background:var(--chat-bg);padding:5px}.dsh-persona-context-notices{flex:none;max-height:20%;overflow:auto;padding:8px 14px;border-bottom:1px solid var(--chat-border);font-size:12px}.dsh-persona-context-notices summary{cursor:pointer}
+      .dsh-persona-chat-sources{max-height:36%;overflow:auto;flex:none}.dsh-persona-chat-sources p{font-size:11px;margin:8px 0}.dsh-persona-chat-sources button{font-size:11px;min-height:26px;padding:2px 7px}.dsh-persona-source-item{display:flex;align-items:center;gap:8px;margin:7px 0}.dsh-persona-source-item>span{flex:1;min-width:0;overflow-wrap:anywhere}.dsh-persona-chat-source-actions{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}.dsh-persona-chat-source-actions select{min-width:0;max-width:100%;font-size:12px;border:1px solid var(--chat-border);border-radius:6px;background:var(--chat-bg);padding:5px}
+      .dsh-persona-chat .dsh-persona-chat-sources .dsh-persona-source-item button{flex:none;font-size:12px;padding:3px 8px;min-height:28px}
+      .dsh-persona-chat .dsh-persona-chat-sources:has(.dsh-work-search){max-height:54%;overscroll-behavior:contain;scroll-padding:42px 0 6px}
+      .dsh-work-search{margin-top:8px;border-block:1px solid var(--chat-hair);padding:4px 0 8px;font-size:12px;line-height:1.55}
+      .dsh-persona-chat .dsh-chat-query{display:flex;align-items:center;gap:6px;color:var(--chat-text);font-size:12px}
+      .dsh-persona-chat .dsh-chat-query input[type=search]{box-sizing:border-box;min-width:0;width:0;flex:1;padding:6px 9px;border:1px solid var(--chat-border);border-radius:9px;color:inherit;background:var(--chat-bg);font:inherit}
+      .dsh-persona-chat .dsh-chat-query input[type=search]:focus-visible{outline:2px solid var(--chat-brand-ink);outline-offset:1px}
+      .dsh-work-search .dsh-chat-query{position:sticky;top:-6px;z-index:1;padding:6px 1px;background:var(--chat-bg)}
+      .dsh-persona-chat .dsh-work-search .dsh-chat-query button{color:var(--chat-brand-ink);min-height:30px;padding:2px 12px}
+      .dsh-persona-chat .dsh-work-search p{margin:1px 0 4px}
+      .dsh-work-hit{padding:9px 10px;margin:7px 0;border:1px solid var(--chat-hair);border-radius:10px;color:var(--chat-text);background:var(--chat-bg);overflow-wrap:anywhere}
+      .dsh-work-title{display:flex;align-items:baseline;justify-content:space-between;gap:6px}
+      .dsh-work-title strong{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+      .dsh-work-title span{flex:none;font-size:11px;color:var(--chat-muted)}
+      .dsh-work-excerpt{margin:6px 0;white-space:pre-wrap}
+      .dsh-work-title .dsh-work-excerpt{min-width:0;flex:1;margin:0}
+      .dsh-persona-chat ::highlight(dsh-persona-room-hit){color:#392808;background:#ffdb88}
+      .dsh-work-excerpt mark{color:#392808;background:#ffdb88;border-radius:3px}
+      .dsh-work-actions{display:flex;gap:5px;justify-content:flex-end;align-items:center;flex-wrap:wrap}
+      .dsh-work-reports{flex:1 0 100%;font-size:11px;color:var(--chat-muted)}
+      .dsh-persona-chat .dsh-work-reports button{display:block;text-align:left;white-space:normal;width:100%;margin-top:5px;overflow-wrap:anywhere}
+      .dsh-room-find{padding:6px 10px;flex:none;border-bottom:1px solid var(--chat-hair)}
+      .dsh-room-find span{flex:none;white-space:nowrap;font-size:11px;font-variant-numeric:tabular-nums;color:var(--chat-muted)}
+      .dsh-persona-chat .dsh-room-find button{flex:none;min-height:26px;width:25px;padding:0}
+      .dsh-persona-chat .dsh-persona-chat-room-tools .dsh-room-find-toggle{display:grid;place-items:center;flex:none;width:19px}
+      .dsh-persona-chat-message[data-find-current=true]>.dsh-persona-chat-bubble{outline:2px solid var(--chat-brand-ink);outline-offset:2px}
+      @media(forced-colors:active){
+        .dsh-persona-chat ::highlight(dsh-persona-room-hit){color:HighlightText;background-color:Highlight}
+        .dsh-persona-chat-message[data-find-current=true]>.dsh-persona-chat-bubble{outline-color:Highlight}
+      }
+      .dsh-persona-work-draft [data-work-draft-target]>span{display:block;color:var(--chat-text);font-weight:600}
+      .dsh-persona-work-draft [data-other-target]{display:block;font-weight:500;color:var(--chat-text);border-inline-start:3px solid var(--chat-brand);padding-inline-start:6px;margin:3px 0}
+      .dsh-chat-work-receipt{display:flex;align-items:center;gap:8px;padding:8px 10px;border:1px solid var(--chat-border);border-radius:9px;background:var(--chat-soft);font-size:12px}
+      .dsh-chat-work-receipt>div{flex:1;min-width:0}
+      .dsh-chat-work-receipt bdi{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+      .dsh-chat-work-receipt span{font-size:11px;color:var(--chat-muted)}
+      .dsh-persona-chat .dsh-chat-work-receipt button{flex:none;font-size:12px;padding:3px 7px}
+      .dsh-persona-context-notices{container:chat-updates/inline-size;flex:none;max-height:29%;overflow:auto;overscroll-behavior:contain;scroll-padding-top:36px;border-bottom:1px solid var(--chat-border);font-size:12px}
+      .dsh-persona-context-notices summary{position:sticky;top:0;z-index:1;cursor:pointer;padding:7px 14px;background:var(--chat-bg);line-height:20px}
+      .dsh-persona-context-notices[open] summary{box-shadow:0 1px var(--chat-border)}
+      .dsh-persona-context-notices summary:focus-visible{outline-offset:-3px!important}
+      .dsh-persona-context-notices summary span{margin-left:10px;color:var(--chat-muted)}
+      .dsh-persona-context-notices summary strong{margin-left:10px;padding:2px 7px;border-radius:6px;background:color-mix(in srgb,var(--chat-brand) 13%,var(--chat-bg));font-weight:600}
+      .dsh-persona-context-notices ul{margin:0;padding:0 14px;list-style:none}
+      .dsh-persona-context-notices li{padding:8px 0}
+      .dsh-persona-context-notices li+li{border-top:1px solid var(--chat-border)}
+      .dsh-chat-update-source,.dsh-chat-update-actions{display:flex;align-items:center;gap:6px}
+      .dsh-chat-update-source span{min-width:0;flex:1;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-weight:600}
+      .dsh-chat-update-source time{flex:none;white-space:nowrap;color:var(--chat-muted);font-variant-numeric:tabular-nums}
+      .dsh-chat-update-actions{margin-top:4px;flex-wrap:wrap}
+      .dsh-chat-update-actions strong{margin-right:auto;color:var(--chat-muted);font-weight:400}
+      .dsh-persona-context-notices li:is([data-kind="pending"],[data-kind="error"],[data-kind="blocked"],[data-kind="interrupted"]) strong{color:var(--chat-text);font-weight:600}
+      .dsh-persona-context-notices li[data-kind="pending"] strong:before{content:"";display:inline-block;width:6px;height:6px;background:var(--chat-brand);border-radius:50%;margin:0 6px 2px 0}
+      .dsh-persona-chat .dsh-chat-update-actions button{font-size:12px;padding:3px 8px;min-height:28px}
+      .dsh-persona-chat .dsh-chat-update-actions button:first-of-type{background:color-mix(in srgb,var(--chat-brand) 9%,var(--chat-bg));border-color:color-mix(in srgb,var(--chat-brand) 28%,var(--chat-border))}
+      @container chat-updates (max-width:335px){
+        .dsh-persona-context-notices summary,.dsh-persona-context-notices ul{padding-inline:10px}
+        .dsh-chat-update-actions{gap:4px}
+        .dsh-persona-chat .dsh-chat-update-actions button{padding-inline:5px}
+      }
       /* The room owns its controls; MarkdownText owns the controls inside a reply. */
       .dsh-persona-chat :not(:where(.dsh-persona-chat-body *)){box-sizing:border-box}
       .dsh-persona-chat :is(button,select,textarea):not(:where(.dsh-persona-chat-body *)){font:inherit;color:inherit}
@@ -470,7 +529,7 @@
         .dsh-persona-chat-top[data-room=true] .dsh-persona-room-avatar-display{grid-column:1;grid-row:1/span 2}
         .dsh-persona-chat-top[data-room=true] :is(.dsh-persona-chat-room-heading,.dsh-persona-chat-actions){display:contents}
         .dsh-persona-chat-top[data-room=true] .dsh-persona-chat-room-title{grid-column:2;grid-row:1}
-        .dsh-persona-chat-top[data-room=true] .dsh-persona-chat-room-tools{grid-column:2;grid-row:2}
+        .dsh-persona-chat-top[data-room=true] .dsh-persona-chat-room-tools{grid-column:2/4;grid-row:2}
         .dsh-persona-chat-top[data-room=true] .dsh-persona-chat-actions button{padding:1px;min-height:24px;font-size:11px;grid-row:1}
         .dsh-persona-chat-top[data-room=true] .dsh-persona-chat-actions button:nth-child(-n+2){grid-row:2;min-height:20px;border:none;color:var(--chat-muted)}
         .dsh-persona-chat-actions button:nth-child(3){grid-column:3}.dsh-persona-chat-actions button:is(:nth-child(1),:nth-child(4)){grid-column:4}.dsh-persona-chat-actions button:is(:nth-child(2),:nth-child(5)){grid-column:5}
@@ -479,8 +538,15 @@
       .dsh-persona-room-avatar{--room-avatar-letter:9px;position:relative;display:block;width:44px;height:44px;flex:none;isolation:isolate}.dsh-persona-room-avatar-tile{position:absolute;display:block;border:1px solid var(--chat-bg);border-radius:24%;background:var(--chat-bg);transform:translate(-50%,-50%) rotate(var(--tile-angle,0deg));transform-origin:center;box-shadow:0 1px 0 var(--chat-border),0 2px 4px #0002}.dsh-persona-room-avatar-tile::after{content:'';position:absolute;inset:0;border-radius:inherit;background:linear-gradient(135deg,#ffffff0c,transparent 55%);pointer-events:none}.dsh-persona-room-avatar[data-count='1']{--room-avatar-letter:12px}.dsh-persona-room-avatar[data-count='2']{--room-avatar-letter:10px}.dsh-persona-room-avatar-more{display:grid;place-items:center;color:var(--chat-muted);background:var(--chat-soft);font-size:var(--room-avatar-letter);line-height:1;font-weight:600}.dsh-persona-chat-empty>.dsh-persona-room-avatar{--room-avatar-letter:12px;width:64px;height:64px;margin-bottom:5px}.dsh-persona-chat-mentions{display:block;font-size:9px;line-height:1.4;opacity:.72;margin-bottom:3px;font-weight:400}
       .dsh-persona-chat-participants{min-width:0;flex:none;container:chat-participants / inline-size}
       .dsh-persona-chat-room-tools{container:chat-room-tools / inline-size;column-gap:clamp(3px,1.3cqi,8px);flex-wrap:nowrap}
+      @media(min-width:381px){
+        .dsh-persona-chat-top[data-room=true]{row-gap:1px;padding-block:7px}
+        .dsh-persona-chat-top[data-room=true] .dsh-persona-chat-room-heading{display:contents}
+        .dsh-persona-chat-top[data-room=true] .dsh-persona-room-avatar-display{grid-row:1/span 2}
+        .dsh-persona-chat-top[data-room=true] .dsh-persona-chat-room-title{grid-column:2;grid-row:1}
+        .dsh-persona-chat-top[data-room=true] .dsh-persona-chat-room-tools{grid-column:2/-1;grid-row:2}
+      }
       .dsh-persona-chat-source-short{display:none}
-      @container chat-room-tools (max-width:145px){.dsh-persona-chat-source-full{display:none}.dsh-persona-chat-source-short{display:inline}}
+      @container chat-room-tools (max-width:210px){.dsh-persona-chat-source-full{display:none}.dsh-persona-chat-source-short{display:inline}}
       @container chat-room-tools (max-width:180px){
         .dsh-persona-chat-room-tools button[aria-label='整理工作指令']{font-size:0}
         .dsh-persona-chat-room-tools button[aria-label='整理工作指令']::after{content:'指令';font-size:10px}
@@ -693,53 +759,150 @@
           try {chatRuntime.open(sessionId,conversation);setError('');}catch(e){setError(e.message);}
         } }, '聊天室'));
     }
-    function useChatContext(sessionId,roomId,paused) {
-      const [value,setValue]=React.useState(()=>chatContextCache?.roomId===roomId?chatContextCache:undefined),[error,setError]=React.useState(''),[busy,setBusy]=React.useState(false);
-      const state=React.useRef({live:false,request:0,sequence:0,viewer:chatNonce(),abort:null,busy:false,value});
-      const accept=next=>{state.current.value=next;chatContextCache=next;setValue(next);};
-      const action=async(body,quiet=false)=>{
-        const own=state.current;if(!own.live||(own.busy&&!quiet))return;
-        const token=++own.request;if(!quiet){own.busy=token;setBusy(true);}own.abort?.abort();const abort=new AbortController();own.abort=abort;
-        try{
-          const response=await fetch(ROUTE+'/chat-context',{method:'POST',headers:{'content-type':'application/json'},signal:abort.signal,
-            body:JSON.stringify({...body,roomId,viewer:own.viewer,sequence:++own.sequence,revision:own.value?.revision})});
-          const next=await response.json();if(!own.live||token!==own.request)return;
-          if(!response.ok){if(next.state?.initialized)accept(next.state);throw Error(next.error);}
-          if(body.action!=='sessions')accept(next);setError('');return next;
-        }catch(e){if(own.live&&token===own.request&&!abort.signal.aborted)setError(e.message==='context-capacity'
-          ?'最多同时接入 6 个会话，请先移除不需要的来源。':e.message==='chat-context-changed'
-            ?'参考来源已在其他窗口更新，请核对当前列表后再操作。':'参考信息暂未更新，已有来源保留，可以重试。');}
-        finally{if(!quiet&&own.busy===token){own.busy=false;if(own.live)setBusy(false);}}
+    // A room owns one viewer, one request and one poll timer. Only reads and
+    // opens are supersedable. Let an explicit operation finish before sending
+    // hidden presence, then reopen on resume without replaying that operation.
+    function createChatContextClient(sessionId, roomId, render) {
+      const viewer = chatNonce(), route = ROUTE + '/chat-context';
+      let sequence = 0, visible = false, disposed = false;
+      let request, timer, value, error = '', notice = '';
+      const show = () => {
+        if (!disposed) render({ value, error, notice, busy: !!request && request.kind !== 'poll' });
       };
-      React.useEffect(()=>{
-        if(paused)return;
-        const own=state.current;own.live=true;own.busy=false;setBusy(false);let timer,active=true;
-        const loop=async()=>{
-          clearTimeout(timer);if(!own.live||document.visibilityState==='hidden')return;
-          if(!own.busy){
-            if(!own.value?.initialized)await action({action:'open',sessionId,visible:true},true);
-            else{
-              const token=++own.request;const abort=new AbortController();own.abort?.abort();own.abort=abort;
-              try{const r=await fetch(ROUTE+'/chat-context?'+new URLSearchParams({...(roomId?{room:roomId}:{}),viewer:own.viewer,sequence:String(++own.sequence)}),{signal:abort.signal});
-                const next=await r.json();if(own.live&&token===own.request){if(r.ok){accept(next);setError('');}else if(r.status===409&&next.error==='context-not-open'){accept(undefined);setError('参考服务需要重新连接，正在重试。');}else{setError('参考信息暂未更新，已有来源保留。');}}}catch{if(own.live&&token===own.request&&!abort.signal.aborted)setError('参考信息暂未更新，已有来源保留。');}
+      const accept = next => {
+        value = next;
+        if (next || chatContextCache?.roomId === roomId) chatContextCache = next;
+      };
+      const post = (body, options) => fetch(route, {
+        method: 'POST', headers: { 'content-type': 'application/json' }, ...options,
+        body: JSON.stringify({ ...body, roomId, viewer, sequence: ++sequence, revision: value?.revision }),
+      });
+      const release = () => {
+        void post({ action: 'presence', visible: false }, { keepalive: true }).catch(() => {});
+      };
+      function retireRead() {
+        clearTimeout(timer);
+        if (request && request.kind !== 'action') {
+          request.controller.abort();
+          request = undefined;
+        }
+      }
+      async function run(body) {
+        if (!visible || disposed || request?.kind === 'action') return;
+        const kind = !body ? 'poll' : body.action === 'open' ? 'open' : 'action';
+        if (kind !== 'open' && (!value?.initialized || request?.kind === 'open')) return;
+        retireRead();
+        const own = request = { kind, controller: new AbortController() };
+        const signal = own.controller.signal;
+        const mutation = ['attach','detach','dismiss'].includes(body?.action);
+        if (kind !== 'poll') show();
+        let reconnect = false, missing = false;
+        // Bound the entire round trip, including reading the body. Some
+        // Desktop bridges can deliver a response long after an abort.
+        const read = async () => {
+          const response = body ? await post(body, { signal }) : await fetch(route + '?' + new URLSearchParams({
+            ...(roomId ? { room: roomId } : {}), viewer, sequence: String(++sequence),
+          }), { signal });
+          if (signal.aborted) throw Error();
+          return { response, next:await response.json() };
+        };
+        const deadline = setTimeout(() => own.controller.abort(), 12000);
+        let abort;
+        try {
+          const { response, next } = await Promise.race([read(),new Promise((_,reject) => {
+            abort = () => reject(Error('context-interrupted'));
+            signal.addEventListener('abort',abort,{once:true});
+            if (signal.aborted) abort();
+          })]);
+          if (request !== own || disposed) return;
+          if (mutation && response.status >= 500) throw Error();
+          if (mutation && response.status === 409 && next.error === 'context-not-open')
+            notice = '刚才的操作未生效，请核对参考来源或会话更新后重试。';
+          // A hide during a user operation invalidates the local snapshot.
+          // Keep its effect on the server, and read it back on the next open.
+          if (!visible || (kind === 'action' && !value)) return;
+          if (response.ok) {
+            if (body?.action !== 'sessions') accept(next);
+            error = '';
+            return next;
+          }
+          if (response.status === 409 && next.error === 'context-not-open') {
+            accept(undefined);
+            reconnect = kind !== 'open';
+            error = reconnect ? '参考服务需要重新连接，正在重试。' : '参考服务暂未连接，可以重试。';
+          } else if (response.status === 404 && next.error === 'chat-room-not-found') {
+            accept(undefined);
+            missing = true;
+            error = '找不到这个房间，请重新打开房间列表。';
+          } else {
+            if (next.state?.initialized && next.state.roomId === roomId) accept(next.state);
+            error = next.error === 'context-capacity' ? '最多同时接入 6 个会话，请先移除不需要的来源。'
+              : next.error === 'context-project-changed' ? '项目或会话归属已变化，请刷新参考后重新选择。'
+              : next.error === 'chat-context-changed' ? '参考来源已在其他窗口更新，请核对当前列表后再操作。'
+                : '参考信息暂未更新，已有来源保留，可以重试。';
+          }
+        } catch {
+          if (request !== own || disposed) return;
+          if (mutation) {
+            // The Host may have applied it already. Read back the selection
+            // once, never retry the write or keep using a stale revision.
+            accept(undefined);
+            notice = '未收到上次操作的确认，请核对当前参考来源或会话更新。';
+            reconnect = true;
+          } else error = signal.aborted ? '读取参考超时，请重试。' : '参考信息暂未更新，可以重试。';
+        } finally {
+          clearTimeout(deadline);
+          signal.removeEventListener('abort',abort);
+          if (request === own) {
+            request = undefined;
+            if (!visible) release();
+            else if (reconnect || (!missing && kind === 'action' && !value)) void open();
+            else {
+              show();
+              if (!missing) timer = setTimeout(() => value?.initialized ? void run() : void open(), 15000);
             }
           }
-          if(active&&document.visibilityState!=='hidden')timer=setTimeout(loop,15000);
-        };
-        const presence=()=>{
-          clearTimeout(timer);own.abort?.abort();
-          if(document.visibilityState==='hidden')void fetch(ROUTE+'/chat-context',{method:'POST',headers:{'content-type':'application/json'},
-            body:JSON.stringify({action:'presence',roomId,viewer:own.viewer,sequence:++own.sequence,visible:false})}).catch(()=>{});
-          else void action({action:'open',sessionId,visible:true},true).then(()=>{if(active)timer=setTimeout(loop,15000);});
-        };
-        void action({action:'open',sessionId,visible:document.visibilityState!=='hidden'},true).then(()=>{if(active&&document.visibilityState!=='hidden')timer=setTimeout(loop,15000);});
-        document.addEventListener('visibilitychange',presence);
-        return()=>{active=false;own.live=false;own.request++;own.abort?.abort();clearTimeout(timer);document.removeEventListener('visibilitychange',presence);
-          if(chatContextCache?.roomId===roomId)chatContextCache=undefined;
-          void fetch(ROUTE+'/chat-context',{method:'POST',headers:{'content-type':'application/json'},keepalive:true,
-            body:JSON.stringify({action:'presence',roomId,viewer:own.viewer,sequence:++own.sequence,visible:false})}).catch(()=>{});};
-      },[paused]);
-      return{value,error,busy,action};
+        }
+      }
+      const open = () => run({ action: 'open', sessionId, visible: true });
+      function setVisible(next) {
+        if ((disposed && next) || visible === next) return;
+        visible = next;
+        retireRead();
+        if (!visible) {
+          accept(undefined);
+          error = '';
+          show();
+          if (!request) release();
+        } else if (!request) void open();
+      }
+      return {
+        setVisible,
+        action(body) { notice = ''; return run(body); },
+        clearNotice() { notice = ''; show(); },
+        dispose() {
+          disposed = true;
+          setVisible(false);
+        },
+      };
+    }
+
+    function useChatContext(sessionId, roomId, paused) {
+      const [view, setView] = React.useState({ busy: true, error: '' });
+      const client = React.useRef();
+      // The foreground session can change while the same room remains open.
+      // Do not let navigation implicitly replace the room's reference set.
+      useLayoutEffect(() => {
+        const current = client.current = createChatContextClient(sessionId, roomId, setView);
+        return () => { client.current = undefined; current.dispose(); };
+      }, [roomId]);
+      useLayoutEffect(() => {
+        const sync = () => client.current?.setVisible(!paused && document.visibilityState !== 'hidden');
+        sync();
+        document.addEventListener('visibilitychange', sync);
+        return () => document.removeEventListener('visibilitychange', sync);
+      }, [paused, roomId]);
+      return { ...view, action: body => client.current?.action(body), clearNotice: () => client.current?.clearNotice() };
     }
     const CHAT_ROUND_SEATS=32;
     const CHAT_SILENT_RECEIPTS=8;

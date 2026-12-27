@@ -10,6 +10,11 @@ const sdk=await import(pathToFileURL(require.resolve('@deepseek-ai/dsh-llm'))),{
 class Adapter extends sdk.LlmAdapter{
  async resolveModel(provider,id){return{provider,id,name:id,...(id==='unknown'?{}:{reasoning:{efforts:[{id:'off',name:'off'},{id:'low',name:'low'}]}})};}
  async *stream(options){assert.equal(options.tools,undefined);calls.push(options);let body;try{body=JSON.parse(options.messages[0].content[0].text);}catch{}
+  if (options.messages[0].content[0].text.startsWith('本轮事实：')) {
+    yield { type: 'text-delta', index: 0, text: '回归测试没通过，部署暂缓。' };
+    yield { type: 'finish', reason: { kind: 'stop' } };
+    return;
+  }
   const text=body?.task==='report-readable'?JSON.stringify({schemaVersion:3,blocks:body.source.blocks.map(({ref,text})=>({ref,text}))}):options.messages[0].content[0].text.split('待改写：\n').at(-1);
   yield{type:'text-delta',index:0,text};yield{type:'finish',reason:{kind:'stop'}};
  }
@@ -25,5 +30,23 @@ try{
  assert.equal((await adjust()).status,200);assert.equal(calls.at(-1).reasoningEffort,'low');assert.equal((await adjust(false)).status,200);assert.equal(calls.at(-1).reasoningEffort,'off');
  await f.request('settings',{enabled:true});publish('automatic',20);await f.ready();assert.equal(calls.at(-1).reasoningEffort,'off');
  const before=calls.length;await f.request('settings',{visualizationProvider:'local',visualizationModel:'unknown'});const unavailable=await generate('unknown');assert.equal(unavailable.value.error,'report-thinking-unavailable');assert.equal(calls.length,before);assert.equal((await f.request('report-visualization?session=work&seq=10&presentation=readable')).value.cached,true);
- console.log(JSON.stringify({result:'passed',sdk:require('@deepseek-ai/dsh-llm/package.json').version,physicalProviderRequests:0,controlledPhysicalRequests:calls.length,checks:['readable default explicitly enables thinking','manual adjustment default explicitly enables thinking','manual one-off opt-out','automatic rewrite unchanged','unknown thinking rejected before dispatch with cache retained']}));
+ await f.request('settings', { completionNotifications: true, completionNotificationMode: 'brief', reasoningEffort: 'low' });
+ const session = { id: 'notification', header: {} };
+ const emit = (type, seq, data) => f.bus.emit('session/event', session, { type, seq, data });
+ emit('turn/start', 30, {});
+ emit('assistant/message', 31, { message: { role: 'assistant', content: [
+   { type: 'text', text: '部署暂缓，回归测试没有通过。' }, { type: 'text', text: 'PRIVATE_REPORT' },
+ ] } });
+ emit('turn/end', 32, { reason: { kind: 'completed' } });
+ const [id] = (await f.request('settings')).value.completions;
+ assert.ok(id); assert.equal(calls.length, before);
+ const claims = await Promise.all([1, 2].map(() => f.request('completion-notification', { id, mode: 'brief' })));
+ const winners = claims.map(c => c.value.notice).filter(Boolean);
+ assert.equal(winners.length, 1); assert.equal(winners[0].body, '回归测试没通过，部署暂缓。');
+ assert.equal(calls.length, before + 1);
+ const last = calls.at(-1);
+ assert.equal(last.reasoningEffort, 'off'); assert.equal(last.maxTokens, 96);
+ assert.equal(last.messages[0].content[0].text, '本轮事实：部署暂缓；回归测试没有通过');
+ assert.doesNotMatch(JSON.stringify(last.messages), /PRIVATE_REPORT/);
+ console.log(JSON.stringify({result:'passed',sdk:require('@deepseek-ai/dsh-llm/package.json').version,physicalProviderRequests:0,controlledPhysicalRequests:calls.length,checks:['readable default explicitly enables thinking','manual adjustment default explicitly enables thinking','manual one-off opt-out','automatic rewrite unchanged','unknown thinking rejected before dispatch with cache retained','one bounded fact-based completion reminder with thinking off']}));
 }finally{for(const fn of cleanup.reverse())await fn();await ctx.fiber.dispose();}

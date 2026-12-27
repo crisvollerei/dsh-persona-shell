@@ -130,6 +130,21 @@ test('0.3 accepts only a live owner supplied by WebServer, independently of the 
   assert.equal((await ping(route)).auth, 'ok');
 });
 
+test('report lookup never accepts a non-owner or an unauthenticated legacy installation', async () => {
+  const url='/persona-shell/report-search', method='POST', body={sessionId:'work',query:'示例'};
+  const { ctx, connection }=makeCtx(), webServer=makeWebServer();
+  const full={ ...ctx, get:key=>key==='webServer'?webServer:ctx.get(key) };
+  delete connection.requestRejection;
+  apply(full,{enabled:true,allowUnauthenticatedRoutes:true});
+  const route=routeOf(webServer);
+  for(const peer of [undefined,{}, {principal:{kind:'guest'}},{principal:{kind:'owner'},signal:AbortSignal.abort()}]){
+    assert.equal((await call(route,{url,method,body,peer})).statusCode,403);
+  }
+  const peer={principal:{kind:'owner'},signal:new AbortController().signal};
+  assert.equal((await call(route,{url,method,body,peer})).statusCode,503);
+  assert.equal((await call(route,{url,method,body:{...body,query:''},peer})).statusCode,400);
+});
+
 test('client telemetry updates client fields while host counters keep their own values', async () => {
   const route = routeOf(mount().webServer);
   await call(route, { url: '/persona-shell/diagnostics', method: 'POST',

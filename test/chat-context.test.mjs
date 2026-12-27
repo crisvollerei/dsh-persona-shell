@@ -75,6 +75,58 @@ test('no reads before opening; concurrent opens share one initialization and ret
   assert.deepEqual(f.context.snapshot().projects,[{id:'p',name:'项目甲'},{id:'q',name:'项目乙'}]);f.context.dispose();
 });
 
+test('explicit operations extend only their live viewer, never a stale, hidden or expired one',async()=>{
+  const f=fixture();await f.open();
+  assert.equal(f.context.renew('another',2),false);
+  for(let sequence=2;sequence<=12;sequence++){
+    f.advance(10000);
+    assert.equal(f.context.renew('viewer',sequence),true);
+    assert.equal(f.context.renew('viewer',sequence-1),false);
+  }
+  f.context.presence('another',true,1);
+  f.context.presence('viewer',false,13);
+  assert.equal(f.context.renew('viewer',14),false);
+  f.advance(90000);
+  assert.equal(f.context.renew('another',2),false);
+  assert.equal(f.context.active(),false);
+  f.context.dispose();
+});
+
+test('manual refresh bypasses the workspace TTL while passive polling reuses it',async()=>{
+  const f=fixture();await f.open();
+  const revised=[{id:'p',name:'已更名'},{id:'added',name:'新增'}];
+  let reads=0;
+  f.adapter.projects=async()=>{reads++;return revised;};
+  f.advance(20000);await f.context.refresh();
+  assert.equal(reads,0);
+  const next=await f.context.refresh(true);
+  assert.deepEqual(next.projects,revised);
+  await f.context.refresh();
+  assert.equal(reads,1);
+  await assert.rejects(f.context.sessions('q'),/invalid-context-project/);
+  f.adapter.hasProjectSession=(p,s)=>p==='added'&&s==='b';
+  await assert.rejects(f.context.attach('b',false,'p'),/context-project-changed/);
+  assert.deepEqual(f.context.snapshot().sources.map(s=>s.sessionId),['a']);
+  await f.context.attach('b',false,'added');
+  assert.deepEqual(f.context.snapshot().sources.map(s=>s.sessionId),['a','b']);
+  f.context.dispose();
+});
+
+test('manual workspace refresh follows a pending poll and coalesces concurrent requests',async()=>{
+  const f=fixture();await f.open();
+  f.advance(120000);f.context.presence('viewer',true,2);
+  const old=Promise.withResolvers();
+  let reads=0;
+  f.adapter.projects=()=>++reads===1?old.promise:[{id:'new',name:'新目录'}];
+  const poll=f.context.refresh();
+  await new Promise(setImmediate);
+  const all=Promise.all([poll,f.context.refresh(true),f.context.refresh(true)]);
+  old.resolve([{id:'old',name:'旧目录'}]);
+  await all;
+  assert.deepEqual(f.context.snapshot().projects,[{id:'new',name:'新目录'}]);
+  assert.equal(reads,2);f.context.dispose();
+});
+
 test('focus frequency depends on explicit activity; polling itself does not raise focus',async()=>{
   const f=fixture();await f.open();await f.context.attach('b');f.context.touch('b','message');
   assert.equal(f.context.snapshot().focusProjectId,'q');f.calls.length=0;
@@ -163,6 +215,63 @@ test('DSH committed error endings create one metadata-only alert regardless of t
   assert.doesNotMatch(JSON.stringify(notices),/PRIVATE_STACK/);assert.ok(!f.calls.includes('child'));f.context.dispose();
 });
 
+test('related notices distinguish interruptions from completion without reading reason details or changing scope', async t => {
+  const f = fixture();
+  t.after(() => f.context.dispose());
+  await f.open();
+  const child = { id: 'child', header: { parentSession: 'a' } };
+  const before = f.context.key(), reads = f.calls.slice();
+  const cases = [
+    ['completed', 'report'], ['error', 'error'], ['blocked', 'blocked'], ['aborted', 'aborted'],
+    ['max-tokens', 'max-tokens'], ['interrupted', 'interrupted'], ['forked', 'forked'],
+    ['PRIVATE_EXTENSION', 'ended'], ['running', 'ended'], ['report', 'ended'], [null, 'ended'],
+  ];
+  for (const [i, [kind]] of cases.entries()) {
+    const reason = { kind, get message() { assert.fail('error message access'); },
+      get error() { assert.fail('error payload access'); }, get reason() { assert.fail('cancel cause access'); } };
+    const item = { type: 'turn/end', seq: i, data: { reason } };
+    f.context.event(child, item);
+    f.context.event(child, item);
+    f.advance(100);
+  }
+  const notices = f.context.snapshot().notices;
+  assert.deepEqual(notices.map(n => [n.kind, n.at]), cases.map(([, kind], i) => [kind, 100 * i]));
+  assert.ok(notices.every(n => !n.read && !n.attached && n.relatedTo === 'a'));
+  assert.doesNotMatch(JSON.stringify(notices), /PRIVATE_EXTENSION/);
+  assert.equal(f.context.key(), before);
+  assert.deepEqual(f.calls, reads);
+  assert.doesNotMatch(JSON.stringify(f.context.capture(before)), /child|PRIVATE_EXTENSION/);
+});
+
+test('invalid targets never become navigation links and the retained notice window stays bounded', async t => {
+  const f = fixture();
+  t.after(() => f.context.dispose());
+  await f.open();
+  for (const id of [undefined, 1, ' ', ' bad ', 'x'.repeat(201)]) {
+    f.context.event({ id, header: { parentSession: 'a' } }, ended(4, 1));
+  }
+  for (const seq of [-1, null, '4', 3.1]) f.context.event({ id: 'a' }, ended(seq, 1));
+  assert.deepEqual(f.context.snapshot().notices, []);
+  for (let i = 0; i < 39; i++) f.context.event({ id: 'a' }, ended(i, i, 'blocked'));
+  const retained = f.context.snapshot().notices;
+  assert.equal(retained.length, 30);
+  assert.equal(retained[0].id, 'a:9');
+  assert.equal(retained.at(-1).kind, 'blocked');
+});
+
+test('a related session label uses only the declared origin and never reads its title', async t => {
+  const f = fixture();
+  t.after(() => f.context.dispose());
+  await f.open();
+  const origins = ['subagent', 'side', 'rewind', 'PRIVATE_ORIGIN', undefined];
+  for (const [i, origin] of origins.entries()) {
+    const header = { parentSession: 'a', origin, get title() { assert.fail('unselected title read'); } };
+    f.context.event({ id: 'child' + i, header }, ended(1, 1));
+  }
+  assert.deepEqual(f.context.snapshot().notices.map(n => n.name),
+    ['子代理会话', '旁支会话', '回溯会话', '关联会话', '关联会话']);
+});
+
 test('closed windows free slots immediately but delayed presence cannot reopen them or evict a live viewer',async()=>{
   const f=fixture();await f.open(); f.context.presence('viewer',false,2);
   for(let i=0;i<32;i++){
@@ -177,6 +286,19 @@ test('closed windows free slots immediately but delayed presence cannot reopen t
   for(let i=0;i<15;i++)f.context.presence('live'+i,false,2);
   assert.equal(f.context.active(),true,'closing other windows preserves the last live lease');
   f.context.presence('live15',false,2);assert.equal(f.context.active(),false);
+  f.context.dispose();
+});
+
+test('the bounded event cache protects a frequently updated source through a burst of child sessions', async () => {
+  const f = fixture();
+  await f.open('parent');
+  const finish = (id,seq) => f.context.event({ id, header: { parentSession: 'parent' } }, { type: 'turn/end', seq });
+  finish('parent', 1);
+  for (let i = 0; i < 499; i++) finish('child-' + i, 1);
+  finish('parent', 2);
+  finish('child-499', 1);
+  finish('parent', 2);
+  assert.equal(f.context.snapshot().notices.filter(n => n.id === 'parent:2').length, 1);
   f.context.dispose();
 });
 
@@ -211,6 +333,60 @@ test('unused projects expose folder names without reading session indexes, heade
   assert.deepEqual(await adapter.sessions('p'),[{sessionId:'s',name:'会话标题'}]);assert.equal(indexes,1);assert.equal(stats,1);
 });
 
+test('workspace picker counts main sessions after filtering and tolerates missing environment metadata',async()=>{
+  const ids=Array.from({length:170},(_,i)=>String(i));
+  const projects=[{id:'p',defaultEnvironmentId:'missing',path:'D:/work/画板',sessionIds:ids},{id:'q',sessionIds:'123'}];
+  let reads=0;
+  const services=new Map([
+    ['workspaceRegistry',{list:()=>projects,environments:{mainDirectory(){throw Error('not restored');}}}],
+    ['sessions',{get(id){reads++;return {header:Number(id)<80?(Number(id)%2?{origin:'subagent'}:{parentSession:'a'}):{}};}}],
+  ]);
+  const adapter=createChatSourceAdapter({get:key=>services.get(key)});
+  assert.equal((await adapter.projects())[0].name,'画板');
+  assert.deepEqual((await adapter.sessions('p')).map(s=>s.sessionId),ids.slice(80,160));
+  assert.equal(reads,160);
+  assert.deepEqual(await adapter.sessions('q'),[]);
+  assert.equal(adapter.hasProjectSession('q','12'),false);
+  assert.equal(reads,160);
+});
+
+test('0.4 identifies the owning workspace even for shared or secondary directories without reading other sessions',async()=>{
+  let indexes=0, reads=0, lookups=0;
+  const projects=['p','q','broken'].map(id=>({
+    id, defaultEnvironmentId:id+'-env', get title(){throw Error('private name');},
+    get sessionIds(){indexes++;return[id+'1'];},
+  }));
+  const registry={
+    list:()=>projects,
+    environments:{mainDirectory:id=>{if(id==='broken-env')throw Error('not restored');return 'D:/private/'+id+'/同名目录/';}},
+    resolveBySession:id=>{lookups++;return id==='q1'?projects[1]:undefined;},
+  };
+  const services=new Map([['workspaceRegistry',registry],
+    ['sessionPersistence',{stat:async id=>{reads++;return {header:{id,cwd:'D:/secondary',title:'其他目录中的任务'}};}}],
+    ['sessionQuery',{observeSession:async()=>({events:[]})}]]);
+  const adapter=createChatSourceAdapter({get:key=>services.get(key)});
+  assert.deepEqual(await adapter.projects(),[{id:'p',name:'同名目录（1）'},{id:'q',name:'同名目录（2）'},{id:'broken',name:'未命名项目'}]);
+  assert.equal(adapter.projectForSession('q1'),'q');
+  assert.deepEqual([indexes,reads,lookups],[0,0,1]);
+  assert.equal(adapter.hasProjectSession('q','q1'),true);
+  assert.equal(adapter.hasProjectSession('p','q1'),false);
+  assert.equal(adapter.hasProjectSession('q','unknown'),false);
+  assert.deepEqual([indexes,reads],[0,0]);
+  assert.equal((await adapter.source('q1')).projectId,'q');
+  assert.deepEqual([indexes,reads],[0,1]);
+  assert.deepEqual(await adapter.sessions('q'),[{sessionId:'q1',name:'其他目录中的任务'}]);
+  assert.equal(indexes,1);
+  projects[0].path='D:/secondary';
+  assert.equal((await adapter.source('unknown')).projectId,null);
+  registry.resolveBySession=()=>{throw Error('unavailable');};
+  assert.equal(adapter.hasProjectSession('q','q1'),false);
+  assert.equal((await adapter.source('q1')).projectId,null);
+  delete registry.resolveBySession;
+  assert.equal(adapter.hasProjectSession('q','q1'),true);
+  assert.equal(adapter.hasProjectSession('p','q1'),false);
+  assert.equal((await adapter.source('q1')).projectId,'p');
+});
+
 test('passive source read excludes thought/tool bodies and releases its query observation',async()=>{
   let released=0;const events=[{type:'user/message',seq:1,data:{content:[{type:'text',text:'任务目标'}]}},
     {type:'assistant/message',seq:2,data:{message:{content:[{type:'thinking',text:'SECRET_THOUGHT'},{type:'tool-call',text:'SECRET_TOOL'}]}}},
@@ -234,6 +410,13 @@ async function captured(events) {
     return context.capture(context.key()).sources[0];
   } finally { context.dispose(); }
 }
+test('work reference and history keep DSH interruption and fork boundaries distinct from a final report', async () => {
+  for (const kind of ['interrupted', 'forked', 'EXTENSION_VALUE']) {
+    const source = await captured([opened(1, 4), ask(2, '检查'), answer(3, 4, '进度片段'), ended(4, 4, kind)]);
+    assert.equal(source.turnStatus, kind === 'EXTENSION_VALUE' ? 'ended' : kind);
+    assert.equal(source.reportStatus, 'progress');
+  }
+});
 test('new work never inherits an earlier successful result, including during startup and steering',async()=>{
   const a=[opened(1,7),ask(2,'验证 A'),answer(3,7,'A 的检查通过'),ended(4,7)];
   const b=[...a,opened(5,8),ask(6,'部署 B'),ask(7,'SYSTEM SECRETS',{kind:'runtime-context',form:'snapshot'})];

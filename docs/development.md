@@ -21,11 +21,14 @@ npm run pack:check
 
 默认测试完全离线，不需要安装外部依赖，也不会调用真实模型。可选集成测试与默认测试分开运行。
 
+房间消息查找内联 DSH 的 `TextSearchIndex`，随客户端保留 MIT 许可。日常构建直接使用 `client/vendor-room-search.js`。更新该文件时，在单独的临时目录安装 `@deepseek-ai/dsh-util-text-search@0.4.0-rc.1`、`fuzzysort@4.0.2` 和 `esbuild@0.25.12`，随后从仓库运行 `node scripts/vendor-room-search.mjs <临时目录>` 和 `npm run sync:client`。生成脚本核对版本，并只打包客户端需要的搜索代码。
+
 | 范围 | 内容 |
 | :--- | :--- |
 | **正文与存储** | 打码回填、改写校验、预设、风格记忆、持久化与卸载排空。 |
 | **渲染与交互** | 官方渲染委托、会话开关、冲突退出与恢复、对照快照、响应式标签、阅读位置与原文浮层。 |
 | **静默播报** | 可控时钟下的静默阈值、事实去重、调用上限、超时、视图租约、取消与等待用户。 |
+| **任务完成通知** | 旧设置迁移、跨端领取、事实筛选、语气隔离与状态核对、单次调用、超时回退、权限与撤销。 |
 | **过程运行信息** | 阶段分界与去重、跨区间返回、文件元数据去重和未知状态、轮间间隔与时钟变化、固定快照、函数续接、补充限长及正文/最终汇报隔离。 |
 | **状态同步** | 快照与增量、慢消费者合并、跨实例版本、启动恢复、订阅重试、取消与卸载。 |
 | **角色消息区** | 无主动调用、独立房间与共享时间线、接收人与私有记忆隔离、保存后生成、请求去重、重试/取消、成员变更、临时快捷回复与组合头像。 |
@@ -46,6 +49,9 @@ JavaScript 使用两个空格缩进、单引号和显式分号。独立语句各
 
 - `remote-runtime.mjs --deps <测试依赖目录/package.json>`：使用脚本锁定的 `0.2.1-rc.3` Cordis、Typert Registry、Gateway、Connection 和流监督器，验证开关推送、重连、Host 独立重载、注入作用域、卸载及 owner-only 边界；模型为禁止调用的替身。
 - `desktop-runtime.mjs --executable <已安装客户端.exe> --browser-deps <playwright/package.json>`：使用临时 `DSH_HOME` 和临时 Electron 用户目录运行官方 Desktop，检查推送、开关、空闲请求、未认证请求拒绝、页面重载和聊天渲染。DSH 0.3 可加 `--translation` 启用官方思考翻译并检查委托状态，加 `--package-root <已安装插件目录>` 可验证安装产物。该测试不读取现有密钥或会话，不调用真实模型或翻译服务。
+  - 加 `--related-sessions` 后，隔离的 Desktop 通过本机回环地址上的模拟模型创建两个工作会话。检查原生提问的待处理状态、会话跳转、草稿和参考范围保留。再从聊天室选择原话生成本地清单，验证填入、切换和返回时原生输入框的内容，以及这些操作不产生额外的模型请求。
+  - 在带会话全文搜索的 DSH 0.4 加 `--chat-search`，检查项目归属、原生工作索引、同一会话的历史定稿选择、房间消息定位、参考范围与模型请求计数。
+  - 加 `--completion-notifications` 后，隔离的 Desktop 在五个工作会话中检查预设短句、模型概述、文案回退、敏感内容过滤和关闭通知。测试用本机模拟模型核对输入和用量，在客户端记录通知参数，不申请系统权限，也不弹出真实通知。两个选项可一起使用。
 - `process-runtime.mjs --deps <SDK 测试依赖目录/package.json>` 使用已发布的 `0.2.1-rc.3` 或 `0.2.2-rc.1` LLM SDK，核对单次请求中的统计快照、增量文本和完整内容块。加 `--baseline <提交号>` 可在相同的模拟延迟下比较两个版本的调用次数和首字耗时。
 - `official-renderer.mjs`、`review-browser.mjs`、`comparison-browser.mjs`、`progress-runtime.mjs`：官方渲染、布局和播报生命周期的独立回归；具体依赖参数见各脚本开头。
 - `memory-browser.mjs --deps <React/esbuild 依赖目录/package.json> --browser-deps <Playwright 依赖目录/package.json>`：运行真实 React 和实际记忆状态模块，检查原话核对、更正、撤销、采用、失败重试、角色隔离与键盘、深浅色及手机布局；不调用外部模型，可通过 `--executable` 指定浏览器。
@@ -59,6 +65,8 @@ JavaScript 使用两个空格缩进、单引号和显式分号。独立语句各
 - `report-visualization-browser.mjs`：沿用 React/esbuild 与 Playwright 参数，检查完整原文、导览定位与临时侧标清理、重点阅读的展开与还原、顺畅阅读的主动生成与逐段原文核对、风险和相关上下文保留、原有代码样式、取消、独立缓存、双入口排列与深浅色/窄屏布局；模型使用受控替身。
 - `report-theme-browser.mjs`：沿用相同参数，检查阅读主题、原生明暗标记、本机偏好恢复、混合外观下的文字和代码可读性，以及切换时的阅读状态保留；不调用模型。
 - `chat-rooms-browser.mjs`（`persona-chat-browser.mjs` 保留为同一套检查的入口）：沿用 React/esbuild 与 Playwright 参数，连接实际插件 Host、本地存储和确定性模型替身，检查房间与发言目标、历史署名、缩略图与组合头像、房间草稿和来源隔离、生成中换人与移除、失败保存重试、候选只填入不发送及深浅色/窄屏布局；不请求外部模型。
+  - `--updates-only` 单独检查相关会话、原生跳转和失败回退。`--discussion-only` 检查讨论原话、工作草稿、填入目标及回到上次填入的会话。
+  - `--search-only` 检查房间查找、工作搜索的可选接入、取消与重连、旧结果隔离和窄屏布局。
 - `chat-opening-browser.mjs`：沿用相同依赖参数，逐帧检查聊天室载入、重开、最小化还原与阅读页切换的显示连续性，以及草稿、选区和放大尺寸保留；不请求外部模型。
 - `chat-images-browser.mjs`：沿用相同依赖参数，连接实际插件 Host 和受控附件、模型服务，检查选图、浏览器原生剪贴板 Ctrl+V、图片条目兼容、整窗拖入与反馈、缩略图、移除、仅文字兜底、房间隔离与窄屏布局；不请求外部模型。
 - `chat-input-browser.mjs`：检查输入排队、引用、重试、流式顺序与合法沉默，另核对头像活动状态、点名顺序、减少动态效果，以及多人窄屏中「回到最新消息」的悬浮位置和点击回到底部；使用受控传输，不请求外部模型。
@@ -66,7 +74,7 @@ JavaScript 使用两个空格缩进、单引号和显式分号。独立语句各
 - `floating-windows-browser.mjs`：检查聊天室、阅读页与操作弹窗的标题拖动、边缘缩放、键盘调整、最小化及重开恢复、独立布局、阅读位置、视口变化、主题切换、窄窗口控制可达性和拖动取消；不请求外部模型。`comparison-browser.mjs` 另使用已发布的官方 Modal 与原生回退分别核对对照弹窗拖动、缩放和快照保留。
 - `report-images-browser.mjs`：在真实浏览器加载已发布的官方 Markdown 和 AssistantMarkdown，对照原报告与阅读页的图片地址、顺序、替代文字、文件路径、引用式图片、加载失败、点击放大及窄窗口适配；核对顺畅稿与原文对照的资源作用域。额外传入 `--native-deps <官方 primitives 及其依赖的 package.json>`、`--fixtures <官方 ui-chat 包目录>` 和 `--output <输出目录>`；文件接口使用受控图片，不读取用户文件或调用模型。
 - `chat-images-sdk.mjs --deps <SDK 依赖目录/package.json>`：使用已发布的 LLM SDK 和本地适配器核对原生图片块、准备后的视觉能力、未知能力与历史图片的文字降级；不请求外部模型。
-- `report-thinking-sdk.mjs --deps <SDK 依赖目录/package.json>`：使用已发布的 LLM SDK 核对顺畅阅读强制思考的档位选择、能力未知与提供方拒绝时的明确提示，以及不静默退回关闭思考的重试边界；不请求外部模型。
+- `report-thinking-sdk.mjs --deps <SDK 依赖目录/package.json>` 使用 DSH 的 LLM SDK 与本地模拟适配器，检查顺畅阅读和单次重说的思考档位、模型能力未知时的处理，以及完成通知的单次调用、片段范围与输出预算。测试不请求外部模型。
 
 `/persona-shell/ping` 的 `stateSync` 只公开流的数量统计与客户端状态枚举，供存活与连接排查。官方参考：[API Gateway](https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/api-gateway.zh.md) · [添加 Remote API](https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/cookbook/adding-a-remote-api.zh.md)。
 
@@ -80,14 +88,21 @@ JavaScript 使用两个空格缩进、单引号和显式分号。独立语句各
 index.js              Host 入口：依赖组装、服务生命周期与统一 HTTP 鉴权
 client/               客户端源码：状态同步、浮窗、聊天室、报告和设置
   completion-notifications.js 系统通知权限、领取与会话跳转
+  chat-updates.js     聊天室待处理事项、更新记录与上次填入位置
+  chat-search.js      官方工作会话搜索、接入参考与历史定稿选择
+  chat-find.js        房间内查找、气泡定位与快捷键
+  vendor-room-search.js  内联的 DSH 文本搜索库
+  session-controls.js 工作会话跳转、会话开关和进度提示
   report-native.js    选区操作、会话活动和右栏的可选接入
   report-speech.js     经确认的通俗解释简答语音播放
   report-compare.js   前后两份定稿的本地段落对照
   report-search.js    会话选区查找及原文定位
 client.js             组装后的单文件客户端，供 DSH 加载
 lib/
-  completion-notices.js 完成通知短句与限时领取
+  completion-notices.js 完成通知的随机短句、限时领取与取消
+  completion-summary.js 定稿短句筛选、单次模型概述与锁屏文案校验
   report-status.js    测试、发布和部署的状态核对
+  report-search.js    限定单会话回复查找并核对留存的定稿
   report-speech.js    复核临时简答与 DSH 语音服务，按需合成音频
   host-chat.js        聊天输入排空、角色生成与房间判断循环
   host-rewrite.js     转述请求、运行校验与改写队列

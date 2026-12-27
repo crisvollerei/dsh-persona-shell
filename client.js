@@ -541,7 +541,7 @@ window.__ModuleLoader__.load({
 }
     // END GENERATED CHAT PALETTE
 
-const CLIENT_BUILD = 2026122205;
+const CLIENT_BUILD = 2026122703;
 
     // --- host data -----------------------------------------------------------
 
@@ -868,6 +868,10 @@ const CLIENT_BUILD = 2026122205;
     function setActiveSession(sessionId) {
       if (activeSessionId === sessionId) return;
       activeSessionId = sessionId;
+      // A cached sidebar pane can stay mounted when its Session loses focus.
+      // Keep the open document visible, and update its pin action immediately.
+      if (readerPinned && reportReadingRuntime.target?.sessionId !== sessionId) placeReader(false);
+      else notifyReaders();
       if (chatRuntime.opened && usableSessionId(sessionId)) chatRuntime.foreground(sessionId);
       // Warm the state cache before the chat rows mount. The header switch often
       // mounts first; this removes the cold-state gap for restored conversations.
@@ -972,7 +976,29 @@ const CLIENT_BUILD = 2026122205;
     const completionSeen = new Set();
     const completionShown = new Map();
     const completionClaims = new Map();
-    let completionWorkspace;
+    let completionMode = 'preset';
+    // Only the most recent receipt in this window. Never retain the model
+    // output, topic, session id or an error string for this indicator.
+    const receiptListeners = new Set();
+    let lastCompletionReceipt = '';
+    function updateCompletionReceipt(receipt) {
+      let next = '';
+      if (receipt) {
+        const labels = {
+          generated: '已生成概述', 'no-facts': '没有适合概述的内容', unavailable: '报告或模型不可用',
+          busy: '同时生成的提醒过多', timeout: '等待超时', invalid: '文案未通过检查', error: '生成出错',
+        };
+        if (!Object.hasOwn(labels, receipt.outcome) || typeof receipt.dispatched !== 'boolean') return;
+        const now = new Date();
+        const time = [now.getHours(), now.getMinutes()].map(n => String(n).padStart(2, '0')).join(':');
+        next = '本窗口最近一次 · ' + time + ' · ' + labels[receipt.outcome]
+          + (receipt.outcome === 'generated' ? '' : '，已用预设')
+          + (receipt.dispatched ? ' · 已请求 1 次' : ' · 未调用模型');
+      }
+      if (next === lastCompletionReceipt) return;
+      lastCompletionReceipt = next;
+      for (const listener of receiptListeners) listener(next);
+    }
 
     function notificationPermission() {
       try { return typeof window.Notification === 'function' ? window.Notification.permission : 'unsupported'; }
@@ -988,6 +1014,8 @@ const CLIENT_BUILD = 2026122205;
     }
 
     function resetCompletionNotices() {
+      completionMode = 'preset';
+      updateCompletionReceipt();
       for (const controller of completionClaims.keys()) controller.abort();
       completionClaims.clear();
       completionSeen.clear();
@@ -1009,16 +1037,18 @@ const CLIENT_BUILD = 2026122205;
         timeout = setTimeout(() => controller.abort(), 10000);
         const response = await fetch(ROUTE + '/completion-notification', {
           signal: controller.signal,
-          method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id }),
+          method: 'POST', headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(completionMode === 'brief' ? { id, mode: 'brief' } : { id }),
         });
         if (!response.ok) return;
-        const { notice } = await response.json();
+        const { notice, receipt } = await response.json();
         if (controller.signal.aborted || clientStopped || !globalEnabled || !notice
           || !usableSessionId(notice.sessionId) || revoked.has(notice.sessionId)
           || notificationPermission() !== 'granted') return;
+        if (completionMode === 'brief' && receipt) updateCompletionReceipt(receipt);
         // A long Web Notification tag silently prevents delivery in Windows Electron.
         // Deduplication is already atomic on the Host, so no platform tag is needed.
-        const notification = new window.Notification(notice.title + ' · 汇报已到', { body: notice.body });
+        const notification = new window.Notification(notice.title, { body: notice.body });
         if (completionShown.size >= 16) dismissCompletion(completionShown.keys().next().value);
         completionShown.set(id, { notification, sessionId: notice.sessionId });
         notification.onclose = notification.onerror = () => completionShown.delete(id);
@@ -1026,8 +1056,7 @@ const CLIENT_BUILD = 2026122205;
           dismissCompletion(id);
           if (clientStopped || !globalEnabled || sessionOff.has(notice.sessionId)) return;
           try { window.focus(); } catch { /* Platform may handle focus itself. */ }
-          try { Promise.resolve(completionWorkspace?.openSession?.(notice.sessionId)).catch(() => {}); }
-          catch { /* Session was removed or the workspace is unavailable. */ }
+          void openWorkSession(notice.sessionId, () => globalEnabled && !sessionOff.has(notice.sessionId));
         };
       } catch { /* Notifications must never interrupt report rendering or state sync. */ }
       finally {
@@ -1041,6 +1070,9 @@ const CLIENT_BUILD = 2026122205;
         resetCompletionNotices();
         return;
       }
+      const mode = value.settings.completionNotificationMode === 'brief' ? 'brief' : 'preset';
+      if (mode !== completionMode && mode === 'preset') resetCompletionNotices();
+      completionMode = mode;
       if (!switchReady || value.switchesReady === false || notificationPermission() !== 'granted'
         || !Array.isArray(value.completions)) return;
       for (const id of value.completions) {
@@ -1049,6 +1081,64 @@ const CLIENT_BUILD = 2026122205;
         completionSeen.add(id);
         void claimCompletion(id);
       }
+    }
+
+    // Both entry points use the native work-area navigation. Selecting a
+    // session must never attach a source, mark a notice read or invoke a model.
+    let workWorkspace, workJumpHint, workJumpTimer, workJumpSequence = 0;
+    function clearWorkJumpHint() {
+      clearTimeout(workJumpTimer);
+      workJumpHint?.remove();
+      workJumpHint = undefined;
+    }
+    function mountWorkNavigation(ctx) {
+      optionalReaderCallback(() => ctx.inject(['uiWorkspace'], optionalReaderCallback(owner => {
+        const workspace = owner.get('uiWorkspace');
+        if (typeof workspace?.openSession !== 'function') return;
+        owner.effect(() => {
+          workWorkspace = workspace;
+          return () => { if (workWorkspace === workspace) workWorkspace = undefined; };
+        });
+      })))();
+    }
+    function showWorkJumpFailure() {
+      if (typeof document === 'undefined' || !document.body) return;
+      clearWorkJumpHint();
+      const node = document.createElement('div');
+      node.setAttribute('role', 'status');
+      node.dataset.personaShell = 'session-jump';
+      Object.assign(node.style, {
+        position: 'fixed', zIndex: '2147483647', top: 'max(52px, env(safe-area-inset-top))',
+        left: '50%', transform: 'translateX(-50%)', width: 'max-content', maxWidth: 'calc(100vw - 32px)',
+        boxSizing: 'border-box', padding: '9px 14px', borderRadius: '10px', pointerEvents: 'none',
+        background: 'var(--dsw-alias-label-primary,#203044)', color: 'var(--dsw-alias-bg-layer-1,#fff)',
+        fontSize: '13px', lineHeight: '1.5', boxShadow: '0 4px 18px #0002',
+      });
+      workJumpHint = node;
+      document.body.appendChild(node);
+      node.textContent = '未能直接打开工作会话，请在 DSH 的会话列表中查看。';
+      workJumpTimer = setTimeout(clearWorkJumpHint, 5000);
+    }
+    async function openWorkSession(sessionId, current = () => true) {
+      if (clientStopped || !usableSessionId(sessionId)) return false;
+      const ticket = ++workJumpSequence, workspace = workWorkspace;
+      clearWorkJumpHint();
+      let timer, accepted = false;
+      try {
+        // DSH 0.3 opens synchronously and returns void. Also tolerate async
+        // adapters, including a hung or rejecting one, without hiding the room.
+        if (typeof workspace?.openSession === 'function') {
+          let result = workspace.openSession(sessionId);
+          if (typeof result?.then === 'function') result = await Promise.race([
+            result, new Promise(resolve => { timer = setTimeout(() => resolve(false), 5000); }),
+          ]);
+          accepted = result !== false && workspace === workWorkspace;
+        }
+      } catch { /* Keep native errors and session identifiers out of the UI. */ }
+      finally { clearTimeout(timer); }
+      if (ticket !== workJumpSequence || clientStopped || !current()) return false;
+      if (!accepted) showWorkJumpFailure();
+      return accepted;
     }
 
     function ProgressNotice({ sessionId, t }) {
@@ -1118,7 +1208,7 @@ const CLIENT_BUILD = 2026122205;
       useLayoutEffect(() => {
         if (typeof sessionId !== 'string') return undefined;
         setActiveSession(sessionId);
-        return () => setActiveSession(undefined);
+        return () => { if (activeSessionId === sessionId) setActiveSession(undefined); };
       }, [sessionId]);
       const toggle = async () => {
         if (pending || global !== true || typeof sessionId !== 'string') return;
@@ -1365,7 +1455,7 @@ const CLIENT_BUILD = 2026122205;
       @container dsh-floating-chat (max-width:364px){
         .dsh-persona-chat .dsh-persona-chat-top[data-room=true]{grid-template-columns:40px minmax(0,1fr) repeat(3,30px);gap:2px 4px;padding:8px 10px 7px}
         .dsh-persona-chat-top[data-room=true] .dsh-persona-room-avatar-display{grid-column:1;grid-row:1/span 2}.dsh-persona-chat-top[data-room=true] :is(.dsh-persona-chat-room-heading,.dsh-persona-chat-actions){display:contents}
-        .dsh-persona-chat-top[data-room=true] .dsh-persona-chat-room-title{grid-column:2;grid-row:1}.dsh-persona-chat-top[data-room=true] .dsh-persona-chat-room-tools{grid-column:2;grid-row:2}
+        .dsh-persona-chat-top[data-room=true] .dsh-persona-chat-room-title{grid-column:2;grid-row:1}.dsh-persona-chat-top[data-room=true] .dsh-persona-chat-room-tools{grid-column:2/4;grid-row:2}
         .dsh-persona-chat-top[data-room=true] .dsh-persona-chat-actions button{padding:1px;min-height:24px;font-size:11px;grid-row:1}.dsh-persona-chat-top[data-room=true] .dsh-persona-chat-actions button:nth-child(-n+2){grid-row:2;min-height:20px;border:none;color:var(--chat-muted)}
         .dsh-persona-chat-actions button:nth-child(3){grid-column:3}.dsh-persona-chat-actions button:is(:nth-child(1),:nth-child(4)){grid-column:4}.dsh-persona-chat-actions button:is(:nth-child(2),:nth-child(5)){grid-column:5}
       }
@@ -1768,7 +1858,66 @@ const CLIENT_BUILD = 2026122205;
       .dsh-persona-chat-message[data-chat-persona] .dsh-persona-chat-speaker{color:color-mix(in srgb,var(--chat-text) 65%,var(--chat-persona-color,var(--chat-brand)))}
       .dsh-persona-chat{--chat-bg:var(--dsw-alias-bg-layer-1,#fff);--chat-soft:var(--dsw-alias-bg-layer-2,#f3f5f8);--chat-border:var(--dsw-alias-border-l1,#d6dfe9);--chat-text:var(--dsw-alias-label-primary,#203044);--chat-muted:var(--dsw-alias-label-secondary,#65758a);--chat-brand:${CHAT_THEMES[0].color};position:fixed;right:20px;bottom:20px;width:min(430px,calc(100vw - 32px));height:min(650px,calc(100dvh - 40px));z-index:1100;display:flex;flex-direction:column;min-width:0;border:1px solid var(--chat-border);border-radius:16px;background:var(--chat-bg);color:var(--chat-text);box-shadow:0 18px 70px #0003;font:14px/1.65 system-ui,sans-serif;overflow:hidden}
       .dsh-persona-chat[data-wide=true]{width:min(740px,calc(100vw - 32px));height:min(780px,calc(100dvh - 40px))}
-      .dsh-persona-chat-sources{max-height:36%;overflow:auto;flex:none}.dsh-persona-chat-sources p{font-size:11px;margin:8px 0}.dsh-persona-chat-sources button{font-size:11px;min-height:26px;padding:2px 7px}.dsh-persona-source-item{display:flex;align-items:center;gap:8px;margin:7px 0}.dsh-persona-source-item>span{flex:1;min-width:0;overflow-wrap:anywhere}.dsh-persona-chat-source-actions{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}.dsh-persona-chat-source-actions select{min-width:0;max-width:100%;font-size:12px;border:1px solid var(--chat-border);border-radius:6px;background:var(--chat-bg);padding:5px}.dsh-persona-context-notices{flex:none;max-height:20%;overflow:auto;padding:8px 14px;border-bottom:1px solid var(--chat-border);font-size:12px}.dsh-persona-context-notices summary{cursor:pointer}
+      .dsh-persona-chat-sources{max-height:36%;overflow:auto;flex:none}.dsh-persona-chat-sources p{font-size:11px;margin:8px 0}.dsh-persona-chat-sources button{font-size:11px;min-height:26px;padding:2px 7px}.dsh-persona-source-item{display:flex;align-items:center;gap:8px;margin:7px 0}.dsh-persona-source-item>span{flex:1;min-width:0;overflow-wrap:anywhere}.dsh-persona-chat-source-actions{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}.dsh-persona-chat-source-actions select{min-width:0;max-width:100%;font-size:12px;border:1px solid var(--chat-border);border-radius:6px;background:var(--chat-bg);padding:5px}
+      .dsh-persona-chat .dsh-persona-chat-sources .dsh-persona-source-item button{flex:none;font-size:12px;padding:3px 8px;min-height:28px}
+      .dsh-persona-chat .dsh-persona-chat-sources:has(.dsh-work-search){max-height:54%;overscroll-behavior:contain;scroll-padding:42px 0 6px}
+      .dsh-work-search{margin-top:8px;border-block:1px solid var(--chat-hair);padding:4px 0 8px;font-size:12px;line-height:1.55}
+      .dsh-persona-chat .dsh-chat-query{display:flex;align-items:center;gap:6px;color:var(--chat-text);font-size:12px}
+      .dsh-persona-chat .dsh-chat-query input[type=search]{box-sizing:border-box;min-width:0;width:0;flex:1;padding:6px 9px;border:1px solid var(--chat-border);border-radius:9px;color:inherit;background:var(--chat-bg);font:inherit}
+      .dsh-persona-chat .dsh-chat-query input[type=search]:focus-visible{outline:2px solid var(--chat-brand-ink);outline-offset:1px}
+      .dsh-work-search .dsh-chat-query{position:sticky;top:-6px;z-index:1;padding:6px 1px;background:var(--chat-bg)}
+      .dsh-persona-chat .dsh-work-search .dsh-chat-query button{color:var(--chat-brand-ink);min-height:30px;padding:2px 12px}
+      .dsh-persona-chat .dsh-work-search p{margin:1px 0 4px}
+      .dsh-work-hit{padding:9px 10px;margin:7px 0;border:1px solid var(--chat-hair);border-radius:10px;color:var(--chat-text);background:var(--chat-bg);overflow-wrap:anywhere}
+      .dsh-work-title{display:flex;align-items:baseline;justify-content:space-between;gap:6px}
+      .dsh-work-title strong{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+      .dsh-work-title span{flex:none;font-size:11px;color:var(--chat-muted)}
+      .dsh-work-excerpt{margin:6px 0;white-space:pre-wrap}
+      .dsh-work-title .dsh-work-excerpt{min-width:0;flex:1;margin:0}
+      .dsh-persona-chat ::highlight(dsh-persona-room-hit){color:#392808;background:#ffdb88}
+      .dsh-work-excerpt mark{color:#392808;background:#ffdb88;border-radius:3px}
+      .dsh-work-actions{display:flex;gap:5px;justify-content:flex-end;align-items:center;flex-wrap:wrap}
+      .dsh-work-reports{flex:1 0 100%;font-size:11px;color:var(--chat-muted)}
+      .dsh-persona-chat .dsh-work-reports button{display:block;text-align:left;white-space:normal;width:100%;margin-top:5px;overflow-wrap:anywhere}
+      .dsh-room-find{padding:6px 10px;flex:none;border-bottom:1px solid var(--chat-hair)}
+      .dsh-room-find span{flex:none;white-space:nowrap;font-size:11px;font-variant-numeric:tabular-nums;color:var(--chat-muted)}
+      .dsh-persona-chat .dsh-room-find button{flex:none;min-height:26px;width:25px;padding:0}
+      .dsh-persona-chat .dsh-persona-chat-room-tools .dsh-room-find-toggle{display:grid;place-items:center;flex:none;width:19px}
+      .dsh-persona-chat-message[data-find-current=true]>.dsh-persona-chat-bubble{outline:2px solid var(--chat-brand-ink);outline-offset:2px}
+      @media(forced-colors:active){
+        .dsh-persona-chat ::highlight(dsh-persona-room-hit){color:HighlightText;background-color:Highlight}
+        .dsh-persona-chat-message[data-find-current=true]>.dsh-persona-chat-bubble{outline-color:Highlight}
+      }
+      .dsh-persona-work-draft [data-work-draft-target]>span{display:block;color:var(--chat-text);font-weight:600}
+      .dsh-persona-work-draft [data-other-target]{display:block;font-weight:500;color:var(--chat-text);border-inline-start:3px solid var(--chat-brand);padding-inline-start:6px;margin:3px 0}
+      .dsh-chat-work-receipt{display:flex;align-items:center;gap:8px;padding:8px 10px;border:1px solid var(--chat-border);border-radius:9px;background:var(--chat-soft);font-size:12px}
+      .dsh-chat-work-receipt>div{flex:1;min-width:0}
+      .dsh-chat-work-receipt bdi{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+      .dsh-chat-work-receipt span{font-size:11px;color:var(--chat-muted)}
+      .dsh-persona-chat .dsh-chat-work-receipt button{flex:none;font-size:12px;padding:3px 7px}
+      .dsh-persona-context-notices{container:chat-updates/inline-size;flex:none;max-height:29%;overflow:auto;overscroll-behavior:contain;scroll-padding-top:36px;border-bottom:1px solid var(--chat-border);font-size:12px}
+      .dsh-persona-context-notices summary{position:sticky;top:0;z-index:1;cursor:pointer;padding:7px 14px;background:var(--chat-bg);line-height:20px}
+      .dsh-persona-context-notices[open] summary{box-shadow:0 1px var(--chat-border)}
+      .dsh-persona-context-notices summary:focus-visible{outline-offset:-3px!important}
+      .dsh-persona-context-notices summary span{margin-left:10px;color:var(--chat-muted)}
+      .dsh-persona-context-notices summary strong{margin-left:10px;padding:2px 7px;border-radius:6px;background:color-mix(in srgb,var(--chat-brand) 13%,var(--chat-bg));font-weight:600}
+      .dsh-persona-context-notices ul{margin:0;padding:0 14px;list-style:none}
+      .dsh-persona-context-notices li{padding:8px 0}
+      .dsh-persona-context-notices li+li{border-top:1px solid var(--chat-border)}
+      .dsh-chat-update-source,.dsh-chat-update-actions{display:flex;align-items:center;gap:6px}
+      .dsh-chat-update-source span{min-width:0;flex:1;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-weight:600}
+      .dsh-chat-update-source time{flex:none;white-space:nowrap;color:var(--chat-muted);font-variant-numeric:tabular-nums}
+      .dsh-chat-update-actions{margin-top:4px;flex-wrap:wrap}
+      .dsh-chat-update-actions strong{margin-right:auto;color:var(--chat-muted);font-weight:400}
+      .dsh-persona-context-notices li:is([data-kind="pending"],[data-kind="error"],[data-kind="blocked"],[data-kind="interrupted"]) strong{color:var(--chat-text);font-weight:600}
+      .dsh-persona-context-notices li[data-kind="pending"] strong:before{content:"";display:inline-block;width:6px;height:6px;background:var(--chat-brand);border-radius:50%;margin:0 6px 2px 0}
+      .dsh-persona-chat .dsh-chat-update-actions button{font-size:12px;padding:3px 8px;min-height:28px}
+      .dsh-persona-chat .dsh-chat-update-actions button:first-of-type{background:color-mix(in srgb,var(--chat-brand) 9%,var(--chat-bg));border-color:color-mix(in srgb,var(--chat-brand) 28%,var(--chat-border))}
+      @container chat-updates (max-width:335px){
+        .dsh-persona-context-notices summary,.dsh-persona-context-notices ul{padding-inline:10px}
+        .dsh-chat-update-actions{gap:4px}
+        .dsh-persona-chat .dsh-chat-update-actions button{padding-inline:5px}
+      }
       /* The room owns its controls; MarkdownText owns the controls inside a reply. */
       .dsh-persona-chat :not(:where(.dsh-persona-chat-body *)){box-sizing:border-box}
       .dsh-persona-chat :is(button,select,textarea):not(:where(.dsh-persona-chat-body *)){font:inherit;color:inherit}
@@ -1879,7 +2028,7 @@ const CLIENT_BUILD = 2026122205;
         .dsh-persona-chat-top[data-room=true] .dsh-persona-room-avatar-display{grid-column:1;grid-row:1/span 2}
         .dsh-persona-chat-top[data-room=true] :is(.dsh-persona-chat-room-heading,.dsh-persona-chat-actions){display:contents}
         .dsh-persona-chat-top[data-room=true] .dsh-persona-chat-room-title{grid-column:2;grid-row:1}
-        .dsh-persona-chat-top[data-room=true] .dsh-persona-chat-room-tools{grid-column:2;grid-row:2}
+        .dsh-persona-chat-top[data-room=true] .dsh-persona-chat-room-tools{grid-column:2/4;grid-row:2}
         .dsh-persona-chat-top[data-room=true] .dsh-persona-chat-actions button{padding:1px;min-height:24px;font-size:11px;grid-row:1}
         .dsh-persona-chat-top[data-room=true] .dsh-persona-chat-actions button:nth-child(-n+2){grid-row:2;min-height:20px;border:none;color:var(--chat-muted)}
         .dsh-persona-chat-actions button:nth-child(3){grid-column:3}.dsh-persona-chat-actions button:is(:nth-child(1),:nth-child(4)){grid-column:4}.dsh-persona-chat-actions button:is(:nth-child(2),:nth-child(5)){grid-column:5}
@@ -1888,8 +2037,15 @@ const CLIENT_BUILD = 2026122205;
       .dsh-persona-room-avatar{--room-avatar-letter:9px;position:relative;display:block;width:44px;height:44px;flex:none;isolation:isolate}.dsh-persona-room-avatar-tile{position:absolute;display:block;border:1px solid var(--chat-bg);border-radius:24%;background:var(--chat-bg);transform:translate(-50%,-50%) rotate(var(--tile-angle,0deg));transform-origin:center;box-shadow:0 1px 0 var(--chat-border),0 2px 4px #0002}.dsh-persona-room-avatar-tile::after{content:'';position:absolute;inset:0;border-radius:inherit;background:linear-gradient(135deg,#ffffff0c,transparent 55%);pointer-events:none}.dsh-persona-room-avatar[data-count='1']{--room-avatar-letter:12px}.dsh-persona-room-avatar[data-count='2']{--room-avatar-letter:10px}.dsh-persona-room-avatar-more{display:grid;place-items:center;color:var(--chat-muted);background:var(--chat-soft);font-size:var(--room-avatar-letter);line-height:1;font-weight:600}.dsh-persona-chat-empty>.dsh-persona-room-avatar{--room-avatar-letter:12px;width:64px;height:64px;margin-bottom:5px}.dsh-persona-chat-mentions{display:block;font-size:9px;line-height:1.4;opacity:.72;margin-bottom:3px;font-weight:400}
       .dsh-persona-chat-participants{min-width:0;flex:none;container:chat-participants / inline-size}
       .dsh-persona-chat-room-tools{container:chat-room-tools / inline-size;column-gap:clamp(3px,1.3cqi,8px);flex-wrap:nowrap}
+      @media(min-width:381px){
+        .dsh-persona-chat-top[data-room=true]{row-gap:1px;padding-block:7px}
+        .dsh-persona-chat-top[data-room=true] .dsh-persona-chat-room-heading{display:contents}
+        .dsh-persona-chat-top[data-room=true] .dsh-persona-room-avatar-display{grid-row:1/span 2}
+        .dsh-persona-chat-top[data-room=true] .dsh-persona-chat-room-title{grid-column:2;grid-row:1}
+        .dsh-persona-chat-top[data-room=true] .dsh-persona-chat-room-tools{grid-column:2/-1;grid-row:2}
+      }
       .dsh-persona-chat-source-short{display:none}
-      @container chat-room-tools (max-width:145px){.dsh-persona-chat-source-full{display:none}.dsh-persona-chat-source-short{display:inline}}
+      @container chat-room-tools (max-width:210px){.dsh-persona-chat-source-full{display:none}.dsh-persona-chat-source-short{display:inline}}
       @container chat-room-tools (max-width:180px){
         .dsh-persona-chat-room-tools button[aria-label='整理工作指令']{font-size:0}
         .dsh-persona-chat-room-tools button[aria-label='整理工作指令']::after{content:'指令';font-size:10px}
@@ -2102,53 +2258,150 @@ const CLIENT_BUILD = 2026122205;
           try {chatRuntime.open(sessionId,conversation);setError('');}catch(e){setError(e.message);}
         } }, '聊天室'));
     }
-    function useChatContext(sessionId,roomId,paused) {
-      const [value,setValue]=React.useState(()=>chatContextCache?.roomId===roomId?chatContextCache:undefined),[error,setError]=React.useState(''),[busy,setBusy]=React.useState(false);
-      const state=React.useRef({live:false,request:0,sequence:0,viewer:chatNonce(),abort:null,busy:false,value});
-      const accept=next=>{state.current.value=next;chatContextCache=next;setValue(next);};
-      const action=async(body,quiet=false)=>{
-        const own=state.current;if(!own.live||(own.busy&&!quiet))return;
-        const token=++own.request;if(!quiet){own.busy=token;setBusy(true);}own.abort?.abort();const abort=new AbortController();own.abort=abort;
-        try{
-          const response=await fetch(ROUTE+'/chat-context',{method:'POST',headers:{'content-type':'application/json'},signal:abort.signal,
-            body:JSON.stringify({...body,roomId,viewer:own.viewer,sequence:++own.sequence,revision:own.value?.revision})});
-          const next=await response.json();if(!own.live||token!==own.request)return;
-          if(!response.ok){if(next.state?.initialized)accept(next.state);throw Error(next.error);}
-          if(body.action!=='sessions')accept(next);setError('');return next;
-        }catch(e){if(own.live&&token===own.request&&!abort.signal.aborted)setError(e.message==='context-capacity'
-          ?'最多同时接入 6 个会话，请先移除不需要的来源。':e.message==='chat-context-changed'
-            ?'参考来源已在其他窗口更新，请核对当前列表后再操作。':'参考信息暂未更新，已有来源保留，可以重试。');}
-        finally{if(!quiet&&own.busy===token){own.busy=false;if(own.live)setBusy(false);}}
+    // A room owns one viewer, one request and one poll timer. Only reads and
+    // opens are supersedable. Let an explicit operation finish before sending
+    // hidden presence, then reopen on resume without replaying that operation.
+    function createChatContextClient(sessionId, roomId, render) {
+      const viewer = chatNonce(), route = ROUTE + '/chat-context';
+      let sequence = 0, visible = false, disposed = false;
+      let request, timer, value, error = '', notice = '';
+      const show = () => {
+        if (!disposed) render({ value, error, notice, busy: !!request && request.kind !== 'poll' });
       };
-      React.useEffect(()=>{
-        if(paused)return;
-        const own=state.current;own.live=true;own.busy=false;setBusy(false);let timer,active=true;
-        const loop=async()=>{
-          clearTimeout(timer);if(!own.live||document.visibilityState==='hidden')return;
-          if(!own.busy){
-            if(!own.value?.initialized)await action({action:'open',sessionId,visible:true},true);
-            else{
-              const token=++own.request;const abort=new AbortController();own.abort?.abort();own.abort=abort;
-              try{const r=await fetch(ROUTE+'/chat-context?'+new URLSearchParams({...(roomId?{room:roomId}:{}),viewer:own.viewer,sequence:String(++own.sequence)}),{signal:abort.signal});
-                const next=await r.json();if(own.live&&token===own.request){if(r.ok){accept(next);setError('');}else if(r.status===409&&next.error==='context-not-open'){accept(undefined);setError('参考服务需要重新连接，正在重试。');}else{setError('参考信息暂未更新，已有来源保留。');}}}catch{if(own.live&&token===own.request&&!abort.signal.aborted)setError('参考信息暂未更新，已有来源保留。');}
+      const accept = next => {
+        value = next;
+        if (next || chatContextCache?.roomId === roomId) chatContextCache = next;
+      };
+      const post = (body, options) => fetch(route, {
+        method: 'POST', headers: { 'content-type': 'application/json' }, ...options,
+        body: JSON.stringify({ ...body, roomId, viewer, sequence: ++sequence, revision: value?.revision }),
+      });
+      const release = () => {
+        void post({ action: 'presence', visible: false }, { keepalive: true }).catch(() => {});
+      };
+      function retireRead() {
+        clearTimeout(timer);
+        if (request && request.kind !== 'action') {
+          request.controller.abort();
+          request = undefined;
+        }
+      }
+      async function run(body) {
+        if (!visible || disposed || request?.kind === 'action') return;
+        const kind = !body ? 'poll' : body.action === 'open' ? 'open' : 'action';
+        if (kind !== 'open' && (!value?.initialized || request?.kind === 'open')) return;
+        retireRead();
+        const own = request = { kind, controller: new AbortController() };
+        const signal = own.controller.signal;
+        const mutation = ['attach','detach','dismiss'].includes(body?.action);
+        if (kind !== 'poll') show();
+        let reconnect = false, missing = false;
+        // Bound the entire round trip, including reading the body. Some
+        // Desktop bridges can deliver a response long after an abort.
+        const read = async () => {
+          const response = body ? await post(body, { signal }) : await fetch(route + '?' + new URLSearchParams({
+            ...(roomId ? { room: roomId } : {}), viewer, sequence: String(++sequence),
+          }), { signal });
+          if (signal.aborted) throw Error();
+          return { response, next:await response.json() };
+        };
+        const deadline = setTimeout(() => own.controller.abort(), 12000);
+        let abort;
+        try {
+          const { response, next } = await Promise.race([read(),new Promise((_,reject) => {
+            abort = () => reject(Error('context-interrupted'));
+            signal.addEventListener('abort',abort,{once:true});
+            if (signal.aborted) abort();
+          })]);
+          if (request !== own || disposed) return;
+          if (mutation && response.status >= 500) throw Error();
+          if (mutation && response.status === 409 && next.error === 'context-not-open')
+            notice = '刚才的操作未生效，请核对参考来源或会话更新后重试。';
+          // A hide during a user operation invalidates the local snapshot.
+          // Keep its effect on the server, and read it back on the next open.
+          if (!visible || (kind === 'action' && !value)) return;
+          if (response.ok) {
+            if (body?.action !== 'sessions') accept(next);
+            error = '';
+            return next;
+          }
+          if (response.status === 409 && next.error === 'context-not-open') {
+            accept(undefined);
+            reconnect = kind !== 'open';
+            error = reconnect ? '参考服务需要重新连接，正在重试。' : '参考服务暂未连接，可以重试。';
+          } else if (response.status === 404 && next.error === 'chat-room-not-found') {
+            accept(undefined);
+            missing = true;
+            error = '找不到这个房间，请重新打开房间列表。';
+          } else {
+            if (next.state?.initialized && next.state.roomId === roomId) accept(next.state);
+            error = next.error === 'context-capacity' ? '最多同时接入 6 个会话，请先移除不需要的来源。'
+              : next.error === 'context-project-changed' ? '项目或会话归属已变化，请刷新参考后重新选择。'
+              : next.error === 'chat-context-changed' ? '参考来源已在其他窗口更新，请核对当前列表后再操作。'
+                : '参考信息暂未更新，已有来源保留，可以重试。';
+          }
+        } catch {
+          if (request !== own || disposed) return;
+          if (mutation) {
+            // The Host may have applied it already. Read back the selection
+            // once, never retry the write or keep using a stale revision.
+            accept(undefined);
+            notice = '未收到上次操作的确认，请核对当前参考来源或会话更新。';
+            reconnect = true;
+          } else error = signal.aborted ? '读取参考超时，请重试。' : '参考信息暂未更新，可以重试。';
+        } finally {
+          clearTimeout(deadline);
+          signal.removeEventListener('abort',abort);
+          if (request === own) {
+            request = undefined;
+            if (!visible) release();
+            else if (reconnect || (!missing && kind === 'action' && !value)) void open();
+            else {
+              show();
+              if (!missing) timer = setTimeout(() => value?.initialized ? void run() : void open(), 15000);
             }
           }
-          if(active&&document.visibilityState!=='hidden')timer=setTimeout(loop,15000);
-        };
-        const presence=()=>{
-          clearTimeout(timer);own.abort?.abort();
-          if(document.visibilityState==='hidden')void fetch(ROUTE+'/chat-context',{method:'POST',headers:{'content-type':'application/json'},
-            body:JSON.stringify({action:'presence',roomId,viewer:own.viewer,sequence:++own.sequence,visible:false})}).catch(()=>{});
-          else void action({action:'open',sessionId,visible:true},true).then(()=>{if(active)timer=setTimeout(loop,15000);});
-        };
-        void action({action:'open',sessionId,visible:document.visibilityState!=='hidden'},true).then(()=>{if(active&&document.visibilityState!=='hidden')timer=setTimeout(loop,15000);});
-        document.addEventListener('visibilitychange',presence);
-        return()=>{active=false;own.live=false;own.request++;own.abort?.abort();clearTimeout(timer);document.removeEventListener('visibilitychange',presence);
-          if(chatContextCache?.roomId===roomId)chatContextCache=undefined;
-          void fetch(ROUTE+'/chat-context',{method:'POST',headers:{'content-type':'application/json'},keepalive:true,
-            body:JSON.stringify({action:'presence',roomId,viewer:own.viewer,sequence:++own.sequence,visible:false})}).catch(()=>{});};
-      },[paused]);
-      return{value,error,busy,action};
+        }
+      }
+      const open = () => run({ action: 'open', sessionId, visible: true });
+      function setVisible(next) {
+        if ((disposed && next) || visible === next) return;
+        visible = next;
+        retireRead();
+        if (!visible) {
+          accept(undefined);
+          error = '';
+          show();
+          if (!request) release();
+        } else if (!request) void open();
+      }
+      return {
+        setVisible,
+        action(body) { notice = ''; return run(body); },
+        clearNotice() { notice = ''; show(); },
+        dispose() {
+          disposed = true;
+          setVisible(false);
+        },
+      };
+    }
+
+    function useChatContext(sessionId, roomId, paused) {
+      const [view, setView] = React.useState({ busy: true, error: '' });
+      const client = React.useRef();
+      // The foreground session can change while the same room remains open.
+      // Do not let navigation implicitly replace the room's reference set.
+      useLayoutEffect(() => {
+        const current = client.current = createChatContextClient(sessionId, roomId, setView);
+        return () => { client.current = undefined; current.dispose(); };
+      }, [roomId]);
+      useLayoutEffect(() => {
+        const sync = () => client.current?.setVisible(!paused && document.visibilityState !== 'hidden');
+        sync();
+        document.addEventListener('visibilitychange', sync);
+        return () => document.removeEventListener('visibilitychange', sync);
+      }, [paused, roomId]);
+      return { ...view, action: body => client.current?.action(body), clearNotice: () => client.current?.clearNotice() };
     }
     const CHAT_ROUND_SEATS=32;
     const CHAT_SILENT_RECEIPTS=8;
@@ -2240,6 +2493,1527 @@ const CLIENT_BUILD = 2026122205;
       },[personaId,attempt,instance,roomId]);
       return {frame,connected};
     }
+    const chatEndLabels = new Map([
+      ['report', '本轮结束'], ['aborted', '本轮已中止'], ['blocked', '运行受阻'],
+      ['error', '运行异常'], ['max-tokens', '触及输出上限'], ['interrupted', '运行中断'],
+      ['forked', '本轮在分支处截断'],
+    ]);
+    const chatPendingLabels = new Map([
+      ['approval', '等待授权'], ['question', '等待回答'], ['plan-review', '等待审阅计划'],
+    ]);
+
+    // A live indicator, independent of historical notices. Look up only the
+    // room's selected IDs, without retaining a request, question or plan.
+    function useChatPending(sources) {
+      useReaderUpdates();
+      const service = sessionStatus;
+      const selection = JSON.stringify(sources.map(s => s.sessionId));
+      const [pending, setPending] = React.useState(null);
+      useLayoutEffect(() => {
+        const ids = JSON.parse(selection);
+        setPending(null);
+        if (!ids.length || !service) return;
+        let unsubscribe;
+        const read = () => {
+          if (!unsubscribe || document.visibilityState === 'hidden') return;
+          try {
+            const statuses = service.getSnapshot();
+            const kinds = new Map();
+            for (const id of ids) {
+              const request = statuses.get(id)?.pendingInteraction;
+              if (request?.sessionId === id && chatPendingLabels.has(request.kind)) kinds.set(id, request.kind);
+            }
+            setPending(old => old?.service === service && old.kinds.size === kinds.size
+              && ids.every(id => old.kinds.get(id) === kinds.get(id)) ? old : { service, kinds });
+          } catch { setPending(null); }
+        };
+        const stop = () => {
+          const release = unsubscribe;
+          unsubscribe = undefined;
+          try { release?.(); } catch { /* Optional service may be gone. */ }
+        };
+        const sync = () => {
+          stop();
+          setPending(null);
+          if (document.visibilityState === 'hidden') return;
+          try {
+            const release = service?.subscribe?.(read);
+            if (typeof release !== 'function') return;
+            unsubscribe = release;
+            read();
+          } catch { /* Older hosts still show the event history. */ }
+        };
+        sync();
+        document.addEventListener('visibilitychange', sync);
+        return () => { stop(); document.removeEventListener('visibilitychange', sync); };
+      }, [service, selection]);
+      return pending?.service === service ? pending?.kinds : null;
+    }
+
+    function OpenWorkSession({ sessionId, name, disabled, minimize }) {
+      const [opening, setOpening] = React.useState(false);
+      if (!usableSessionId(sessionId)) return null;
+      const open = async event => {
+        const button = event.currentTarget, revision = chatRuntime.revision;
+        const current = () => button.isConnected && !button.closest('details:not([open])')
+          && chatRuntime.opened && revision === chatRuntime.revision;
+        setOpening(true);
+        const accepted = await openWorkSession(sessionId, current);
+        if (button.isConnected) setOpening(false);
+        if (accepted && current()) minimize({ preserveWorkFocus: true });
+      };
+      return h('button', { type: 'button', disabled: disabled || opening, onClick: open, 'aria-description': name || undefined,
+        title: '收起聊天室，在 DSH 中打开此会话，保留当前参考范围' }, opening ? '打开中…' : '打开会话');
+    }
+
+    function WorkFillReceipt({ fill, receiptRef, minimize, disabled }) {
+      const time = chatMessageTime(fill.at);
+      return h('div', { className: 'dsh-chat-work-receipt', ref: receiptRef },
+        h('div', { role: 'status' },
+          h('strong', null, '上次填入 · ', time ? h('time', { dateTime: time.dateTime, title: time.title }, time.label) : null),
+          h('bdi', { title: fill.title }, fill.title),
+          h('span', null, '发送情况请在工作会话中核对。')),
+        h(OpenWorkSession, { sessionId: fill.sessionId, name: fill.title, minimize, disabled }));
+    }
+
+    function ChatRelatedSessions({ context, busy, action, minimize, detailsRef, input }) {
+      const sources = (context.sources ?? []).filter(source => usableSessionId(source?.sessionId));
+      const kinds = useChatPending(sources);
+      const waiting = sources.flatMap(source => {
+        const label = chatPendingLabels.get(kinds?.get(source.sessionId));
+        return label ? [{ sessionId: source.sessionId, name: source.name, label }] : [];
+      });
+      const updates = (context.notices ?? []).filter(n => !n.read).reverse();
+      const present = !!(waiting.length || updates.length);
+      const returnFocus = React.useRef(null);
+      useLayoutEffect(() => {
+        const previous = returnFocus.current;
+        if (!previous) return;
+        // Watch the committed panel, not the waiting list captured before a
+        // request. Do not steal focus if the user moved away while it ran.
+        if (!present && !previous.isConnected && document.activeElement === document.body)
+          input.current?.focus({ preventScroll: true });
+        if (!busy || !present || document.activeElement !== previous) returnFocus.current = null;
+      }, [busy, present]);
+      if (!present) return null;
+      const names = new Map(sources.map(s => [s.sessionId, s.name]));
+      const update = body => {
+        const heading = detailsRef.current?.querySelector('summary');
+        heading?.focus({ preventScroll: true });
+        returnFocus.current = heading;
+        void action(body);
+      };
+      const row = (item, live) => {
+        const parent = !live && !item.attached && names.get(item.relatedTo);
+        const label = live ? item.label : chatEndLabels.get(item.kind) ?? '结束原因未知';
+        const name = parent ? item.name + ' · 来自 ' + parent : item.name;
+        const time = !live && chatMessageTime(item.at);
+        return h('li', { key: live ? 'wait:' + item.sessionId : 'end:' + item.id,
+          'data-kind': live ? 'pending' : item.kind, 'aria-label': name + ' · ' + label },
+          h('div', { className: 'dsh-chat-update-source' }, h('span', { title: name }, name),
+            time ? h('time', { dateTime: time.dateTime, title: time.title }, time.label) : null),
+          h('div', { className: 'dsh-chat-update-actions' }, h('strong', null, label),
+            h(OpenWorkSession, { sessionId: item.sessionId, name, disabled: busy, minimize }),
+            !live && !item.attached ? h('button', { type: 'button', disabled: busy,
+              title: '将此会话加入当前房间，后续回复可参考其工作片段',
+              onClick: () => update({ action: 'attach', sessionId: item.sessionId }) }, '接入参考') : null,
+            !live ? h('button', { type: 'button', disabled: busy,
+              title: '仅将这条聊天室更新标为已读', onClick: () => update({ action: 'dismiss', noticeId: item.id }) }, '已读') : null));
+      };
+      return h('details', { className: 'dsh-persona-context-notices', ref: detailsRef },
+        h('summary', null, '相关会话',
+          waiting.length ? h('strong', null, '待处理 ' + waiting.length) : null,
+          updates.length ? h('span', null, '未读更新 ' + updates.length) : null),
+        h('ul', { 'aria-label': '相关会话动态' }, ...waiting.map(n => row(n, true)), ...updates.map(n => row(n, false))));
+    }
+    // Generated by scripts/vendor-room-search.mjs. Caches live only for the active search.
+    /*
+    @deepseek-ai/dsh-util-text-search@0.4.0-rc.1
+MIT License
+
+Copyright (c) 2026 DeepSeek
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+fuzzysort@4.0.2
+MIT License
+
+Copyright (c) 2018 Stephen Kamenar
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+    */
+    function createRoomTextSearch() {
+      var library = (() => {
+        var __defProp = Object.defineProperty;
+        var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
+        var __getOwnPropNames = Object.getOwnPropertyNames;
+        var __hasOwnProp = Object.prototype.hasOwnProperty;
+        var __export = (target, all) => {
+          for (var name in all)
+            __defProp(target, name, { get: all[name], enumerable: true });
+        };
+        var __copyProps = (to, from, except, desc) => {
+          if (from && typeof from === "object" || typeof from === "function") {
+            for (let key of __getOwnPropNames(from))
+              if (!__hasOwnProp.call(to, key) && key !== except)
+                __defProp(to, key, { get: () => from[key], enumerable: !(desc = __getOwnPropDesc(from, key)) || desc.enumerable });
+          }
+          return to;
+        };
+        var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: true }), mod);
+
+        // text-search.js
+        var text_search_exports = {};
+        __export(text_search_exports, {
+          TextSearchIndex: () => TextSearchIndex,
+          cleanup: () => cleanup,
+          foldText: () => foldText,
+          localizedValues: () => localizedValues
+        });
+
+        // node_modules/fuzzysort/fuzzysort.js
+        function single(search, target) {
+          if (!search || !target) return null;
+          let query = getQuery(search);
+          if (!isPrepared(target)) target = getPrepared(target);
+          if ((query.bitflags & target._bitflags) !== query.bitflags) return null;
+          let result = !query.hasSpace && query.lowerCodes.length === 2 ? algorithm2(query, target) : algorithm(query, target);
+          return result && materialize(result);
+        }
+        function highlight(result, open = "<b>", close = "</b>", threshold = 0.5) {
+          let callback = typeof open === "function" ? open : null;
+          let target = result.target;
+          if (result._bestKeyScore !== void 0 && normalizeScore(result._score) < normalizeScore(result._bestKeyScore) * threshold) return callback ? [target] : target;
+          let raw = result._indexes;
+          let indexes = raw === void 0 ? result.indexes : raw.slice(0, raw.len ?? raw.length).sort((a, b) => a - b);
+          if (!indexes.length) return callback ? [target] : target;
+          let output = callback ? [] : "";
+          let lastIndex = 0;
+          let matchI = 0;
+          for (let i = 0; i < indexes.length; ) {
+            let start = indexes[i++];
+            let end = start + 1;
+            while (indexes[i] === end) {
+              i++;
+              end++;
+            }
+            let before = target.slice(lastIndex, start);
+            let match = target.slice(start, end);
+            if (callback) output.push(before, callback(match, matchI++));
+            else output += before + open + match + close;
+            lastIndex = end;
+          }
+          if (callback) output.push(target.slice(lastIndex));
+          else output += target.slice(lastIndex);
+          return output;
+        }
+        function prepare(target) {
+          return prepTarget(target);
+        }
+        function cleanup() {
+          targetCache.clear();
+          searchCache.clear();
+          heap.clear();
+          simpleMatch = [];
+          strictMatch = [];
+          seen = [];
+          seenAt = [];
+          changes = [];
+          partials = [];
+          spaceScores = [];
+          partIndexes = [];
+          winnerIndexes = [];
+          winnerScores = [];
+          winnerKeys = [];
+          keyTargets = [];
+          keyResults = [];
+          candidateBitOffsets = [];
+          seenGeneration = 0;
+        }
+        function algorithm2(search, target, beginnings = null, start = 0, end = 0, cutoff = -INF) {
+          let targetCodes = target._targetLowerCodes;
+          let targetLen = targetCodes.length;
+          let firstCode = search.lowerCodes[0];
+          let secondCode = search.lowerCodes[1];
+          let first = 0;
+          while (targetCodes[first] !== firstCode) if (++first >= targetLen) return null;
+          let second = first + 1;
+          while (targetCodes[second] !== secondCode) if (++second >= targetLen) return null;
+          if (cutoff !== -INF && scoreCeiling(2, targetLen) <= cutoff) return prunedMatch;
+          if (beginnings === null) {
+            beginnings = target._beginnings;
+            if (beginnings === null) target._beginnings = beginnings = makeBeginnings(target);
+            end = beginnings.length;
+          }
+          let substringI = target._targetLower.indexOf(search._lower, first);
+          let substring = substringI !== -1;
+          let low = lowerBound(beginnings, start, end, substringI);
+          let substringStart = substring && low < end && beginnings[low] === substringI;
+          let strict = substringStart && substringI === first;
+          if (!strict) {
+            let firstBeginning = start;
+            while (firstBeginning < end && beginnings[firstBeginning] < first) firstBeginning++;
+            for (let backtracks = 0; firstBeginning < end; ) {
+              let strictFirst = beginnings[firstBeginning];
+              if (targetCodes[strictFirst] !== firstCode) {
+                firstBeginning++;
+                continue;
+              }
+              let consecutive = strictFirst + 1;
+              if (targetCodes[consecutive] === secondCode) {
+                first = strictFirst;
+                second = consecutive;
+                strict = true;
+                break;
+              }
+              let secondBeginning = firstBeginning + 1;
+              while (secondBeginning < end && beginnings[secondBeginning] <= consecutive) secondBeginning++;
+              while (secondBeginning < end && targetCodes[beginnings[secondBeginning]] !== secondCode) secondBeginning++;
+              if (secondBeginning < end) {
+                first = strictFirst;
+                second = beginnings[secondBeginning];
+                strict = true;
+                break;
+              }
+              if (++backtracks > 200) break;
+              firstBeginning++;
+            }
+          }
+          if (substring && !substringStart) {
+            while (low < end && beginnings[low] <= substringI) low++;
+            for (; low < end; low++) {
+              let index = beginnings[low];
+              if (targetCodes[index] === firstCode && targetCodes[index + 1] === secondCode) {
+                substringI = index;
+                substringStart = true;
+                break;
+              }
+            }
+          }
+          if (substring && (!strict || substringStart)) {
+            first = substringI;
+            second = substringI + 1;
+          }
+          let resultScore = second - first === 1 ? 0 : first - second * 2 - 11;
+          if (first) resultScore -= first * first * 0.2;
+          if (!strict) resultScore *= 1e3;
+          else if (end - start > 24) resultScore *= (end - start - 24) * 10;
+          let lengthPenalty = (targetLen - 2) / 2;
+          resultScore -= lengthPenalty;
+          if (substring) resultScore /= 5;
+          if (substringStart) resultScore /= 5;
+          resultScore -= lengthPenalty;
+          let substringEnd = substring && second === first + 1 && (second + 1 === targetLen || isBeginning(beginnings, start, end, second + 1));
+          target._score = substringEnd ? resultScore + Math.min(4, -resultScore / 2) : resultScore;
+          target._indexes[0] = first;
+          target._indexes[1] = second;
+          target._indexes.len = 2;
+          return target;
+        }
+        function algorithm(search, target, spaces = false, partial = false, changed = false, singleMatch = true, beginnings = null, start = 0, end = 0, cutoff = -INF) {
+          if (!spaces && search.hasSpace) return algorithmSpaces(search, target, partial);
+          let searchCodes = search.lowerCodes;
+          let targetCodes = target._targetLowerCodes;
+          let searchLen = searchCodes.length;
+          let targetLen = targetCodes.length;
+          let searchCode = searchCodes[0];
+          let searchI = 0;
+          let targetI = 0;
+          for (; ; ) {
+            if (searchCode === targetCodes[targetI]) {
+              simpleMatch[searchI] = targetI;
+              if (++searchI === searchLen) break;
+              searchCode = searchCodes[searchI];
+            }
+            if (++targetI >= targetLen) return null;
+          }
+          if (cutoff !== -INF && searchLen > 1 && scoreCeiling(searchLen, targetLen) <= cutoff) return prunedMatch;
+          if (searchLen === 1 && !changed && singleMatch) {
+            let matchI;
+            let strict2;
+            if (target._singleMatchCode === searchCode) {
+              matchI = target._singleMatchIndex;
+              strict2 = target._singleMatchStrict;
+            } else if (target._nextBeginningIndexes !== null) {
+              let next2 = target._nextBeginningIndexes;
+              targetI = simpleMatch[0] === 0 ? 0 : next2[simpleMatch[0] - 1];
+              while (targetI < targetLen && searchCode !== targetCodes[targetI]) targetI = next2[targetI];
+              strict2 = targetI < targetLen;
+              matchI = strict2 ? targetI : simpleMatch[0];
+            } else {
+              prepareSingleMatch(target, searchCode, simpleMatch[0]);
+              matchI = target._singleMatchIndex;
+              strict2 = target._singleMatchStrict;
+            }
+            let resultScore = matchI === 0 ? 0 : -matchI * matchI * 0.2;
+            if (!strict2) resultScore *= 1e3;
+            else if (target._beginningsLen > 24) resultScore *= (target._beginningsLen - 24) * 10;
+            target._score = resultScore - (targetLen - 1);
+            target._indexes[0] = matchI;
+            target._indexes.len = 1;
+            return target;
+          }
+          searchI = 0;
+          let strict = false;
+          let strictLen = 0;
+          let next = target._nextBeginningIndexes;
+          if (beginnings === null && next === null) next = target._nextBeginningIndexes = makeNextBeginnings(target);
+          let beginningLen = beginnings === null ? changed ? 0 : target._beginningsLen : end - start;
+          if (!beginningLen) {
+            beginningLen = 1;
+            for (let i = next[0]; i < targetLen; i = next[i]) beginningLen++;
+            if (!changed) target._beginningsLen = beginningLen;
+          }
+          let substringI = searchLen <= 1 ? -1 : target._targetLower.indexOf(search._lower, simpleMatch[0]);
+          let isSubstring = substringI !== -1;
+          let substringStart = isSubstring && (substringI === 0 || (beginnings ? isBeginning(beginnings, start, end, substringI) : next[substringI - 1] === substringI));
+          if (substringStart && substringI === simpleMatch[0]) strict = true;
+          else {
+            targetI = simpleMatch[0] === 0 ? 0 : beginnings ? nextBeginning(beginnings, start, end, simpleMatch[0] - 1, targetLen) : next[simpleMatch[0] - 1];
+            let backtracks = 0;
+            if (targetI !== targetLen) for (; ; ) {
+              if (targetI >= targetLen) {
+                if (searchI <= 0 || ++backtracks > 200) break;
+                searchI--;
+                let previous = strictMatch[--strictLen];
+                targetI = beginnings ? nextBeginning(beginnings, start, end, previous, targetLen) : next[previous];
+              } else if (searchCodes[searchI] === targetCodes[targetI]) {
+                strictMatch[strictLen++] = targetI;
+                if (++searchI === searchLen) {
+                  strict = true;
+                  break;
+                }
+                targetI++;
+              } else targetI = beginnings ? nextBeginning(beginnings, start, end, targetI, targetLen) : next[targetI];
+            }
+          }
+          if (isSubstring && !substringStart) {
+            if (beginnings) {
+              for (let b = start; b < end; b++) {
+                let i = beginnings[b];
+                if (i <= substringI) continue;
+                let s = 0;
+                for (; s < searchLen && searchCodes[s] === targetCodes[i + s]; s++) ;
+                if (s === searchLen) {
+                  substringI = i;
+                  substringStart = true;
+                  break;
+                }
+              }
+            } else for (let i = 0; i < next.length; i = next[i]) {
+              if (i <= substringI) continue;
+              let s = 0;
+              for (; s < searchLen && searchCodes[s] === targetCodes[i + s]; s++) ;
+              if (s === searchLen) {
+                substringI = i;
+                substringStart = true;
+                break;
+              }
+            }
+          }
+          let matches;
+          if (!strict) {
+            if (isSubstring) for (let i = 0; i < searchLen; i++) simpleMatch[i] = substringI + i;
+            matches = simpleMatch;
+          } else if (substringStart) {
+            for (let i = 0; i < searchLen; i++) simpleMatch[i] = substringI + i;
+            matches = simpleMatch;
+          } else matches = strictMatch;
+          let matchEnd = matches[searchLen - 1] + 1;
+          let substringEnd = isSubstring && matchEnd - matches[0] === searchLen && (matchEnd === targetLen || (beginnings ? isBeginning(beginnings, start, end, matchEnd) : next[matchEnd - 1] === matchEnd));
+          target._score = calculateScore(matches, searchLen, targetLen, strict, beginningLen, isSubstring, substringStart, substringEnd);
+          for (let i = 0; i < searchLen; i++) target._indexes[i] = matches[i];
+          target._indexes.len = searchLen;
+          return target;
+        }
+        function appendIndexes(indexes, additions) {
+          let length = indexes.len;
+          outer: for (let i = 0; i < additions.length; i++) {
+            let index = additions[i];
+            for (let j = 0; j < length; j++) if (indexes[j] === index) continue outer;
+            indexes[length++] = index;
+          }
+          indexes.len = length;
+        }
+        function calculateScore(matches, searchLen, targetLen, strict, beginningLen, substring, substringStart, substringEnd) {
+          let score = 0;
+          let groups = 0;
+          for (let i = 1; i < searchLen; i++) if (matches[i] - matches[i - 1] !== 1) {
+            score -= matches[i];
+            groups++;
+          }
+          let unmatchedDistance = matches[searchLen - 1] - matches[0] - (searchLen - 1);
+          score -= (12 + unmatchedDistance) * groups;
+          if (matches[0] !== 0) score -= matches[0] * matches[0] * 0.2;
+          if (!strict) score *= 1e3;
+          else if (beginningLen > 24) score *= (beginningLen - 24) * 10;
+          let lengthPenalty = (targetLen - searchLen) / 2;
+          score -= lengthPenalty;
+          let substringBonus = 1 + searchLen * searchLen;
+          if (substring) score /= substringBonus;
+          if (substringStart) score /= substringBonus;
+          score -= lengthPenalty;
+          return substringEnd ? score + Math.min(4, -score / 2) : score;
+        }
+        function algorithmSpaces(search, target, partial) {
+          let seenLen = 0;
+          let generation = ++seenGeneration;
+          let score = 0;
+          let result = null;
+          let previousFirst = 0;
+          let searches = search.parts;
+          let changesLen = 0;
+          let matched = false;
+          for (let i = 0; i < searches.length; i++) {
+            partials[i] = -INF;
+            if (partial) (partIndexes[i] ||= []).length = 0;
+            result = algorithm(searches[i], target, false, false, changesLen !== 0, false);
+            if (result === null) {
+              if (partial) continue;
+              resetBeginnings(target, changesLen);
+              return null;
+            }
+            matched = true;
+            if (i < searches.length - 1) {
+              let indexes = result._indexes;
+              let consecutive = true;
+              for (let j = 0; j < indexes.len - 1; j++) if (indexes[j + 1] - indexes[j] !== 1) {
+                consecutive = false;
+                break;
+              }
+              if (consecutive) {
+                let beginning = indexes[indexes.len - 1] + 1;
+                let previous = target._nextBeginningIndexes[beginning - 1];
+                for (let j = beginning - 1; j >= 0 && target._nextBeginningIndexes[j] === previous; j--) {
+                  target._nextBeginningIndexes[j] = beginning;
+                  changes[changesLen * 2] = j;
+                  changes[changesLen * 2 + 1] = previous;
+                  changesLen++;
+                }
+              }
+            }
+            if (partial) {
+              let indexes = partIndexes[i];
+              indexes.length = result._indexes.len;
+              for (let j = 0; j < indexes.length; j++) indexes[j] = result._indexes[j];
+            }
+            let partScore = result._score / searches.length;
+            score += partScore;
+            partials[i] = partScore;
+            if (result._indexes[0] < previousFirst) score -= (previousFirst - result._indexes[0]) * 2;
+            previousFirst = result._indexes[0];
+            if (!partial) for (let j = 0; j < result._indexes.len; j++) {
+              let index = result._indexes[j];
+              if (seenAt[index] === generation) continue;
+              seenAt[index] = generation;
+              seen[seenLen++] = index;
+            }
+          }
+          if (partial && !matched) return null;
+          resetBeginnings(target, changesLen);
+          if (target._bitflags & SPACE_BIT) {
+            let spacedResult = algorithm(search, target, true);
+            if (spacedResult !== null && spacedResult._score > score) {
+              if (partial) {
+                let searchFrom = 0;
+                for (let i = 0; i < searches.length; i++) {
+                  partials[i] = spacedResult._score / searches.length;
+                  let part = searches[i]._lower;
+                  let searchI = search._lower.indexOf(part, searchFrom);
+                  let indexes = partIndexes[i];
+                  indexes.length = part.length;
+                  for (let j = 0; j < part.length; j++) indexes[j] = spacedResult._indexes[searchI + j];
+                  searchFrom = searchI + part.length;
+                }
+                if (spacedResult._score < GOOD_PART_SCORE) spacedResult._indexes.len = 0;
+              }
+              return spacedResult;
+            }
+          }
+          if (partial) {
+            result = target;
+            let targetLower = target._targetLower;
+            for (let i = 1; i < searches.length; i++) {
+              let previous = partIndexes[i - 1];
+              if (!previous.length || !partIndexes[i].length) continue;
+              let previousEnd = previous[previous.length - 1] + 1;
+              let at = previousEnd;
+              let code;
+              while ((code = targetLower.charCodeAt(at)) === 32 || code >= 9 && code <= 13) at++;
+              let part = searches[i]._lower;
+              if (!targetLower.startsWith(part, at)) continue;
+              for (let j = previousEnd; j < at; j++) previous.push(j);
+              let indexes = partIndexes[i];
+              indexes.length = part.length;
+              for (let j = 0; j < part.length; j++) indexes[j] = at + j;
+            }
+            result._indexes.len = 0;
+            for (let i = 0; i < searches.length; i++) if (partials[i] * searches.length >= GOOD_PART_SCORE) {
+              appendIndexes(result._indexes, partIndexes[i]);
+            }
+          } else {
+            for (let i = 0; i < seenLen; i++) result._indexes[i] = seen[i];
+            result._indexes.len = seenLen;
+          }
+          result._score = score;
+          return result;
+        }
+        function resetBeginnings(target, changesLen) {
+          for (let i = changesLen - 1; i >= 0; i--) {
+            target._nextBeginningIndexes[changes[i * 2]] = changes[i * 2 + 1];
+          }
+        }
+        function prepTarget(target) {
+          if (isPrepared(target)) target = target.target;
+          else if (typeof target === "number") target = "" + target;
+          else if (typeof target !== "string") target = "";
+          let info = lowerInfo(target);
+          return newResult(target, -INF, null, info._lower, info.lowerCodes, info.bitflags);
+        }
+        function prepQuery(search) {
+          if (typeof search === "number") search = "" + search;
+          else if (typeof search !== "string") search = "";
+          search = remapChars(search).trim();
+          let info = lowerInfoRemapped(search);
+          info.bitflags &= ~SPACE_BIT;
+          info.parts = info.hasSpace ? [...new Set(info._lower.split(/\s+/))].map(prepQuery) : [];
+          return info;
+        }
+        function getPrepared(target) {
+          if (target.length > 999) return prepTarget(target);
+          let prepared = targetCache.get(target);
+          if (prepared === void 0) targetCache.set(target, prepared = prepTarget(target));
+          return prepared;
+        }
+        function getQuery(search) {
+          if (search.length > 999) return prepQuery(search);
+          let prepared = searchCache.get(search);
+          if (prepared === void 0) {
+            if (searchCache.size >= 512) searchCache.clear();
+            searchCache.set(search, prepared = prepQuery(search));
+          }
+          return prepared;
+        }
+        function scanBeginnings(prepared, visit) {
+          let target = remapChars(prepared.target);
+          let wasUpper = false;
+          let wasAlnum = false;
+          let count = 0;
+          for (let i = 0; i < target.length; i++) {
+            let code = target.charCodeAt(i);
+            let upper = code >= 65 && code <= 90;
+            let alnum = upper || code >= 97 && code <= 122 || code >= 48 && code <= 57;
+            let beginning = upper && !wasUpper || !wasAlnum || !alnum;
+            wasUpper = upper;
+            wasAlnum = alnum;
+            if (beginning) {
+              count++;
+              visit(i);
+            }
+          }
+          prepared._beginningsLen = count;
+        }
+        function prepareSingleMatch(prepared, searchCode, fallbackIndex) {
+          let matchI = fallbackIndex;
+          let strict = false;
+          scanBeginnings(prepared, (i) => {
+            if (!strict && searchCode === prepared._targetLowerCodes[i]) {
+              matchI = i;
+              strict = true;
+            }
+          });
+          prepared._singleMatchCode = searchCode;
+          prepared._singleMatchIndex = matchI;
+          prepared._singleMatchStrict = strict;
+        }
+        function makeBeginnings(prepared) {
+          let beginnings = [];
+          scanBeginnings(prepared, (i) => beginnings.push(i));
+          return beginnings;
+        }
+        function makeNextBeginnings(prepared) {
+          let next = [];
+          let fill = 0;
+          scanBeginnings(prepared, (i) => {
+            for (; fill < i; fill++) next[fill] = i;
+          });
+          for (; fill < prepared.target.length; fill++) next[fill] = prepared.target.length;
+          return next;
+        }
+        function remapCharacter(char) {
+          let remapped = remappings[char];
+          if (remapped !== void 0) return remapped;
+          if (char.charCodeAt(0) < 128) return char;
+          remapped = char.normalize("NFKD").replace(/[\u0300-\u036f]/g, "");
+          return remapped.length === 1 ? remapped : char;
+        }
+        function remapChars(value) {
+          if (customAsciiRemappings) return value.replace(/[\s\S]/g, remapCharacter);
+          return /[^\x00-\x7F]|[\\"`]/.test(value) ? value.replace(/[^\x00-\x7F]|[\\"`]/g, remapCharacter) : value;
+        }
+        function lowerInfo(value) {
+          return lowerInfoRemapped(remapChars(value));
+        }
+        function lowerInfoRemapped(value) {
+          let lower = value.toLowerCase();
+          let lowerCodes = [];
+          let bitflags = 0;
+          let hasSpace = false;
+          for (let i = 0; i < lower.length; i++) {
+            let code = lowerCodes[i] = lower.charCodeAt(i);
+            if (code === 32) {
+              hasSpace = true;
+              bitflags |= SPACE_BIT;
+              continue;
+            }
+            let bit = code >= 97 && code <= 122 ? code - 97 : code >= 48 && code <= 57 ? 26 : code <= 127 ? 30 : 31;
+            bitflags |= 1 << bit;
+          }
+          return { lowerCodes, bitflags, hasSpace, _lower: lower };
+        }
+        var Result = class {
+          get ["indexes"]() {
+            return this._indexes.slice(0, this._indexes.len).sort((a, b) => a - b);
+          }
+          set ["indexes"](value) {
+            this._indexes = value;
+          }
+          ["highlight"](open, close, threshold) {
+            return highlight(this, open, close, threshold);
+          }
+          get ["score"]() {
+            return normalizeScore(this._score);
+          }
+        };
+        function newResult(target, score = -INF, obj = null, lower = "", lowerCodes = null, bitflags = 0) {
+          let result = new Result();
+          result.target = target;
+          result.obj = obj;
+          result._score = score;
+          result._indexes = [];
+          result._targetLower = lower;
+          result._targetLowerCodes = lowerCodes;
+          result._nextBeginningIndexes = null;
+          result._beginnings = null;
+          result._beginningsLen = 0;
+          result._singleMatchCode = result._singleMatchIndex = -1;
+          result._singleMatchStrict = false;
+          result._bitflags = bitflags;
+          return result;
+        }
+        function materialize(prepared, obj = null) {
+          let result = new Result();
+          result.target = prepared.target;
+          result.obj = obj;
+          result._score = prepared._score;
+          result._indexes = prepared._indexes;
+          return result;
+        }
+        var normalizeScore = (value) => value === -INF ? 0 : value > 1 ? value : Math.E ** (((-value + 1) ** 0.04307 - 1) * -2);
+        var denormalizeScore = (value) => value === 0 ? -INF : value > 1 ? value : 1 - Math.pow(Math.log(value) / -2 + 1, 1 / 0.04307);
+        var GOOD_PART_SCORE = denormalizeScore(0.5);
+        var isPrepared = (value) => typeof value === "object" && typeof value?._bitflags === "number";
+        function scoreCeiling(searchLen, targetLen) {
+          let lengthPenalty = (targetLen - searchLen) / 2;
+          let bonus = 1 + searchLen * searchLen;
+          let score = -lengthPenalty - lengthPenalty / (bonus * bonus);
+          return score + Math.min(4, -score / 2);
+        }
+        function lowerBound(values, start, end, value) {
+          while (start < end) {
+            let middle = start + end >> 1;
+            if (values[middle] < value) start = middle + 1;
+            else end = middle;
+          }
+          return start;
+        }
+        function nextBeginning(indexes, start, end, index, targetLen) {
+          let next = lowerBound(indexes, start, end, index + 1);
+          return next < end ? indexes[next] : targetLen;
+        }
+        function isBeginning(indexes, start, end, index) {
+          let found = lowerBound(indexes, start, end, index);
+          return found < end && indexes[found] === index;
+        }
+        function createHeap() {
+          let items = [];
+          let length = 0;
+          function down() {
+            let index = 0;
+            let item = items[0];
+            for (let child = 1; child < length; child = 1 + index * 2) {
+              let right = child + 1;
+              index = right < length && items[right]._score < items[child]._score ? right : child;
+              items[index - 1 >> 1] = items[index];
+            }
+            for (let parent = index - 1 >> 1; index > 0 && item._score < items[parent]._score; parent = (index = parent) - 1 >> 1) {
+              items[index] = items[parent];
+            }
+            items[index] = item;
+          }
+          return {
+            add(item) {
+              let index = length++;
+              for (let parent = index - 1 >> 1; index > 0 && item._score < items[parent]._score; parent = (index = parent) - 1 >> 1) {
+                items[index] = items[parent];
+              }
+              items[index] = item;
+            },
+            poll() {
+              if (!length) return;
+              let root = items[0];
+              let last = items[--length];
+              items[length] = void 0;
+              if (length) {
+                items[0] = last;
+                down();
+              }
+              return root;
+            },
+            peek() {
+              return length ? items[0] : void 0;
+            },
+            replaceTop(item) {
+              items[0] = item;
+              down();
+            },
+            clear() {
+              items.length = length = 0;
+            }
+          };
+        }
+        var INF = Infinity;
+        var SPACE_BIT = 1 << 27;
+        var noResults = [];
+        noResults.total = 0;
+        var targetCache = /* @__PURE__ */ new Map();
+        var searchCache = /* @__PURE__ */ new Map();
+        var simpleMatch = [];
+        var strictMatch = [];
+        var seen = [];
+        var seenAt = [];
+        var changes = [];
+        var partials = [];
+        var spaceScores = [];
+        var partIndexes = [];
+        var winnerIndexes = [];
+        var winnerScores = [];
+        var winnerKeys = [];
+        var keyTargets = [];
+        var keyResults = [];
+        var candidateBitOffsets = [];
+        var seenGeneration = 0;
+        var remappings = {};
+        var remapFrom = '\\"`‘’‚‛“”„‟«»‹›‐–—−⁄∕…øØłŁđĐðÐıħĦŧŦ';
+        var remapTo = "/''''''''''''''----//.oOlLdDdDihHtT";
+        for (let i = 0; i < remapFrom.length; i++) remappings[remapFrom[i]] = remapTo[i];
+        var customAsciiRemappings = false;
+        var heap = createHeap();
+        var noTarget = prepTarget("");
+        var prunedMatch = {};
+
+        // text-search.js
+        var FUZZY_PREFIX = 4;
+        var FUZZY_SUBSTRING = 3;
+        var FUZZY_SUBSEQUENCE = 2;
+        var SUBSTRING = 1;
+        function localizedValues(text) {
+          if (text === void 0) return [];
+          return typeof text === "string" ? [text] : Object.values(text);
+        }
+        var WORD_CHAR = /[\p{L}\p{N}]/u;
+        var UPPER = /\p{Lu}/u;
+        var LOWER = /\p{Ll}/u;
+        var UNSPACED = /[\p{scx=Han}\p{scx=Hira}\p{scx=Kana}\p{scx=Hang}]/u;
+        function codePointAt(text, index) {
+          return String.fromCodePoint(text.codePointAt(index));
+        }
+        function codePointBefore(text, index) {
+          const low = text.charCodeAt(index - 1);
+          return codePointAt(text, low >= 56320 && low <= 57343 && index >= 2 ? index - 2 : index - 1);
+        }
+        function wordStart(text, index) {
+          if (index === 0) return true;
+          const char = codePointAt(text, index);
+          const previous = codePointBefore(text, index);
+          return !WORD_CHAR.test(previous) || UNSPACED.test(char) || UPPER.test(char) && LOWER.test(previous);
+        }
+        var PRINTABLE_ASCII = /^[\x20-\x7e]*$/;
+        var DIACRITIC = /[\u0300-\u036f]/gu;
+        var STROKED = {
+          "ø": "o",
+          "Ø": "O",
+          "ł": "l",
+          "Ł": "L",
+          "đ": "d",
+          "Đ": "D",
+          "ð": "d",
+          "Ð": "D",
+          "ı": "i",
+          "ħ": "h",
+          "Ħ": "H",
+          "ŧ": "t",
+          "Ŧ": "T"
+        };
+        var STROKED_CHAR = /[øØłŁđĐðÐıħĦŧŦ]/gu;
+        function strip(value) {
+          if (PRINTABLE_ASCII.test(value)) return value;
+          return value.normalize("NFKD").replace(DIACRITIC, "").normalize("NFKC").replace(STROKED_CHAR, (char) => STROKED[char]);
+        }
+        function foldText(value) {
+          return strip(value).toLowerCase();
+        }
+        function prepareKeys(keys, reuse, into) {
+          return {
+            fuzzy: (keys.fuzzy ?? []).flatMap((value) => {
+              if (value === void 0 || value === "") return [];
+              let name = into.fuzzy.get(value) ?? reuse?.fuzzy.get(value);
+              if (name === void 0) {
+                const stripped = strip(value);
+                name = {
+                  stripped,
+                  folded: stripped.toLowerCase(),
+                  starts: void 0,
+                  tails: /* @__PURE__ */ new Map()
+                };
+              }
+              into.fuzzy.set(value, name);
+              return [name];
+            }),
+            substring: (keys.substring ?? []).flatMap((value) => {
+              if (value === void 0 || value === "") return [];
+              const folded = into.substring.get(value) ?? reuse?.substring.get(value) ?? foldText(value);
+              into.substring.set(value, folded);
+              return [folded];
+            })
+          };
+        }
+        function build(items, keys, reuse) {
+          const preparations = {
+            fuzzy: /* @__PURE__ */ new Map(),
+            substring: /* @__PURE__ */ new Map()
+          };
+          return {
+            keys: items.map((item) => prepareKeys(keys(item), reuse, preparations)),
+            preparations
+          };
+        }
+        function inOrder(term, text) {
+          let at = 0;
+          for (const char of term) {
+            at = text.indexOf(char, at);
+            if (at === -1) return false;
+            at += char.length;
+          }
+          return true;
+        }
+        function fuzzyNameScore(term, name) {
+          if (!inOrder(term.folded, name.folded)) return void 0;
+          if (name.starts === void 0) {
+            const starts = [];
+            let index = 0;
+            for (const char of name.stripped) {
+              if (wordStart(name.stripped, index)) starts.push(index);
+              index += char.length;
+            }
+            name.starts = starts;
+          }
+          const first = codePointAt(term.stripped, 0).toLowerCase();
+          let best;
+          for (const start of name.starts) {
+            if (codePointAt(name.stripped, start).toLowerCase() !== first) continue;
+            let tail = name.tails.get(start);
+            if (tail === void 0) {
+              tail = prepare(name.stripped.slice(start));
+              name.tails.set(start, tail);
+            }
+            const result = single(term.stripped, tail);
+            if (result !== null && wordStart(name.stripped, start + result.indexes[0])) best = best === void 0 ? result.score : Math.max(best, result.score);
+          }
+          return best;
+        }
+        function termScore(term, keys) {
+          let best;
+          const take = (score) => {
+            best = best === void 0 ? score : Math.max(best, score);
+          };
+          for (const name of keys.fuzzy) {
+            const at = name.folded.indexOf(term.folded);
+            if (at === 0) take(FUZZY_PREFIX);
+            else if (at > 0) take(FUZZY_SUBSTRING);
+            else {
+              const score = fuzzyNameScore(term, name);
+              if (score !== void 0) take(FUZZY_SUBSEQUENCE + Math.min(score, 0.99));
+            }
+          }
+          for (const text of keys.substring) if (text.includes(term.folded)) take(SUBSTRING);
+          return best;
+        }
+        var TextSearchIndex = class TextSearchIndex2 {
+          #items;
+          #keys;
+          #preparations;
+          /**
+          * Prepare every key of every item.
+          * @param items - candidates in their display order, which ties keep.
+          * @param keys - the search text of one item, called once per item here.
+          */
+          constructor(items, keys) {
+            const built = build(items, keys, void 0);
+            this.#items = items;
+            this.#keys = built.keys;
+            this.#preparations = built.preparations;
+          }
+          /**
+          * Build the index of a changed list. Items added, removed, reordered, or
+          * changed are all expressed by the complete new list; a key string that this
+          * index already prepared is reused instead of prepared again, and strings no
+          * item uses any more are not carried over. This index stays valid.
+          * @param items - the complete new list in display order.
+          * @param keys - the search text of one item, called once per item here.
+          * @returns a new index over `items`.
+          */
+          update(items, keys) {
+            const next = new TextSearchIndex2([], keys);
+            const built = build(items, keys, this.#preparations);
+            next.#items = items;
+            next.#keys = built.keys;
+            next.#preparations = built.preparations;
+            return next;
+          }
+          /**
+          * Filter and rank the indexed items by a query.
+          * @param query - the user's search text.
+          * @returns the build list itself when the query is blank or holds only
+          * combining marks; otherwise the items matching every query term, best total
+          * score first and build order on ties.
+          */
+          search(query) {
+            const terms = query.trim().split(/\s+/u).map((term) => ({
+              stripped: strip(term),
+              folded: foldText(term)
+            })).filter((term) => term.folded !== "");
+            if (terms.length === 0) return this.#items;
+            const ranked = [];
+            this.#keys.forEach((itemKeys, index) => {
+              let score = 0;
+              for (const term of terms) {
+                const hit = termScore(term, itemKeys);
+                if (hit === void 0) return;
+                score += hit;
+              }
+              ranked.push({
+                index,
+                score
+              });
+            });
+            ranked.sort((left, right) => right.score - left.score || left.index - right.index);
+            return ranked.map((entry) => this.#items[entry.index]);
+          }
+        };
+        return __toCommonJS(text_search_exports);
+      })();
+      return library;
+    }
+    // The official matcher indexes rendered messages only for the lifetime of
+    // the open find bar. Keep its positions tied to the same DOM text we paint.
+    const roomMessageKeys = row => ({ fuzzy:row.user ? ['我','用户'] : [row.name], substring:[row.text] });
+    function findRoomMessages(index, term, foldText = createRoomTextSearch().foldText) {
+      // DSH returns the full catalog for an empty folded query.
+      if (!foldText(term).trim()) return [];
+      return [...index.search(term)].sort((a,b) => b.position - a.position);
+    }
+
+    const roomBodySelector = '[data-chat-find-body]';
+    const roomFindExcluded = 'button,[role="button"],[data-code-block-banner],[data-text-interaction-exclude],'
+      + 'input,textarea,select,svg,math,.katex-mathml,script,style,[hidden],[aria-hidden="true"]:not(.katex-html)';
+    function roomBodyText(body) {
+      const runs = [];
+      let text = '';
+      const boundary = () => { if (text && !text.endsWith('\n')) text += '\n'; };
+      function visit(node) {
+        if (node.nodeType === 3) {
+          if (!node.data) return;
+          runs.push({node,start:text.length});
+          text += node.data;
+          return;
+        }
+        if (node.nodeType !== 1) return;
+        if (node.matches(roomFindExcluded) || node.style.display==='none' || node.style.visibility==='hidden') return;
+        const block = node.matches('br,p,pre,div,li,td,th,tr,h1,h2,h3,h4,h5,h6,blockquote');
+        if (block) boundary();
+        for (const child of node.childNodes) visit(child);
+        if (block) boundary();
+      }
+      visit(body);
+      return {text,runs};
+    }
+    function visibleRoomMessages(root,cache) {
+      const rows = [];
+      for (const body of root.querySelectorAll(roomBodySelector)) {
+        const bubble = body.closest('.dsh-persona-chat-message');
+        if (!bubble || bubble.dataset.provisional==='true' || body.closest('[hidden]')) continue;
+        if (!cache.has(body)) cache.set(body,roomBodyText(body));
+        const content = cache.get(body);
+        if (!content.text.trim()) continue;
+        const user = bubble.dataset.user==='true';
+        rows.push({body,bubble,content,text:content.text,user,name:user?'我':bubble.dataset.chatSpeaker||'角色',position:rows.length});
+      }
+      return rows;
+    }
+    function roomBodiesChanged(records,cache) {
+      let changed = false;
+      const containsBody = node => node.nodeType===1 && (node.matches(roomBodySelector) || node.querySelector(roomBodySelector));
+      for (const record of records) {
+        const el = record.target.nodeType===1 ? record.target : record.target.parentElement;
+        if (!el) continue;
+        if (record.attributeName==='data-chat-find-body') {
+          cache.delete(el);
+          changed = true;
+          continue;
+        }
+        if (el.closest('[data-provisional="true"]') && record.attributeName!=='data-provisional') continue;
+        const body = el.closest(roomBodySelector);
+        if (body) {
+          if (record.type!=='attributes' && el.closest(roomFindExcluded)) continue;
+          cache.delete(body);
+          changed = true;
+        } else if (record.type==='attributes' ? containsBody(el)
+          : Array.from(record.addedNodes).some(containsBody) || Array.from(record.removedNodes).some(containsBody)) changed = true;
+      }
+      return changed;
+    }
+
+    // A folded match can be shorter (combining marks) or longer (ligatures)
+    // than the source. DOM Range offsets are UTF-16 positions in the original.
+    function roomMatchOffsets(text,folded,foldText) {
+      if (text.length===folded.length && !/\p{M}/u.test(text) && text.normalize('NFKC')===text) return (i,end)=>end?i+1:i;
+      const offsets = [];
+      const clusters = typeof Intl.Segmenter==='function'
+        ? new Intl.Segmenter(undefined,{granularity:'grapheme'}).segment(text)
+        : text.matchAll(/\P{M}\p{M}*|\p{M}+/gu);
+      for (const item of clusters) {
+        const raw = item.segment ?? item[0];
+        const span = {start:item.index,end:item.index+raw.length};
+        const length = foldText(raw).length;
+        for (let i=0;i<length;i++) offsets.push(span);
+      }
+      return (i,end)=>end?offsets[i]?.end:offsets[i]?.start;
+    }
+    function roomMessageRanges(row,term,library) {
+      const {foldText,TextSearchIndex} = library;
+      const speaker = new TextSearchIndex([row],r=>({fuzzy:roomMessageKeys(r).fuzzy}));
+      const words = new Set(term.split(/\s+/u).filter(word=>!speaker.search(word).length).map(foldText).filter(Boolean));
+      if (!words.size) return [];
+      const {text,runs} = row.content;
+      const folded = foldText(text), offset = roomMatchOffsets(text,folded,foldText);
+      const matches = [];
+      for (const word of words) {
+        let start = folded.indexOf(word);
+        for (let n=0;start!==-1 && n<64;n++) {
+          matches.push({start:offset(start,false),end:offset(start+word.length-1,true)});
+          start = folded.indexOf(word,start+word.length);
+        }
+      }
+      const ranges = [];
+      let pos = 0, lastEnd = -1;
+      for (const {start,end} of matches.sort((a,b)=>a.start-b.start || b.end-a.end)) {
+        if (end<=lastEnd || start==null || end==null) continue;
+        while (pos+1<runs.length && runs[pos+1].start<=start) pos++;
+        const first = runs[pos];
+        let last = first;
+        for (let j=pos+1;j<runs.length && runs[j].start<end;j++) last=runs[j];
+        if (start>=first.start+first.node.length || end>last.start+last.node.length) continue;
+        const range = document.createRange();
+        range.setStart(first.node,start-first.start);
+        range.setEnd(last.node,end-last.start);
+        ranges.push(range);
+        lastEnd = end;
+        if (ranges.length===64) break;
+      }
+      return ranges;
+    }
+    function highlightRoomMessage(row,term,library) {
+      const {bubble} = row;
+      bubble.dataset.findCurrent = 'true';
+      const registry = globalThis.CSS?.highlights;
+      let paint,first;
+      try {
+        const ranges = roomMessageRanges(row,term,library);
+        first = ranges[0];
+        if (first && registry && typeof Highlight==='function') {
+          paint = new Highlight(...ranges);
+          registry.set('dsh-persona-room-hit',paint);
+        }
+      } catch { /* The bubble outline also works in older WebViews. */ }
+      return {first,clear(){
+        delete bubble.dataset.findCurrent;
+        if (paint && registry.get('dsh-persona-room-hit')===paint) registry.delete('dsh-persona-room-hit');
+      }};
+    }
+    function revealRoomMatch(thread,bubble,range,followLatest) {
+      if (!thread?.clientHeight) return;
+      const viewport = thread.getBoundingClientRect();
+      const target = range?.getClientRects()[0] ?? bubble.getBoundingClientRect();
+      if (target.top<viewport.top || target.bottom>viewport.bottom) {
+        thread.scrollTop += target.top-viewport.top-Math.max(0,(thread.clientHeight-target.height)/2);
+      }
+      followLatest(thread.scrollHeight-thread.clientHeight-thread.scrollTop<=1);
+    }
+    function RoomMessageFinder({thread,field,navigation,followLatest,close}) {
+      const [library] = React.useState(createRoomTextSearch);
+      const [index,setIndex] = React.useState(null);
+      const [query,setQuery] = React.useState(''), [chosen,choose] = React.useState(null);
+      const [term,setTerm] = React.useState('');
+      const composing = React.useRef(false), selection = React.useRef(null);
+      useLayoutEffect(() => {
+        const root = thread.current;
+        if (!root) return;
+        const cache = new WeakMap();
+        let rows = [], current, frame;
+        const refresh = () => {
+          frame = undefined;
+          const next = visibleRoomMessages(root,cache);
+          if (current && next.length===rows.length && next.every((r,i) =>
+            r.body===rows[i].body && r.content===rows[i].content && r.name===rows[i].name && r.user===rows[i].user)) return;
+          rows = next;
+          current = current ? current.update(rows,roomMessageKeys) : new library.TextSearchIndex(rows,roomMessageKeys);
+          setIndex(current);
+        };
+        const observer = new MutationObserver(records => {
+          if (roomBodiesChanged(records,cache) && frame===undefined) frame = requestAnimationFrame(refresh);
+        });
+        observer.observe(root,{subtree:true,childList:true,characterData:true,attributes:true,
+          attributeFilter:['data-provisional','data-chat-speaker','data-user','data-chat-find-body','hidden','aria-hidden']});
+        refresh();
+        field.current?.focus({preventScroll:true});
+        return () => {
+          observer.disconnect();
+          if (frame!==undefined) cancelAnimationFrame(frame);
+          library.cleanup();
+        };
+      }, []);
+      const hits = React.useMemo(() => index ? findRoomMessages(index,term,library.foldText) : [], [index,term]);
+      const position = Math.max(0,hits.findIndex(row=>row.body===chosen));
+      const current = hits[position];
+      useLayoutEffect(() => {
+        if (!current?.body.isConnected) { selection.current = null;return; }
+        if (current.body!==chosen) choose(current.body);
+        const highlight = highlightRoomMessage(current,term,library);
+        const previous = selection.current;
+        selection.current = {body:current.body,term,range:highlight.first};
+        if (previous?.body!==current.body || previous.term!==term)
+          revealRoomMatch(thread.current,current.bubble,highlight.first,followLatest);
+        return highlight.clear;
+      }, [current,term]);
+      const move = delta => {
+        if (composing.current || !hits.length) return;
+        if (hits.length===1) revealRoomMatch(thread.current,current.bubble,selection.current?.range,followLatest);
+        else choose(hits[(position+delta+hits.length)%hits.length].body);
+      };
+      useLayoutEffect(() => {
+        navigation.current = move;
+        return () => { navigation.current = null; };
+      });
+      const commit = value => { choose(null);setTerm(value.trim()); };
+      const status = term ? hits.length ? (position+1)+' / '+hits.length : '无匹配' : '';
+      return h('div',{className:'dsh-chat-query dsh-room-find',role:'search','aria-label':'查找本房间消息'},
+        h('input',{ref:field,type:'search',maxLength:160,autoComplete:'off',value:query,
+          'aria-label':'查找房间消息',placeholder:'查找消息或发言人',
+          title:'回车或 F3 查找更早的消息，按住 Shift 反向查找。',
+          onChange:e=>{setQuery(e.target.value);if(!composing.current&&!e.nativeEvent?.isComposing)commit(e.target.value);},
+          onCompositionStart:()=>{composing.current=true;},
+          onCompositionEnd:e=>{composing.current=false;setQuery(e.target.value);commit(e.target.value);},
+          onKeyDown:e=>{
+            if (composing.current || e.nativeEvent?.isComposing || e.keyCode===229) {e.stopPropagation();return;}
+            if (e.key==='Enter') {e.preventDefault();e.stopPropagation();move(e.shiftKey?-1:1);}
+          }}),
+        h('span',{role:'status',title:current?.name,'aria-label':current?status+' · '+current.name:undefined},status),
+        ...[[1,'上一条匹配消息','↑'],[-1,'下一条匹配消息','↓']].map(([delta,label,symbol])=>
+          h('button',{key:label,type:'button','aria-label':label,title:label,disabled:!hits.length,onClick:()=>move(delta)},symbol)),
+        h('button',{type:'button','aria-label':'关闭消息查找',title:'关闭查找 · Esc',onClick:close},'×'));
+    }
+    // Use the sidebar's searchable population, ranking, continuation and cancellation.
+    // There is no room subscription, attachment or model dispatch while searching.
+    let workSearchService;
+    const workSearchListeners = new Set();
+    function mountWorkSearch(ctx) {
+      const publish = service => {
+        workSearchService = service;
+        for (const consumer of workSearchListeners) optionalReaderCallback(consumer)(service);
+      };
+      optionalReaderCallback(() => ctx.inject(['sessions'], optionalReaderCallback(owner => {
+        const service = owner.get('sessions');
+        if (typeof service?.searchStream !== 'function') return;
+        owner.effect(() => {
+          publish(service);
+          return () => { if (workSearchService === service) publish(); };
+        });
+        owner.on?.('connection/reset', () => { if (workSearchService === service) publish(service); });
+      })))();
+    }
+
+    const workSearchFields = new Map([
+      ['title','会话标题'], ['prompt','你的消息'], ['response','助手回复'],
+      ['thinking','思考'], ['tool-call','工具调用'], ['tool-result','工具结果'],
+    ]);
+    // Sidebar offsets are UTF-16. Never put a truncation or mark boundary
+    // between the two code units of a supplementary character.
+    const workSearchBoundary = (text,i) => !(i>0 && text.codePointAt(i-1)>0xffff);
+    const workSearchClip = (text,limit) => text.slice(0,workSearchBoundary(text,limit)?limit:limit-1);
+    function workSearchItem(item) {
+      const id = item?.sessionId, field = item?.field;
+      if (!usableSessionId(id) || id.trim() !== id || id.length > 200 || /[\u0000-\u001f]/u.test(id) || !workSearchFields.has(field)) return;
+      const title = typeof item.title === 'string' && item.title.trim() ? workSearchClip(item.title.trim(),120) : '未命名会话';
+      const visible = ['title','prompt','response'].includes(field);
+      // Do not retain or reserialize tool arguments, results or hidden reasoning.
+      const excerpt = visible && typeof item.snippet === 'string' ? workSearchClip(item.snippet,512) : '';
+      const spans = [];
+      let last = 0;
+      for (const span of Array.isArray(item.highlights) ? item.highlights.slice(0,32) : []) {
+        const start = span?.start, end = span?.end;
+        if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < last || end <= start || end > excerpt.length) continue;
+        if (!workSearchBoundary(excerpt,start) || !workSearchBoundary(excerpt,end)) continue;
+        spans.push({ start, end }); last = end;
+      }
+      return { id, title, field, excerpt, spans };
+    }
+
+    function waitForWorkIndex(ms, signal) {
+      return new Promise(resolve => {
+        const done = () => { clearTimeout(timer); signal.removeEventListener('abort', done); resolve(); };
+        const timer = setTimeout(done, ms);
+        signal.addEventListener('abort', done, { once:true });
+        if (signal.aborted) done();
+      });
+    }
+    async function searchWorkSessions(service, query, prior, signal, update, wait = waitForWorkIndex) {
+      const maximum = 60;
+      const seen = prior.map(row => row.id);
+      for (let attempt = 0; attempt < 5 && !signal.aborted; attempt++) {
+        const rows = new Map(prior.map(row => [row.id,row]));
+        const request = { query, archived:'exclude', ...(seen.length ? { expanded:true, seen } : {}),
+          ...(seen.length || attempt ? { continuation:true } : {}) };
+        let retry = false;
+        for await (const frame of service.searchStream(request, signal)) {
+          if (signal.aborted) return;
+          if (frame?.type === 'matches' && Array.isArray(frame.items)) {
+            for (const item of frame.items) {
+              if (rows.size >= maximum) break;
+              const row = workSearchItem(item);
+              if (row && !rows.has(row.id)) rows.set(row.id, row);
+            }
+            update({ rows:[...rows.values()], loading:true, message:'正在搜索…' });
+          } else if (frame?.type === 'done') {
+            if (frame.available !== true) return update({ message:'DSH 全文搜索不可用，可以按项目选择会话。' });
+            const indexing = frame.complete === false && (frame.progress?.state ?? 'indexing') === 'indexing';
+            if (indexing && attempt < 4) {
+              update({ rows:[...rows.values()], loading:true, message:'索引更新中，正在核对结果…' });
+              retry = true;
+              break;
+            }
+            const more = !!frame.hasMore && rows.size > prior.length && rows.size < maximum;
+            const message = frame.complete !== true ? '索引尚不完整，稍后可重新搜索。'
+              : rows.size >= maximum ? '已显示前 60 个会话，请缩小搜索范围。'
+              : rows.size ? '找到 ' + rows.size + ' 个会话' : '没有找到匹配的工作会话。';
+            return update({ rows:[...rows.values()], message, more });
+          }
+        }
+        if (signal.aborted) return;
+        if (!retry) throw Error('incomplete-work-search');
+        await wait(250 * 2 ** attempt, signal);
+      }
+    }
+
+    function WorkSearchExcerpt({ row }) {
+      const parts = [];
+      let cursor = 0;
+      for (const {start,end} of row.spans) {
+        parts.push(row.excerpt.slice(cursor,start), h('mark',{key:start},row.excerpt.slice(start,end)));
+        cursor = end;
+      }
+      parts.push(row.excerpt.slice(cursor));
+      return h('div', { className:'dsh-work-excerpt' }, ...(row.excerpt ? parts : ['仅显示命中类型，请打开会话查看。']));
+    }
+
+    // A title or the sidebar's representative snippet is not a report address.
+    // Resolve response seqs on demand and re-check the chosen snapshot before opening.
+    function WorkReportLookup({ row, query, minimize, lookup }) {
+      const [state,setState] = React.useState({});
+      const choices = React.useRef();
+      useLayoutEffect(() => () => {
+        if (lookup.current?.id === row.id) lookup.current.cancel(false);
+      }, [lookup,row.id]);
+      useLayoutEffect(() => {
+        if (!state.message) return;
+        choices.current?.focus({preventScroll:true});
+        choices.current?.scrollIntoView({block:'nearest',behavior:'instant'});
+      }, [state.message]);
+      const run = async chosen => {
+        // All hits open the same reader. Transfer ownership at click time,
+        // even if an earlier response has already crossed the network.
+        lookup.current?.cancel();
+        const controller = new AbortController();
+        const job = lookup.current = { id:row.id, cancel(reset = true) {
+          if (lookup.current !== job) return;
+          lookup.current = undefined;
+          clearTimeout(timeout);
+          controller.abort();
+          if (reset) setState(state);
+        } };
+        // A view transition can leave the old panel mounted after a close or
+        // minimize. Its response does not belong to a subsequently reopened chat.
+        const revision = chatRuntime.revision;
+        const live = () => lookup.current === job && !clientStopped && document.visibilityState !== 'hidden'
+          && chatRuntime.opened && !chatRuntime.minimized && chatRuntime.revision === revision;
+        const timeout = setTimeout(() => {
+          if (!live()) return job.cancel();
+          job.cancel(false);
+          setState({ message:'读取超时，请重试。' });
+        }, 7500);
+        setState({ loading:true });
+        try {
+          let record = chosen;
+          if (!record) {
+            const response = await fetch(ROUTE + '/report-search', { method:'POST', signal:controller.signal,
+              headers:{'content-type':'application/json'}, body:JSON.stringify({sessionId:row.id,query}) });
+            if (!live()) return;
+            if (!response.ok) throw Error();
+            const result = await response.json();
+            if (!live()) return;
+            const items = result.items.filter(v => Number.isSafeInteger(v?.seq) && v.seq >= 0 && /^[0-9a-f]{64}$/u.test(v.hash)
+              && typeof v.excerpt === 'string' && (v.blockId === undefined || /^b[1-9]\d*$/u.test(v.blockId))).slice(0,16);
+            if (items.length !== 1 || result.incomplete) {
+              const message = result.incomplete ? '搜索覆盖不完整，可稍后重试或打开会话。'
+                : items.length ? '有多份匹配的定稿，请选择。' : '没有匹配的留存定稿，可打开工作会话查看。';
+              setState({items,message});
+              return;
+            }
+            record = items[0];
+          }
+          const source = await readIndexedReport(row.id,record,controller.signal);
+          if (!live()) return;
+          if (record.blockId && !source.blocks.some(b => b.id === record.blockId)) throw Error();
+          const owner = readerOwners.get(rowKey(row.id,record.seq));
+          minimize({preserveWorkFocus:true});
+          reportReadingRuntime.open(row.id,record.seq,owner,{ hash:record.hash, blockId:record.blockId, workSearch:true });
+        } catch {
+          if (live()) setState({ message:'定稿暂不可读或已更新，请重新查找或打开会话。' });
+        } finally {
+          clearTimeout(timeout);
+          if (lookup.current === job) {
+            if (!live()) job.cancel();
+            else lookup.current = undefined;
+          }
+        }
+      };
+      return h(React.Fragment,null,
+        h('button',{type:'button',disabled:!!state.loading,'aria-description':row.title,
+          title:'只查看匹配的留存定稿，不接入参考',onClick:()=>void run()},state.loading?'正在核对…':'阅读报告'),
+        state.message ? h('div',{className:'dsh-work-reports',tabIndex:-1,ref:choices},
+          h('div',{role:'status'},state.message),...(state.items??[]).map(item=>h('button',{type:'button',key:item.seq,
+            onClick:()=>void run(item)},'定稿 #'+item.seq+' · '+item.excerpt))) : null);
+    }
+
+    function WorkSessionSearch({context, busy, action, minimize}) {
+      const [service,setService] = React.useState(() => workSearchService);
+      const [query,setQuery] = React.useState(''), [state,setState] = React.useState({});
+      const active = React.useRef(), lookup = React.useRef(), field = React.useRef(), region = React.useRef();
+      const cancel = (keepRows = false) => {
+        lookup.current?.cancel(keepRows);
+        const job = active.current;
+        if (job) { active.current = undefined; clearTimeout(job.timer); job.controller.abort(); }
+      };
+      const reset = () => { cancel(); setState({}); setQuery(''); };
+      useLayoutEffect(() => {
+        const change = next => { reset(); setService(next); };
+        const hide = () => { if (document.visibilityState === 'hidden') reset(); };
+        workSearchListeners.add(change);
+        setService(workSearchService);
+        document.addEventListener('visibilitychange',hide);
+        return () => { cancel(); workSearchListeners.delete(change); document.removeEventListener('visibilitychange',hide); };
+      }, []);
+      if (!service || service !== workSearchService) return null;
+      const search = async more => {
+        const term = query.trim();
+        if (!term || document.visibilityState === 'hidden') return;
+        cancel(more);
+        const prior = more ? state.rows ?? [] : [];
+        const job = active.current = {controller:new AbortController()};
+        const live = () => active.current === job && service === workSearchService && !clientStopped;
+        const update = next => { if (live()) setState(next); };
+        const failed = message => { update({message,rows:prior,more:prior.length>0}); };
+        job.timer = setTimeout(() => { if (live()) { failed('搜索超时，可重试或按项目选择。'); cancel(more); } }, 10000);
+        update({ loading:true, rows:prior, message:'正在搜索…' });
+        if (!more) region.current?.scrollIntoView({block:'nearest',behavior:'instant'});
+        try {
+          await searchWorkSessions(service, term, prior, job.controller.signal, update);
+        } catch { failed('暂时无法搜索，可重试或按项目选择。'); }
+        finally { clearTimeout(job.timer); if (live()) active.current = undefined; }
+      };
+      const linked = new Set((context?.sources??[]).map(s=>s.sessionId));
+      return h('section',{className:'dsh-work-search','aria-label':'工作会话搜索',ref:region},
+        h('div',{className:'dsh-chat-query'},
+          h('input',{ref:field,type:'search',autoComplete:'off',maxLength:500,placeholder:'搜索 DSH 工作会话',value:query,
+            'aria-label':'搜索工作会话',onChange:event=>{ cancel();setState({});setQuery(event.target.value.replaceAll('\0','')); },
+            onKeyDown:event=>{
+              if (event.nativeEvent?.isComposing || event.keyCode===229) return;
+              if (event.key==='Enter') {event.preventDefault();event.stopPropagation();if(!state.loading)void search(false);}
+              if (event.key==='Escape' && query) {event.preventDefault();event.stopPropagation();reset();}
+            }}),
+          h('button',{type:'button',disabled:!query.trim(),onClick:()=>{
+            if (state.loading) { cancel();setState({message:'已停止搜索。'});field.current?.focus(); }
+            else void search(false);
+          }},state.loading?'停止':'搜索')),
+        h('p',null,'查找未归档工作会话。查看结果不会接入参考。'),
+        h('div',{role:'status'},state.message),
+        ...(state.rows??[]).map(row=>{
+          const attached=linked.has(row.id),full=linked.size>=6;
+          return h('article',{className:'dsh-work-hit',key:row.id,'data-field':row.field},
+              h('div',{className:'dsh-work-title'},row.title===row.excerpt?h(WorkSearchExcerpt,{row}):h('strong',{title:row.title},row.title),
+                h('span',null,workSearchFields.get(row.field))),
+              row.title===row.excerpt?null:h(WorkSearchExcerpt,{row}),
+            h('div',{className:'dsh-work-actions'},
+              h(OpenWorkSession,{sessionId:row.id,name:row.title,disabled:busy,minimize}),
+              h('button',{type:'button','aria-description':row.title,disabled:busy||attached||full||!context?.initialized,
+                title:full&&!attached?'最多接入 6 个会话':'接入这个会话近期的工作内容，不会单独引用命中片段',
+                onClick:()=>void action({action:'attach',sessionId:row.id})},attached?'已接入':full?'来源已满':'接入参考'),
+              row.field==='response' ? h(WorkReportLookup,{row,query:query.trim(),minimize,lookup}) : null));
+        }),
+        state.more ? h('button',{type:'button',onClick:()=>void search(true)},'更多结果') : null);
+    }
     function chatQuotedSource(room,ref,scope){
       if(!room||!ref||ref.roomId!==room.id||(ref.generation??0)!==(room.generation??0))return null;
       const turn=ref.kind==='user'?room.turns.find(t=>chatUserParts(t).some(part=>part.id===ref.messageId)):room.turns.find(t=>t.id===ref.turnId&&t.attemptId===ref.attemptId);
@@ -2288,10 +4062,10 @@ const CLIENT_BUILD = 2026122205;
       },[turn.attemptId,turn.status,count,messages.length,messages[Math.max(0,count-1)]?.complete,animate]);
       const portrait=continuation=>continuation?h('span',{className:'dsh-persona-chat-avatar-spacer','aria-hidden':true}):avatar();
       return h(React.Fragment,null,...displayed.map(({message,index},position)=>h('div',{key:index,className:'dsh-persona-chat-message','data-user':'false','data-chat-bubble':index,'data-arriving':entrance||undefined,
-        'data-chat-persona':turn.recipientId,style:colorStyle,
+        'data-chat-persona':turn.recipientId,'data-chat-speaker':turn.speakerName,style:colorStyle,
         'data-chat-continuation':position>0||undefined,'data-provisional':turn.status==='pending'},portrait(position>0),h('div',{className:'dsh-persona-chat-bubble','data-live':!message.complete},
           showSpeaker&&position===0?h('small',{className:'dsh-persona-chat-speaker'},turn.speakerName):null,
-          h('div',{className:'dsh-persona-chat-body'},renderMarkdown(message.text,turn.status==='pending'&&!message.complete,{margin:0}))),
+          h('div',{className:'dsh-persona-chat-body','data-chat-find-body':turn.status==='ready'?'':undefined},renderMarkdown(message.text,turn.status==='pending'&&!message.complete,{margin:0}))),
           onQuote&&turn.status==='ready'?h(ChatMessageAction,{label:'引用'+turn.speakerName+'的第'+(index+1)+'条消息',title:'引用这句；回复对象仍按 @ 选择',onClick:()=>onQuote(turn,index,message.text)}):null,
           onDiscuss&&onQuote&&turn.status==='ready'?h(ChatMessageAction,{discussion:true,label:'记为候选 · '+turn.speakerName+'的第'+(index+1)+'条消息',title:'记为候选',onClick:()=>onDiscuss(turn,index)}):null,
           onMemory&&position===0?h(ChatMessageAction,{remember:true,expanded:memoryOpen,label:'查看这次回复的记忆背景',title:'这次回复的记忆背景',onClick:onMemory}):null)),
@@ -2708,14 +4482,24 @@ const CLIENT_BUILD = 2026122205;
       };
     }
 
-    function WorkDraftPanel({roomId,fromDiscussion,scopeKey,generation,referenceRevision,discussionRevision,onClose,onMinimize}){
+    function WorkDraftPanel({roomId,fromDiscussion,scopeKey,generation,referenceRevision,discussionRevision,primarySource,onClose,onMinimize}){
       const [saved,setSaved]=React.useState(()=>chatWorkDrafts.get(roomId)??{instruction:'',refs:[],draft:'',basis:null});
       const [data,setData]=React.useState(null),[loading,setLoading]=React.useState(false),[busy,setBusy]=React.useState(false),[placing,setPlacing]=React.useState(false);
       const [info,setInfo]=React.useState(''),[filter,setFilter]=React.useState(''),[confirmation,setConfirmation]=React.useState(null),[,redraw]=React.useState(0);
       const own=React.useRef({live:true,token:0,abort:null,requestId:null,busy:false,editing:0}),state=React.useRef(saved),output=React.useRef(null),heading=React.useRef(null);
       const confirmationRoot=React.useRef(null),draftAction=React.useRef(null),localAction=React.useRef(null),conclusionAction=React.useRef(null);
-      useLayoutEffect(()=>{if(confirmation)confirmationRoot.current?.querySelector('button')?.focus();},[confirmation]);
-      const cancelConfirmation=()=>{const action=confirmation?.intent.mode==='conclusion'?conclusionAction:confirmation?.intent.mode==='local'?localAction:draftAction;setConfirmation(null);action.current?.focus({preventScroll:true});};
+      const receiptRef=React.useRef(null);
+      useLayoutEffect(()=>{
+        if(confirmation)confirmationRoot.current?.querySelector('button')?.focus();
+        else if(own.current.restoreAction){
+          own.current.restoreAction.current?.focus({preventScroll:true});
+          own.current.restoreAction=null;
+        }
+      },[confirmation]);
+      const cancelConfirmation=()=>{
+        own.current.restoreAction=confirmation?.intent.mode==='conclusion'?conclusionAction:confirmation?.intent.mode==='local'?localAction:draftAction;
+        setConfirmation(null);
+      };
       state.current=saved;
       const refKey=ref=>JSON.stringify(ref),topics=data?.discussion?.entries??[],choices=[...(data?.choices??[])];
       for(const q of topics.flatMap(t=>[t.source,t.evidence]))if(q&&!choices.some(item=>refKey(item.ref)===refKey(q.ref)))choices.push(q);
@@ -2743,18 +4527,20 @@ const CLIENT_BUILD = 2026122205;
         if(previous.scopeKey===scopeKey&&previous.generation===generation&&previous.referenceRevision===referenceRevision&&previous.discussionRevision===discussionRevision)return;
         stop();setData(null);setInfo('房间参考或讨论状态已变化，请刷新核对原话。已有草稿保留。');
       },[scopeKey,generation,referenceRevision,discussionRevision]);
-      const edit=value=>{own.current.editing++;setConfirmation(null);keep({...state.current,...value,...(value.refs||value.instruction!==undefined?{basis:null}:{})});};
+      const edit=value=>{own.current.editing++;setConfirmation(null);keep({...state.current,...value,lastFill:undefined,...(value.refs||value.instruction!==undefined?{basis:null}:{})});};
       const sameBasis=(basis,expected)=>basis?.roomId===roomId&&basis.scopeKey===expected.scopeKey&&basis.epoch===expected.epoch
         &&(basis.referenceRevision??0)===(expected.referenceRevision??0)&&basis.discussionRevision===expected.discussionRevision&&JSON.stringify(basis.refs)===JSON.stringify(expected.refs);
       const emptyInput=emptyWorkInput;
+      const target=chatForegroundSession,binding=workInputBindings.get(target);
       const captureTarget=()=>{
         const fixed=chatForegroundSession,adapter=workInputBindings.get(fixed),snapshot=adapter?.state;
         if(!fixed||!adapter){setInfo('工作输入框暂不可用。可先整理草稿并复制。');return null;}
+        if(fixed!==target||adapter!==binding){setInfo('工作会话已切换，请核对填入目标后再试。');return null;}
         if(!emptyInput(snapshot)){setInfo('工作输入框已有文字、附件或正在发送。请先处理原输入，也可以只整理草稿。');return null;}
         let span;try{span=adapter.actions.captureInsertion();}catch{setInfo('工作输入框暂不可用，草稿保留，可以复制。');return null;}
         if(span?.start!==0||span.end!==0||span.draftRev!==snapshot.draftRev){setInfo('工作输入框已变化，请重新核对后再试。');return null;}
-        const captured = {fixed,adapter,span,title:adapter.title||'当前工作会话'};
-        own.current.targetTitle = captured.title;
+        const captured = {fixed,adapter,span,title:adapter.title||'未命名工作会话'};
+        own.current.destination = {fixed,title:captured.title};
         return captured;
       };
       const targetUnchanged=captured=>captured&&chatForegroundSession===captured.fixed&&workInputBindings.get(captured.fixed)===captured.adapter
@@ -2769,17 +4555,22 @@ const CLIENT_BUILD = 2026122205;
           if(current.editing!==editing||!targetUnchanged(captured))throw Error('target-changed');
           if(captured.adapter.actions.insertText(value.draft,captured.span)!==true)throw Error('target-changed');
           try{captured.adapter.actions.persistDraft?.();}catch{/* The native draft already contains the text; never duplicate the insertion. */}
-          setInfo('已填入工作会话输入框，请在工作区检查后发送。');
+          // Only this in-memory draft remembers the insertion. No copy of the
+          // input, no reference to its editor, and no assumption about sending.
+          const lastFill={sessionId:captured.fixed,title:captured.title,at:Date.now()};
+          if(!automatic)current.revealFill=lastFill;
+          keep({...value,lastFill});
+          setInfo('');
           if(automatic)onMinimize?.({preserveWorkFocus:true});
           return true;
         }catch(error){if(timedOut)throw Object.assign(Error('source-changed'),{timedOut:true});throw error;}
         finally{clearTimeout(timeout);}
       };
       const begin=async mode=>{
-        if(own.current.busy||!data||!saved.refs.length||unavailable)return;
+        if(own.current.busy||confirmation||!data||!saved.refs.length||unavailable)return;
         const captured=mode==='conclusion'?captureTarget():null;if(mode==='conclusion'&&!captured)return;
         const current=own.current,editing=current.editing,token=++current.token,abort=new AbortController(),previous=data;
-        current.targetTitle = captured?.title ?? null;
+        if(!captured)current.destination=null;
         const intent={mode,captured,editing,basis:{roomId,epoch:data.epoch,scopeKey:data.scopeKey,referenceRevision:data.referenceRevision??0,discussionRevision:data.discussionRevision,refs:saved.refs},instruction:saved.instruction};
         current.abort?.abort();current.abort=abort;current.busy=true;setLoading(true);setInfo('');setConfirmation(null);
         let checkedIntent=null,timedOut=false;const timeout=setTimeout(()=>{timedOut=true;abort.abort();},10000);
@@ -2817,7 +4608,6 @@ const CLIENT_BUILD = 2026122205;
         if(own.current.busy||!data||intent.editing!==own.current.editing)return;
         if(intent.mode==='conclusion'&&!targetUnchanged(intent.captured)){setConfirmation(null);setInfo('工作会话或输入框已变化，没有开始整理。请重新核对目标。');return;}
         const current=own.current,token=++current.token,editing=current.editing,abort=new AbortController(),requestId=chatNonce();
-        current.targetTitle = intent.captured?.title ?? null;
         const local=intent.mode==='local';
         current.abort?.abort();current.abort=abort;current.requestId=local?null:requestId;current.busy=true;setBusy(true);setInfo('');setConfirmation(null);
         const basis=intent.basis;
@@ -2831,7 +4621,7 @@ const CLIENT_BUILD = 2026122205;
               ||(local?value.local!==true:value.requestId!==requestId||value.thinking!==thinking
               ||!['enabled','unavailable','unknown','off'].includes(value.thinkingStatus)))throw Error('invalid');
             if(current.editing!==editing){setInfo('整理已结束，但你已修改草稿，保留你的编辑。');return;}
-            const next={...state.current,draft:value.draft,basis:value.basis,thinking:value.thinking,thinkingStatus:value.thinkingStatus};keep(next);
+            const next={...state.current,draft:value.draft,basis:value.basis,thinking:value.thinking,thinkingStatus:value.thinkingStatus,lastFill:undefined};keep(next);
             clearTimeout(timeout);current.requestId=null;
             if(local){setInfo('已按原话整理，可直接编辑。没有调用模型。');output.current?.focus();return;}
             if(value.reviewRequired){setInfo('所选讨论包含搁置或否决项。请对照本人表态检查草稿后手动填入。');return;}
@@ -2852,12 +4642,15 @@ const CLIENT_BUILD = 2026122205;
           if(own.current.live)setInfo('已复制工作指令草稿；尚未发送到工作会话。');
         }catch{if(own.current.live){output.current?.focus();output.current?.select();setInfo('复制未完成，已选中文本，请按 Ctrl+C 或长按复制。');}};
       };
-      const target=chatForegroundSession,binding=workInputBindings.get(target);
-      const capturedTargetTitle = confirmation?.intent?.captured?.title ?? (own.current.busy ? own.current.targetTitle : null);
-      const targetTitle = capturedTargetTitle ? capturedTargetTitle
+      const destination = confirmation?.intent?.captured ?? (own.current.busy ? own.current.destination : null);
+      const targetTitle = destination ? destination.title
         : target ? binding?.title || '当前工作会话（名称暂不可用）' : '暂无前台工作会话';
+      const shownTarget = destination?.fixed ?? target;
+      const otherTarget = shownTarget && primarySource && primarySource.sessionId !== shownTarget;
+      const targetLabel = h('span', null, '填入目标：', h('bdi', null, targetTitle),
+        otherTarget ? h('strong', { 'data-other-target': '' }, '与主要参考「', h('bdi', null, primarySource.name), '」不同。') : null);
       const place=async()=>{
-        const value=state.current,current=own.current;if(current.busy||!value.draft.trim()||!value.basis)return;
+        const value=state.current,current=own.current;if(current.busy||confirmation||!value.draft.trim()||!value.basis)return;
         const captured=captureTarget();if(!captured)return;
         const token=++current.token,abort=new AbortController(),editing=current.editing;current.abort?.abort();current.abort=abort;current.busy=true;setPlacing(true);setInfo('');
         try{await insertDraft(value,captured,token,editing,abort,false);
@@ -2874,7 +4667,13 @@ const CLIENT_BUILD = 2026122205;
       const hasDraft=!!saved.draft.trim();
       const staleDraft=hasDraft&&saved.basis&&data&&(saved.basis.scopeKey!==data.scopeKey||saved.basis.discussionRevision!==data.discussionRevision
         ||(saved.basis.referenceRevision??0)!==(data.referenceRevision??0)||saved.basis.epoch!==data.epoch||unavailable||blocked||tooLarge);
-      const cannotStart=loading||busy||placing||!data||!saved.refs.length||!!unavailable||blocked||tooLarge;
+      const lastFill = saved.basis && data && !staleDraft && saved.basis.scopeKey === scopeKey ? saved.lastFill : null;
+      useLayoutEffect(()=>{
+        if(!lastFill||lastFill!==own.current.revealFill)return;
+        own.current.revealFill=null;
+        receiptRef.current?.scrollIntoView?.({block:'nearest'});
+      },[lastFill]);
+      const cannotStart=!!confirmation||loading||busy||placing||!data||!saved.refs.length||!!unavailable||blocked||tooLarge;
       const topicRow=(t,selectable)=>{
         const ref=t.source.ref,key=refKey(ref),evidenceKey=refKey(t.evidence?.ref);
         const checked=selectedKeys.has(key)||selectedKeys.has(evidenceKey);
@@ -2905,16 +4704,17 @@ const CLIENT_BUILD = 2026122205;
         blocked||tooLarge?h('p',{role:'status'},blocked?'关联原话已暂停或失效，请到讨论中核对。':'原话超过 12000 字，请缩小选择或分批整理。'):modelLimit?h('p',{role:'status'},'模型整理最多带入 8 项讨论、3000 字。请缩小选择，或先按原话生成清单。'):null,
         data?.discussion?h('div',{className:'dsh-persona-work-draft-actions'},h('button',{type:'button',ref:localAction,disabled:cannotStart,onClick:()=>begin('local')},'按原话生成清单'),h('small',null,'本地整理，不调用模型')):null,
         h('label',null,'整理要求（可选）',h('textarea',{'aria-label':'工作指令整理要求',maxLength:2000,rows:2,value:saved.instruction,disabled:busy||placing,onChange:e=>edit({instruction:e.target.value})})),
-        h('p',{'data-work-draft-target':'conclusion'},'填入目标：'+targetTitle+'。'+(capturedTargetTitle?'本次目标已固定，不会改投其他会话。':'只填入空输入框，由你在工作区发送。')),
+        h('p',{'data-work-draft-target':'conclusion'},targetLabel,destination?'本次目标已固定，不会改投其他会话。':'只填入空输入框，由你在工作区发送。'),
         h('div',{className:'dsh-persona-work-draft-actions'},h('button',{type:'button',ref:draftAction,disabled:cannotStart||modelLimit,onClick:()=>begin('draft')},busy?'正在整理…':'整理草稿'),
           h('button',{type:'button',ref:conclusionAction,'data-primary':'',disabled:cannotStart||modelLimit,onClick:()=>begin('conclusion')},'整理结论并填入'),
           busy?h('button',{type:'button',onClick:()=>{stop();setInfo('已停止这次整理，已有草稿保留。');}},'停止整理'):null),
         confirmation?h('div',{ref:confirmationRoot,className:'dsh-persona-chat-info',role:'group','aria-label':confirmation.stage==='thinking'?'本次结论思考设置':'重新整理确认'},
+          destination&&destination.fixed!==target?h('p',{role:'status'},'工作页已切换，请取消后重新核对填入目标。'):null,
           confirmation.stage==='replace'?h(React.Fragment,null,'重新整理会替换下方已有草稿。',
             h('button',{type:'button',onClick:()=>chooseThinking(confirmation.intent)},'确认重新整理'),
             h('button',{type:'button',onClick:cancelConfirmation},'保留当前草稿'))
             :h(React.Fragment,null,h('strong',null,'这次整理是否开启思考？'),h('p',null,'只影响本次整理，不改变聊天室设置。思考能力以模型支持为准。'),
-              confirmation.intent.mode==='conclusion'?h('p',null,'结论将填入：'+confirmation.intent.captured.title+'。成功后聊天室会最小化，仍由你修改并发送。'):null,
+              confirmation.intent.mode==='conclusion'?h('p',null,'结论将填入：',h('bdi',null,confirmation.intent.captured.title),h('br'),'成功后聊天室会最小化，仍由你修改并发送。'):null,
               h('button',{type:'button',onClick:()=>void generate(confirmation.intent,true)},'开启思考并继续'),
               h('button',{type:'button',onClick:()=>void generate(confirmation.intent,false)},'保持关闭并继续'),
               h('button',{type:'button',onClick:cancelConfirmation},'取消本次整理'))):null,
@@ -2923,9 +4723,10 @@ const CLIENT_BUILD = 2026122205;
         staleDraft?h('p',{role:'status'},'原话依据已变化或暂不可核对，没有填入。请刷新后重新整理，也可以复制草稿。'):null,
         h('label',null,'工作指令草稿',h('textarea',{ref:output,className:'dsh-persona-work-output','aria-label':'可编辑的工作指令草稿',maxLength:6000,rows:7,value:saved.draft,onChange:e=>edit({draft:e.target.value})})),
         saved.thinkingStatus==='unknown'?h('p',null,'本次思考方式由模型提供方决定，请核对结论。'):saved.thinkingStatus==='unavailable'?h('p',null,'模型不支持本次思考。草稿保留供你核对，不会自动填入。'):null,
+        h('p',{'data-work-draft-target':'manual'},targetLabel,confirmation?'请先处理上方的整理确认。':!binding?'宿主尚未提供可用的输入框接口，可以复制草稿。':!emptyInput(binding.state)?'输入框已有文字、附件或正在发送时不会填入。':'只填入空输入框，由你在工作区确认发送。'),
         h('div',{className:'dsh-persona-work-draft-actions'},h('button',{type:'button',disabled:!hasDraft,onClick:()=>void copy()},'复制草稿'),
-          h('button',{type:'button',disabled:loading||busy||placing||!data||!hasDraft||!saved.basis||!!staleDraft||!binding||!emptyInput(binding.state),onClick:()=>void place()},placing?'正在核对…':'填入当前工作输入框')),
-        h('p',{'data-work-draft-target':'manual'},'填入目标：'+targetTitle+'。'+(!binding?'宿主尚未提供可用的输入框接口，可以复制草稿。':!emptyInput(binding.state)?'输入框已有文字、附件或正在发送时不会填入。':'只填入空输入框，由你在工作区确认发送。')));
+          h('button',{type:'button',disabled:!!confirmation||loading||busy||placing||!data||!hasDraft||!saved.basis||!!staleDraft||!binding||!emptyInput(binding.state),onClick:()=>void place()},placing?'正在核对…':'填入当前工作输入框')),
+        lastFill ? h(WorkFillReceipt,{key:lastFill.sessionId,fill:lastFill,receiptRef,minimize:onMinimize,disabled:busy||placing||loading||!!confirmation}) : null);
     }
     function MemberMemoryList({room,personaId,contacts,revision}) {
       const [view,setView]=React.useState(null),[edit,setEdit]=React.useState(null),[notice,setNotice]=React.useState(''),[error,setError]=React.useState('');
@@ -3130,6 +4931,50 @@ const CLIENT_BUILD = 2026122205;
         h('div',{className:'dsh-persona-chat-room-loading'},h('p',{role:'status'},notice||(!data?'正在读取聊天室…':!data.ready?'聊天存储正在准备，稍后可重新读取。':'选择一个聊天室，或新建一段讨论。')),
           h('button',{type:'button',onClick:()=>void load(lifetime.current.needsFirstRoom)},'重新读取'),data?.chatSchema===3&&data.ready&&!panel?h('button',{type:'button',onClick:openCreate},'新建聊天室'):null),panelView);
     }
+    function ChatSourceActions({ contextState, foreground }) {
+      const { value, busy, action } = contextState;
+      const projects = value?.projects ?? [];
+      const [choice,setChoice] = React.useState();
+      const generation = React.useRef(0);
+      const selected = projects.find(p => p.id === choice?.id && p.name === choice.name);
+      // Never render or submit a session from an obsolete project list.
+      useLayoutEffect(() => () => { generation.current++; }, []);
+      useLayoutEffect(() => {
+        if (choice && !selected) { generation.current++; setChoice(undefined); }
+      }, [choice,selected]);
+      const choose = async (project, refresh = false) => {
+        const ticket = ++generation.current;
+        if (refresh) {
+          setChoice(undefined);
+          const next = await action({action:'refresh'});
+          if (ticket !== generation.current) return;
+          project = next?.projects?.find(p => p.id === project?.id);
+        }
+        if (!project) { setChoice(undefined); return; }
+        const next = { id:project.id, name:project.name, sessionId:'' };
+        setChoice(next);
+        const result = await action({action:'sessions',projectId:project.id});
+        if (ticket === generation.current) setChoice(result?.items ? {...next,items:result.items} : undefined);
+      };
+      const attach = async () => {
+        const ticket = generation.current;
+        const next = await action({action:'attach',projectId:selected.id,sessionId:choice.sessionId});
+        if (!next && ticket === generation.current) setChoice(undefined);
+      };
+      const disabled = busy || !value?.initialized;
+      return h('div',{className:'dsh-persona-chat-source-actions'},
+        h('button',{type:'button',disabled,onClick:()=>void choose(selected,true)},'刷新参考'),
+        h('button',{type:'button',disabled:!foreground||disabled,onClick:()=>action({action:'attach',sessionId:foreground,primary:true})},'接入当前会话'),
+        h('select',{'aria-label':'选择项目',value:selected?.id ?? '',disabled,
+          onChange:e=>void choose(projects.find(p=>p.id===e.target.value))},
+          h('option',{value:''},'其他项目…'),...projects.map(p=>h('option',{key:p.id,value:p.id},p.name))),
+        selected ? h('select',{'aria-label':'选择参考会话',value:choice.sessionId,disabled:disabled||!choice.items?.length,
+          onChange:e=>setChoice({...choice,sessionId:e.target.value})},
+          h('option',{value:''},!choice.items?'正在读取会话…':choice.items.length?'选择会话…':'没有可用会话'),
+          ...(choice.items??[]).map(s=>h('option',{key:s.sessionId,value:s.sessionId},s.name))) : null,
+        selected && choice.items?.some(s=>s.sessionId===choice.sessionId)
+          ? h('button',{type:'button',disabled,onClick:()=>void attach()},'接入所选会话') : null);
+    }
     function PersonaChatWindow({ onClose, sessionId, conversation,roomId:explicitRoomId,initialState,roomBusy=false,onRoomState,onRoomMissing,
       roomPanel,onEscapePanel,onDismissPanel,onOpenRooms,onOpenMembers,animateEntrance=true }) {
       const [minimized,setMinimized]=React.useState(()=>chatRuntime.minimized);
@@ -3141,8 +4986,10 @@ const CLIENT_BUILD = 2026122205;
       const fixedSessionId=context?.primarySessionId??sessionId;
       const fixedReportPersona=context?.reportPersonaId??conversation?.effectivePersonaId;
       const [foreground,setForeground]=React.useState(chatForegroundSession??sessionId);
-      const [sourcesOpen,setSourcesOpen]=React.useState(false),[projectId,setProjectId]=React.useState(''),[sessionChoices,setSessionChoices]=React.useState([]);
-      const [sessionChoice,setSessionChoice]=React.useState('');
+      const updatesPanel=React.useRef(null);
+      const [sourcesOpen,setSourcesOpen]=React.useState(false);
+      const [findOpen,setFindOpen]=React.useState(false);
+      const findField=React.useRef(null),findOpener=React.useRef(null),findNavigation=React.useRef(null);
       React.useEffect(()=>{const update=()=>setForeground(chatForegroundSession);chatForegroundListeners.add(update);return()=>chatForegroundListeners.delete(update);},[]);
       const [data, setData] = React.useState(initialState);
       const [silenced,setSilenced]=React.useState({owner:null,attempts:[]});
@@ -3264,6 +5111,7 @@ const CLIENT_BUILD = 2026122205;
         return()=>observer.disconnect();
       },[minimized]);
       const minimize=(options={})=>{
+        setFindOpen(false);
         saveReading();
         const snapshot=latestData.current;
         const known=new Set((snapshot?.room?.turns??[]).filter(t=>t.status==='ready'&&t.phase!=='anchor').map(t=>t.attemptId));
@@ -3286,15 +5134,31 @@ const CLIENT_BUILD = 2026122205;
       const closeWorkDraft = () => {setWorkOpen(false);workButton.current?.focus({preventScroll:true});};
       const openHeaderPanel=open=>{
         if(roomPanel)onDismissPanel?.(false);
+        setFindOpen(false);
         setDiscussion(null);setAppearance(false);setWorkOpen(false);setSourcesOpen(false);setClearConfirm(false);setRetryConfirm(null);
         open();
+      };
+      const openFind=trigger=>{
+        if(findOpen){findField.current?.focus({preventScroll:true});findField.current?.select();return;}
+        findOpener.current=trigger;
+        openHeaderPanel(()=>setFindOpen(true));
+      };
+      const closeFind=()=>{
+        setFindOpen(false);
+        const opener=findOpener.current;
+        if(opener?.isConnected&&!opener.disabled)opener.focus({preventScroll:true});
+        if(document.activeElement!==opener||opener?.disabled)input.current?.focus({preventScroll:true});
+        findOpener.current=null;
       };
       const focusOnce = React.useRef(true);
       const contact = data?.contacts?.find((p) => p.id === persona);
       const bubbleColors=useChatBubbleColors(data?.contacts,data?.room);
-      const ready = data?.personaId === persona && (!explicitRoomId||data?.room?.id===explicitRoomId) && data?.ready && context?.initialized;
+      // Existing replies, unread counts and local drafts live with the room.
+      // Only new operations using work references require an active context.
+      const roomReady = data?.personaId === persona && (!explicitRoomId||data?.room?.id===explicitRoomId) && data?.ready;
+      const ready = roomReady && context?.initialized;
       roomMembers.current=data?.room?.memberIds??[];
-      const turns = ready ? data.room?.turns ?? [] : [];
+      const turns = roomReady ? data.room?.turns ?? [] : [];
       const chatNow=Date.now();
       const committedInputs=new Set(),userPartsByTurn=new Map();
       for(const turn of turns){const parts=chatUserParts(turn).filter(part=>!committedInputs.has(part.id));if(parts.length)userPartsByTurn.set(turn.id,parts);for(const part of parts)committedInputs.add(part.id);}
@@ -3312,7 +5176,7 @@ const CLIENT_BUILD = 2026122205;
           &&!(turn.status==='cancelled'&&!emitted(turn)&&!turn.assistant?.length&&['reaction','followup'].includes(turn.phase)))
         .sort((a,b)=>(emitted(a.turn)?a.turn.emittedOrder:a.index)-(emitted(b.turn)?b.turn.emittedOrder:b.index)||a.index-b.index).map(({turn})=>turn);
       const responseTurns=groups.flatMap(group=>group.responses),responseIndex=new Map(responseTurns.map((turn,index)=>[turn.id,index]));
-      const queuedInputs=(ready&&Array.isArray(data.queuedInputs)?data.queuedInputs:[]).map(batch=>({...batch,
+      const queuedInputs=(roomReady&&Array.isArray(data.queuedInputs)?data.queuedInputs:[]).map(batch=>({...batch,
         parts:(Array.isArray(batch.parts)?batch.parts:[]).filter(part=>part&&chatUiId(part.id)&&typeof part.text==='string'&&!committedInputs.has(part.id))})).filter(batch=>chatUiId(batch.id)&&batch.parts.length);
       const queueWaiting=queuedInputs.some(batch=>batch.status==='pending'||batch.status==='sending');
       const latestMessage=turns.at(-1)?.messageId;
@@ -3330,13 +5194,16 @@ const CLIENT_BUILD = 2026122205;
         &&!(presented.messageId===latestMessage&&presented.attempts.includes(t.attemptId)));
       const barrier=responseTurns.findIndex(t=>t.messageId===latestMessage&&presentationPending(t));
       const responseHeld=t=>barrier>=0&&responseIndex.get(t.id)>barrier&&(t.status!=='ready'||presentationPending(t));
-      const pending = ready && data.running;
+      const pending = roomReady && data.running;
       const stopMessageId=pending && data.roundId && (data.roundMessageId??latestMessage);
       const pendingTurn=stopMessageId?turns.find(t=>t.messageId===stopMessageId && t.status==='pending'):undefined;
       const stopTurn=pendingTurn??(stopMessageId && ['preparing','listening','support'].includes(data.roundPhase)?turns.find(t=>t.messageId===stopMessageId):undefined);
       const currentContextKey = context?.id ? context.id + ':' + context.revision : null;
-      const summaryScope = data?.scopeKey ?? null;
-      const summaryAvailable = !!summaryScope && data?.supportCapabilities?.workReferences === true;
+      // /chat can trail a source edit by a poll. Take the scope and the
+      // presence of references from the same, current room snapshot.
+      const summaryScope = explicitRoomId ? context?.scopeKey : data?.scopeKey;
+      const summaryAvailable = !!summaryScope && (explicitRoomId
+        ? !!context?.sources?.length : data?.supportCapabilities?.workReferences === true);
       const quoteScope=context?.scopeKey??data?.scopeKey??null;
       const discussionOpen=discussion&&discussion.roomId===explicitRoomId&&discussion.scopeKey===quoteScope
         &&discussion.generation===data?.room?.generation&&discussion.instanceId===data?.instanceId;
@@ -3492,8 +5359,8 @@ const CLIENT_BUILD = 2026122205;
       }, [choice, fixedReportPersona]);
       const accountAvatar = useAccountAvatar(!minimized && !!data?.userProfile && userAvatarMode(data.userProfile) === 'account');
       React.useEffect(() => {
-        if (ready && focusOnce.current) { input.current?.focus(); focusOnce.current = false; }
-      }, [ready]);
+        if (roomReady && focusOnce.current) { input.current?.focus(); focusOnce.current = false; }
+      }, [roomReady]);
       React.useEffect(() => {
         if ((!pending&&!queueWaiting&&!syncDelayed) || busy) return;
         let timer,sequence=0,alive=true,interval=1000;
@@ -3656,7 +5523,7 @@ const CLIENT_BUILD = 2026122205;
       };
       const send = async (textOnly=false) => {
         const selected=textOnly===true?[]:[...(chatImageDrafts.get(imageScope)??[])];
-        if ((!draft.text.trim()&&!selected.length) || imageBusy || imageSending.current || !quoteAvailable || (pending&&!data?.canQueue&&!data?.canYield) || roomBusy || contact?.archived || !data?.modelReady || contextState.busy) return;
+        if (!ready || (!draft.text.trim()&&!selected.length) || imageBusy || imageSending.current || !quoteAvailable || (pending&&!data?.canQueue&&!data?.canYield) || roomBusy || contact?.archived || !data?.modelReady || contextState.busy) return;
         const owner=imageScope;imageSending.current=owner;setImageBusy(true);
         try{
         if(selected.length&&await inspectImageModel(owner)==='unsupported')return;
@@ -3709,7 +5576,19 @@ const CLIENT_BUILD = 2026122205;
         onDragLeaveCapture:()=>{if(imageDragDepth.current>0&&!--imageDragDepth.current)setImageDragging(false);},
         onDropCapture:event=>{if(!explicitRoomId||!chatTransferHasFiles(event.dataTransfer))return;event.preventDefault();event.stopPropagation();resetImageDrag();
           const files=chatTransferImages(event.dataTransfer);if(files.length)void addImages(files);else setImageInfo('这里只支持图片；文字草稿已保留。');},
-        'aria-label': '聊天室', onKeyDown: (event) => { if (event.key === 'Escape' && !event.nativeEvent?.isComposing) {
+        'aria-label': '聊天室', onKeyDown: (event) => {
+          if(event.nativeEvent?.isComposing||event.keyCode===229)return;
+          if(explicitRoomId&&!roomPanel&&!discussionOpen&&!workOpen&&!sourcesOpen&&!appearance&&!remember&&!clearConfirm&&!retryConfirm
+              &&!updatesPanel.current?.open&&!supportOpen&&!replyDismiss.current&&!event.altKey){
+            const cycle=event.key==='F3'&&!event.ctrlKey&&!event.metaKey;
+            if(cycle||((event.ctrlKey||event.metaKey)&&!event.shiftKey&&event.key?.toLowerCase()==='f')){
+              event.preventDefault();event.stopPropagation();
+              if(cycle&&findOpen)findNavigation.current?.(event.shiftKey?-1:1);
+              else openFind(event.target);
+              return;
+            }
+          }
+          if (event.key === 'Escape') {
           event.stopPropagation();event.preventDefault();
           if(roomPanel)onEscapePanel?.();
           else if(discussionOpen)closeDiscussion();
@@ -3719,8 +5598,10 @@ const CLIENT_BUILD = 2026122205;
           else if(clearConfirm){setClearConfirm(false);clearButton.current?.focus();}
           else if(retryConfirm){setRetryConfirm(null);retryButton.current?.focus();}
           else if(sourcesOpen){setSourcesOpen(false);sourcesButton.current?.focus();}
+          else if(updatesPanel.current?.open){updatesPanel.current.open=false;updatesPanel.current.querySelector('summary')?.focus();}
           else if(supportOpen){setSupportOpen(false);supportButton.current?.focus();}
           else if(replyDismiss.current)replyDismiss.current.click();
+          else if(findOpen)closeFind();
           else if(draft.quote)cancelQuote();else onClose();
         } } },
         h('style', null, CHAT_CSS, CHAT_APPEARANCE_CSS,ROOM_CHAT_CSS,FLOATING_WINDOW_CSS),
@@ -3740,7 +5621,11 @@ const CLIENT_BUILD = 2026122205;
               h('button',{type:'button',ref:discussionButton,'aria-label':'房间讨论','aria-expanded':!!discussionOpen,disabled:roomBusy||!ready,
                 onClick:()=>discussionOpen?closeDiscussion():openDiscussion()},'讨论'),
               h('button',{type:'button',ref:workButton,'aria-label':'整理工作指令','aria-expanded':!!workOpen,disabled:roomBusy||!ready,
-                onClick:()=>openHeaderPanel(()=>setWorkOpen(!workOpen))},'整理指令'))):h('strong', { className:'dsh-persona-chat-title' }, '聊天室'),
+                onClick:()=>openHeaderPanel(()=>setWorkOpen(!workOpen))},'整理指令'),
+              h('button',{type:'button',className:'dsh-room-find-toggle','aria-label':'查找房间消息','aria-expanded':findOpen,
+                title:'查找房间消息 · Ctrl / ⌘ + F',onClick:e=>findOpen?closeFind():openFind(e.currentTarget)},
+                h('svg',{width:14,height:14,viewBox:'0 0 20 20',fill:'none',stroke:'currentColor',strokeWidth:1.8,'aria-hidden':true},
+                  h('circle',{cx:8,cy:8,r:5.8}),h('path',{d:'M12.5 12.5 18 18',strokeLinecap:'round'}))))):h('strong', { className:'dsh-persona-chat-title' }, '聊天室'),
           h('div', { className:'dsh-persona-chat-actions' },
             h('button', { type: 'button', ref:clearButton,onClick:()=>openHeaderPanel(()=>setClearConfirm(!clearConfirm)), disabled: !turns.length || busy || roomBusy }, '清空'),
             h('button', { type: 'button', ref: appearanceButton, 'aria-label':'聊天室设置','aria-expanded': appearance, onClick:()=>openHeaderPanel(()=>setAppearance(!appearance)) }, '设置'),
@@ -3764,28 +5649,21 @@ const CLIENT_BUILD = 2026122205;
             h('button',{type:'button',ref:sourcesButton,'aria-label':sourcesOpen?'收起来源':'参考来源','aria-expanded':sourcesOpen,'aria-controls':'dsh-persona-chat-source-panel',
               title:sourceHint.title,'data-source-different':sourceHint.different,'data-source-count':context?.initialized?context.sources?.length??0:undefined,style:{flex:'0 1 auto',minWidth:0,maxWidth:180,overflow:'hidden',textOverflow:'ellipsis'},
               onClick:()=>openHeaderPanel(()=>setSourcesOpen(!sourcesOpen))},sourceHint.text)):null),
-        sourcesOpen || contextState.error ? h('div', { id:'dsh-persona-chat-source-panel', className: 'dsh-persona-chat-info dsh-persona-chat-sources' },
+        findOpen?h(RoomMessageFinder,{key:data?.room?.generation,thread,field:findField,navigation:findNavigation,followLatest,close:closeFind}):null,
+        sourcesOpen || contextState.error || contextState.notice ? h('div', { id:'dsh-persona-chat-source-panel', className: 'dsh-persona-chat-info dsh-persona-chat-sources' },
+          contextState.notice?h('p',{role:'status'},contextState.notice,h('button',{type:'button',onClick:contextState.clearNotice},'知道了')):null,
           contextState.error?h('p',{role:'status'},contextState.error,h('button',{type:'button',disabled:contextState.busy,onClick:()=>contextState.action({action:'open',sessionId,visible:true})},'重试连接')):null,
           sourcesOpen?h('div',null,
-            h('p',null,'切换工作页会保留这些来源。未接入项目只显示文件夹名称，不读取会话正文。'),
+            h('p',null,'切换工作页会保留这些来源。接入后，后续聊天可参考该会话近期的工作内容。'),
             ...(context?.sources??[]).map(source=>h('div',{key:source.sessionId,className:'dsh-persona-source-item'},
               h('span',null,source.sessionId===context.primarySessionId?'主要 · ':'',source.name,source.focused?' · 焦点':'',source.error?' · 更新暂未完成':!source.available?' · 暂不可读':''),
+              h(OpenWorkSession,{sessionId:source.sessionId,name:source.name,disabled:roomBusy||contextState.busy,minimize}),
               h('button',{type:'button',disabled:contextState.busy,'aria-label':'移除来源'+source.name,onClick:()=>contextState.action({action:'detach',sessionId:source.sessionId})},'移除'))),
-            h('div',{className:'dsh-persona-chat-source-actions'},
-              h('button',{type:'button',disabled:contextState.busy,onClick:()=>contextState.action({action:'refresh'})},'刷新参考'),
-              h('button',{type:'button',disabled:!foreground||!context?.initialized||contextState.busy,onClick:()=>contextState.action({action:'attach',sessionId:foreground,primary:true})},'接入当前会话'),
-              h('select',{'aria-label':'选择项目',value:projectId,disabled:contextState.busy,onChange:async e=>{const id=e.target.value;setProjectId(id);setSessionChoices([]);setSessionChoice('');
-                if(id){const result=await contextState.action({action:'sessions',projectId:id});if(result?.items)setSessionChoices(result.items);}}},
-                h('option',{value:''},'其他项目…'),...(context?.projects??[]).map(p=>h('option',{key:p.id,value:p.id},p.name))),
-              projectId?h('select',{'aria-label':'选择参考会话',value:sessionChoice,onChange:e=>setSessionChoice(e.target.value)},h('option',{value:''},sessionChoices.length?'选择会话…':'没有可用会话'),
-                ...sessionChoices.map(s=>h('option',{key:s.sessionId,value:s.sessionId},s.name))):null,
-              sessionChoice?h('button',{type:'button',disabled:contextState.busy,onClick:()=>contextState.action({action:'attach',sessionId:sessionChoice})},'接入所选会话'):null),
+            h(ChatSourceActions,{contextState,foreground}),
+            h(WorkSessionSearch,{key:'work-search',context,busy:roomBusy||contextState.busy,action:contextState.action,minimize}),
             h('p',null,'焦点依据近期查看、接入和聊天操作计算，仅调整已接入来源的更新频率。改变参考范围后，后续回复使用新的来源；旧范围的聊天不自动提供给模型。')):null) : null,
-          (context?.notices??[]).some(n=>!n.read)?h('details',{className:'dsh-persona-context-notices'},h('summary',null,'相关会话更新 · '+context.notices.filter(n=>!n.read).length),
-            ...context.notices.filter(n=>!n.read).map(n=>h('div',{key:n.id,className:'dsh-persona-source-item'},
-              h('span',null,n.name+' · '+(n.kind==='error'?'出现运行异常':'一轮汇报已结束')),
-              !n.attached?h('button',{type:'button',disabled:contextState.busy,onClick:()=>contextState.action({action:'attach',sessionId:n.sessionId})},'接入查看'):null,
-              h('button',{type:'button',onClick:()=>contextState.action({action:'dismiss',noticeId:n.id})},'已读')))):null,
+        context?.initialized&&!sourcesOpen&&!findOpen&&!roomPanel&&!discussionOpen&&!workOpen&&!appearance&&!clearConfirm&&!retryConfirm
+          ?h(ChatRelatedSessions,{context,busy:roomBusy||contextState.busy,action:contextState.action,minimize,detailsRef:updatesPanel,input}):null,
         appearance ? h('section', { className: 'dsh-persona-chat-appearance','aria-label':'聊天室设置' },
           h('div',{className:'dsh-persona-chat-settings-heading'},h('strong',null,'聊天室设置'),h('button',{type:'button',onClick:closeAppearance},'收起设置')),
           h('div',{className:'dsh-persona-chat-settings-body'},
@@ -3796,9 +5674,10 @@ const CLIENT_BUILD = 2026122205;
               themeNotice?h('small',{role:'status'},themeNotice):null),
             h(ChatThinkingControls,{visible:!minimized,roomId:explicitRoomId,routeKey:context?.primarySessionId??fixedSessionId}),
             h('div',{className:'dsh-persona-chat-settings-appearance'},h(ChatUserSettings)))) : null,
-        discussionOpen&&ready?h(RoomReferencesPanel,{key:discussion.nonce,visible:true,inline:discussion,
+        discussionOpen&&roomReady?h(RoomReferencesPanel,{key:discussion.nonce,visible:true,inline:discussion,
           onClose:closeDiscussion,onDraft:()=>openHeaderPanel(()=>setWorkOpen('discussion')),onSaved:()=>void load(undefined,true)}):null,
         workOpen&&explicitRoomId?h(WorkDraftPanel,{key:explicitRoomId,fromDiscussion:workOpen==='discussion',roomId:explicitRoomId,scopeKey:quoteScope,generation:data?.room?.generation,
+          primarySource:context?.sources?.find(source=>source.sessionId===context.primarySessionId),
           referenceRevision:data?.room?.referenceRevision??0,discussionRevision:data?.room?.discussion?.revision??0,onClose:closeWorkDraft,onMinimize:minimize}):null,
         roomPanel,
         remember&&data?.memoryEnabled&&remember.roomId===explicitRoomId&&remember.scopeKey===quoteScope&&remember.generation===data?.room?.generation&&remember.referenceRevision===(data.room.referenceRevision??0)&&groups.some(g=>g.id===remember.head.messageId)?h(remember.saved?ChatPartBookmarks:RememberChatPart,{...remember,key:JSON.stringify([remember.head.messageId,remember.part.id]),room:data.room,contacts:data.contacts,
@@ -3816,7 +5695,7 @@ const CLIENT_BUILD = 2026122205;
         contact?.archived ? h('div', { className: 'dsh-persona-chat-info' }, explicitRoomId?'这位角色已移除，请选择其他回复对象，或在成员管理中加入新角色。原有聊天保留。':'角色已移除，可以查看或清空历史记录。') : null,
         h('div', { className: 'dsh-persona-chat-thread-wrap' }, h('div', { className: 'dsh-persona-chat-thread', ref: thread, 'aria-label': '聊天消息', 'data-following':!scrolledUp,onScroll:onThreadScroll }, turns.length === 0 && queuedInputs.length === 0 ? h('div', { className: 'dsh-persona-chat-empty' },
           explicitRoomId?h(RoomAvatar,{memberIds:data?.room?.memberIds,contacts:data?.contacts}):avatar(persona, contact?.name),
-          h('strong', null, ready ? data?.room?.targetPersonaIds.length!==1?'和大家聊点什么吧':`和${contact?.name ?? '这位角色'}聊点什么吧` : '正在读取聊天记录…'),
+          h('strong', null, roomReady ? data?.room?.targetPersonaIds.length!==1?'和大家聊点什么吧':`和${contact?.name ?? '这位角色'}聊点什么吧` : '正在读取聊天记录…'),
           h('p', null, explicitRoomId&&data?.room?.memberIds.length>1?'不点名时发给房间，也可以在下方 @ 想先听的人。':'从一个想法，或今天的小事开始。')) : null,
           h('div',{className:'dsh-persona-chat-thread-content',ref:threadContent},...groups.map((group,groupIndex)=>h('div',{key:group.id,'data-chat-message':group.id},
             h('div',{'data-chat-user-head':group.head.id},
@@ -3828,7 +5707,7 @@ const CLIENT_BUILD = 2026122205;
               'data-arriving':group.id===latestMessage&&(group.head.status==='pending'||chatAnimatedAttempts.has(group.head.attemptId))||undefined },
               h(UserChatAvatar, { profile: data.userProfile, accountUrl: accountAvatar, className: 'dsh-persona-chat-avatar' }), h('div', { className: 'dsh-persona-chat-bubble' },
                 explicitRoomId&&(group.head.memberIdsAtSend?.length>1||group.head.recipients.length>1)?h('small',{className:'dsh-persona-chat-mentions'},group.head.recipients.map(p=>'@'+p.name).join(' ')):null,
-                partIndex===0&&group.head.quote?h(ChatQuotedMessage,{quote:group.head.quote,available:!!chatQuotedSource(data.room,group.head.quote.ref,quoteScope),onJump:()=>jumpQuote(group.head.quote.ref)}):null,part.text,
+                partIndex===0&&group.head.quote?h(ChatQuotedMessage,{quote:group.head.quote,available:!!chatQuotedSource(data.room,group.head.quote.ref,quoteScope),onJump:()=>jumpQuote(group.head.quote.ref)}):null,h('span',{'data-chat-find-body':''},part.text),
                 h(ChatImages,{images:part.images,roomId:data.room?.id,generation:data.room?.generation??0})),
               inScope?h(React.Fragment,null,
                 h(ChatMessageAction,{label:'引用我的消息',title:'引用这句',onClick:()=>chooseQuote(group.head,null,part.text,part.id)}),
@@ -3865,7 +5744,7 @@ const CLIENT_BUILD = 2026122205;
             ...batch.parts.map((part,partIndex)=>h('div',{key:part.id,className:'dsh-persona-chat-message','data-user':'true','data-chat-user-part':part.id},
               h(UserChatAvatar,{profile:data.userProfile,accountUrl:accountAvatar,className:'dsh-persona-chat-avatar'}),
               h('div',{className:'dsh-persona-chat-bubble'},batch.recipients?.length?h('small',{className:'dsh-persona-chat-mentions'},batch.recipients.map(person=>'@'+person.name).join(' ')):null,
-                partIndex===0&&batch.quote?.ref&&typeof batch.quote.text==='string'?h(ChatQuotedMessage,{quote:batch.quote,available:!!chatQuotedSource(data.room,batch.quote.ref,quoteScope),onJump:()=>jumpQuote(batch.quote.ref)}):null,part.text,
+                partIndex===0&&batch.quote?.ref&&typeof batch.quote.text==='string'?h(ChatQuotedMessage,{quote:batch.quote,available:!!chatQuotedSource(data.room,batch.quote.ref,quoteScope),onJump:()=>jumpQuote(batch.quote.ref)}):null,h('span',{'data-chat-find-body':''},part.text),
                 h(ChatImages,{images:part.images,roomId:data.room?.id,generation:data.room?.generation??0})))),
             h('div',{className:'dsh-persona-chat-input-state',role:'status','aria-live':'polite'},batch.status==='failed'
               ?h(React.Fragment,null,h('span',null,'这几条暂时没接上，原话已保留。'),
@@ -3909,7 +5788,7 @@ const CLIENT_BUILD = 2026122205;
               } }, text)))) : null,
           supportOpen?h(ChatSupportMenu,{id:supportMenuId.current,capabilities:data?.supportCapabilities,disabled:busy||roomBusy||!ready,busy:supportSaving,notice:supportNotice,onToggle:toggleSupport,onInsert:insertSupportRequest,onClose:()=>{setSupportOpen(false);supportButton.current?.focus();}}):null,
           h('textarea', { id:'dsh-persona-chat-input', ref: input, value: draft.text, maxLength: 4000, rows:2,
-          'aria-label': '发送给角色的消息', title:'Enter 发送 · Shift+Enter 换行', placeholder: contact?.archived ? '这位角色已移除' : '说点什么…', disabled: !ready, readOnly: contact?.archived === true,
+          'aria-label': '发送给角色的消息', title:'Enter 发送 · Shift+Enter 换行', placeholder: contact?.archived ? '这位角色已移除' : '说点什么…', disabled: !roomReady, readOnly: contact?.archived === true,
           onSelect:()=>{if(explicitRoomId)updateChatUi(explicitRoomId,{selection:{start:input.current?.selectionStart??0,end:input.current?.selectionEnd??0}});},
           onChange: (event) => edit(event.target.value), onKeyDown: (event) => {
             if (explicitRoomId && ready && ['ArrowUp','ArrowDown'].includes(event.key) && !event.nativeEvent?.isComposing && event.keyCode!==229
@@ -4939,14 +6818,18 @@ const CLIENT_BUILD = 2026122205;
       }
       notifyReaders();
     }
+    function canPinReader(sessionId) {
+      return !!readerSidebar && usableSessionId(sessionId) && sessionId === activeSessionId;
+    }
     function pinReader() {
       const target = reportReadingRuntime.target;
-      if (!target || !readerSidebar) return;
+      if (!target || !canPinReader(target.sessionId)) return;
       try {
         readerSidebar.openTabIn(target.sessionId, readerKind);
       } catch {
         return;
       }
+      if (target !== reportReadingRuntime.target || !canPinReader(target.sessionId)) return;
       placeReader(true);
       if (readerPanes.has(target.sessionId)) return;
       readerPinTimer = setTimeout(() => {
@@ -4981,7 +6864,7 @@ const CLIENT_BUILD = 2026122205;
           ? h(
               'p',
               { style: { padding: 16, fontSize: 13 } },
-              matches
+              matches && canPinReader(readerSession)
                 ? h(
                     'button',
                     {
@@ -5324,15 +7207,25 @@ const CLIENT_BUILD = 2026122205;
         if(!this.root){this.container=document.createElement('div');this.container.dataset.personaShell='report-reading-runtime';document.body.appendChild(this.container);this.root=createChatRoot(this.container);}
         if(readerPinned&&this.target?.sessionId!==sessionId)placeReader(false);
         if(this.target?.sessionId!==sessionId||this.target?.seq!==seq)this.scrollRestore=undefined;
-        this.previousFocus=document.activeElement;this.minimized=false;this.target={sessionId,seq};
+        this.returnDock=location?.workSearch?chatRuntime.revision:undefined;
+        this.previousFocus=location?.workSearch?null:document.activeElement;
+        this.minimized=false;this.target={sessionId,seq};
         this.root.render(h(ReportVisualizationWindow,{key:rowKey(sessionId,seq),sessionId,seq,markdownOwner,location,onClose:()=>this.close()}));
         if(readerPinned)pinReader();else notifyReaders();
         for(const notify of reportReadingListeners)notify(false);
       },
       minimize(){if(readerPinned||!this.target||this.minimized)return;this.minimized=true;for(const notify of reportReadingListeners)notify(true);},
       restore(){if(!this.target)return;if(chatRuntime.opened&&!chatRuntime.minimized)chatRuntime.setMinimized(true);this.minimized=false;for(const notify of reportReadingListeners)notify(false);},
-      close(){this.root?.render(null);this.target=null;placeReader(false);this.scrollRestore=undefined;this.minimized=false;if(this.previousFocus?.isConnected)this.previousFocus.focus({preventScroll:true});},
-      dispose(){clearReaderPinTimer();readerPinned=false;this.scrollRestore=undefined;readerActivities.clear();notifyReaders();this.root?.unmount();this.container?.remove();this.root=null;this.container=null;this.target=null;this.minimized=false;reportReadingListeners.clear();}
+      close(){
+        this.root?.render(null);this.target=null;placeReader(false);this.scrollRestore=undefined;this.minimized=false;
+        if(this.returnDock===chatRuntime.revision&&chatRuntime.opened&&chatRuntime.minimized){
+          // Escape may arrive before the minimize transition has mounted the dock.
+          if(!chatRuntime.container?.querySelector('.dsh-persona-chat-dock'))cancelChatMotion();
+          chatRuntime.container?.querySelector('.dsh-persona-chat-dock > button')?.focus({preventScroll:true});
+        }else if(this.previousFocus?.isConnected)this.previousFocus.focus({preventScroll:true});
+        this.previousFocus=null;this.returnDock=undefined;
+      },
+      dispose(){clearReaderPinTimer();readerPinned=false;this.scrollRestore=undefined;readerActivities.clear();notifyReaders();this.root?.unmount();this.container?.remove();this.root=null;this.container=null;this.target=null;this.minimized=false;this.previousFocus=null;this.returnDock=undefined;reportReadingListeners.clear();}
     };
     const reportReadingError=reason=>({
       'report-not-found':'这份报告尚未保留完整原文。可以在后续任务的最终汇报中使用阅读页。',
@@ -5700,7 +7593,7 @@ const CLIENT_BUILD = 2026122205;
         heading.current?.focus({preventScroll:true});
         if(source.hash===location.hash&&!location.blockId){
           selectView('original');setFocused(false);setJump(null);
-          setInfo('在这份定稿的人格转述中找到相同文字，请对照完整原文。');return;
+          setInfo(location.workSearch?'已打开匹配的定稿，请对照完整原文。':'在这份定稿的人格转述中找到相同文字，请对照完整原文。');return;
         }
         if(source.hash!==location.hash||!source.blocks.some(b=>b.id===location.blockId)){
           selectView('original');setInfo('原文已更新，请重新查找。');return;
@@ -5730,7 +7623,7 @@ const CLIENT_BUILD = 2026122205;
             h('button',{type:'button','aria-pressed':original&&focused,onClick:()=>{selectView('original');setFocused(true);}},'重点阅读'),
             h('button',{type:'button','data-readable-tab':'','aria-pressed':readable,onClick:()=>selectView('readable')},'顺畅阅读'),
             h('button',{type:'button','data-explain-tab':'','aria-pressed':explaining,onClick:()=>selectView('explanation')},'通俗解释')),
-            readerSidebar?h('button',{type:'button',className:'rr-pin',onClick:()=>pinned?placeReader(false):pinReader()},pinned?'移回浮窗':'固定到右栏'):null,
+            pinned||canPinReader(sessionId)?h('button',{type:'button',className:'rr-pin',onClick:()=>pinned?placeReader(false):pinReader()},pinned?'移回浮窗':'固定到右栏'):null,
             view==='original'?h('button',{type:'button','aria-expanded':comparison,onClick:()=>{setComparison(!comparison);const el=surface.current?.querySelector('.rr-content');if(el)el.scrollTop=0;}},comparison?'返回原文':'对照上次'):null,
             h('details',{className:'rr-appearance'},h('summary',null,'阅读外观'),h('div',{className:'rr-appearance-options'},
               h('div',{className:'rr-theme-fields'},h('label',{className:'rr-theme-field'},'阅读主题',h('select',{'aria-label':'阅读主题',value:readingTheme.preference.theme,onChange:event=>readingTheme.change({theme:event.target.value})},...[['system','跟随 DSH'],['catppuccin','Catppuccin'],['nord','Nord'],['rosepine','Rosé Pine']].map(([value,label])=>h('option',{key:value,value},label)))),
@@ -7533,9 +9426,9 @@ const CLIENT_BUILD = 2026122205;
       '.dsh-persona-inline-fold{border:0;margin:0}.dsh-persona-inline-fold>summary{min-height:30px;padding:2px 25px 2px 0}.dsh-persona-inline-fold .dsh-persona-fold-note{display:none}.dsh-persona-inline-fold .dsh-persona-fold-title{font-size:12px;font-weight:400;color:var(--dsh-persona-muted)}.dsh-persona-inline-fold>.dsh-persona-fold-body{padding:12px 0 0}.dsh-persona-inline-fold>summary::after{right:3px;font-size:15px}',
       '.dsh-persona-editor-grid,.dsh-persona-advanced-grid,.dsh-persona-common-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:15px 20px;min-width:0}',
       '.dsh-persona-editor-field:first-child,.dsh-persona-editor-field:last-child,.dsh-persona-wide{grid-column:1/-1}',
-      '.dsh-persona-settings textarea,.dsh-persona-settings select,.dsh-persona-settings input:not([type=checkbox]):not([type=range]):not([type=number]){max-width:100%;min-width:0;width:100%}',
+      '.dsh-persona-settings textarea,.dsh-persona-settings select,.dsh-persona-settings input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=number]){max-width:100%;min-width:0;width:100%}',
       '.dsh-persona-settings textarea{line-height:1.7;resize:vertical}',
-      '.dsh-persona-settings input[type=checkbox],.dsh-persona-memory input[type=checkbox]{accent-color:var(--dsh-persona-accent);flex-shrink:0;width:15px;height:15px;margin:1px 0}',
+      '.dsh-persona-settings input[type=checkbox],.dsh-persona-settings input[type=radio],.dsh-persona-memory input[type=checkbox]{accent-color:var(--dsh-persona-accent);flex-shrink:0;width:15px;height:15px;margin:1px 0}',
       '.dsh-persona-settings .dsh-persona-setting-field{margin-bottom:0!important;gap:7px!important;min-width:0}',
       '.dsh-persona-settings .dsh-persona-setting-field>label>span{font-size:13px!important;font-weight:550;color:var(--dsh-persona-text)!important}',
       '.dsh-persona-process-options{padding-bottom:17px;margin-bottom:17px;border-bottom:1px solid var(--dsh-persona-border)}',
@@ -7617,7 +9510,7 @@ const CLIENT_BUILD = 2026122205;
       .dsh-persona-settings .dsh-persona-common-grid>div{min-width:0}
       .dsh-persona-settings .dsh-persona-advanced-grid{gap:22px}
       .dsh-persona-settings input,.dsh-persona-settings select,.dsh-persona-settings textarea{font-size:13px!important}
-      .dsh-persona-settings textarea,.dsh-persona-settings select,.dsh-persona-settings input:not([type=checkbox]):not([type=range]):not([type=file]){border-radius:7px!important;min-height:34px}
+      .dsh-persona-settings textarea,.dsh-persona-settings select,.dsh-persona-settings input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=file]){border-radius:7px!important;min-height:34px}
       .dsh-persona-settings .dsh-persona-footer-note{padding-top:14px;margin-top:22px;border-top:1px solid var(--dsh-persona-border);font-size:11px}
       .dsh-persona-settings .dsh-persona-avatar-editor{background:var(--dsh-persona-soft)}
       .dsh-persona-settings .dsh-persona-memory-toolbar{margin-top:18px}
@@ -7640,12 +9533,12 @@ const CLIENT_BUILD = 2026122205;
     }
 
     const USAGE_SECTIONS = [
-      { label: '工作转述', keys: ['rewrite', 'precision-rewrite', 'precision-review', 'progress'], tone: 'rewrite' },
+      { label: '工作转述', keys: ['rewrite', 'precision-rewrite', 'precision-review', 'progress', 'completion-notification'], tone: 'rewrite' },
       { label: '报告阅读', keys: ['report-visualization'], tone: 'visualization' },
       { label: '聊天室', keys: ['chat', 'chat-context-selection', 'chat-participation', 'chat-support-research', 'chat-support-reason', 'chat-support-summarize', 'reply-suggestions', 'chat-draft'], tone: 'chat' },
       { label: '其他功能', keys: ['preset', 'persona-preview', 'memory'], tone: 'other' },
     ];
-    const USAGE_NAMES = { rewrite: '汇报改写', 'precision-rewrite': '高精度转述', 'precision-review': '语义审查', progress: '静默播报', 'report-visualization':'报告阅读', chat: '角色发言',
+    const USAGE_NAMES = { rewrite: '汇报改写', 'precision-rewrite': '高精度转述', 'precision-review': '语义审查', progress: '静默播报', 'completion-notification':'任务完成通知', 'report-visualization':'报告阅读', chat: '角色发言',
       'chat-support-research':'调查资料', 'chat-support-reason':'深入推演', 'chat-support-summarize':'整理工作参考', 'chat-context-selection':'轮次规划', 'chat-participation': '调度判断', 'reply-suggestions': '快捷回复', 'chat-draft':'指令整理', preset: '预设生成','persona-preview':'人格试说', memory: '记忆提取' };
     const usageNumber = (n) => Number.isSafeInteger(n) && n >= 0 ? n.toLocaleString('zh-CN') : '—';
     const usageTokens = (m) => m.calls > 0 && !m.usageCalls ? '未上报' : usageNumber(m.totalTokens);
@@ -8879,6 +10772,12 @@ const CLIENT_BUILD = 2026122205;
       const [progressMinutesDraft, setProgressMinutesDraft] = React.useState(undefined);
       const [notificationIssue, setNotificationIssue] = React.useState('');
       const [notificationBusy, setNotificationBusy] = React.useState(false);
+      const [notificationReceipt, setNotificationReceipt] = React.useState(lastCompletionReceipt);
+      React.useEffect(() => {
+        receiptListeners.add(setNotificationReceipt);
+        setNotificationReceipt(lastCompletionReceipt);
+        return () => { receiptListeners.delete(setNotificationReceipt); };
+      }, []);
       /** What long-term memory currently claims, so it can be inspected. */
       const [memoryLines, setMemoryLines] = React.useState([]);
       const [memoryStats, setMemoryStats] = React.useState(undefined);
@@ -9111,6 +11010,12 @@ const CLIENT_BUILD = 2026122205;
             showStatus('当前已生效，但保存失败。');
           } else showStatus('保存失败，请重试');
         }
+        // Reset only when the Host actually applied an opt-out. On a rejected
+        // write the last receipt, pending claim and active mode remain valid.
+        const applied = result?.settings ?? result?.appliedSettings;
+        if ((patch.completionNotifications === false && applied?.completionNotifications === false)
+          || (patch.completionNotificationMode === 'preset' && applied?.completionNotificationMode === 'preset'))
+          resetCompletionNotices();
         return result;
       };
       const save = (patch) => queueWrite(() => writeSettings(patch));
@@ -9244,7 +11149,6 @@ const CLIENT_BUILD = 2026122205;
             if (!mounted.current) return;
           }
           if (localOnly) return;
-          if (!checked) resetCompletionNotices();
           await save({ completionNotifications: checked });
         } catch {
           if (mounted.current) setNotificationIssue('无法更新通知设置，请检查通知权限后重试。');
@@ -9252,13 +11156,40 @@ const CLIENT_BUILD = 2026122205;
           if (mounted.current) setNotificationBusy(false);
         }
       }
+      async function updateNotificationMode(mode) {
+        setNotificationBusy(true);
+        setNotificationIssue('');
+        try { await save({ completionNotificationMode: mode }); }
+        finally { if (mounted.current) setNotificationBusy(false); }
+      }
+      const summaryMode = settings.completionNotificationMode === 'brief';
+      const notificationHint = tabsId.current + '-notification-hint';
       const notificationControls = h('div', { className: 'dsh-persona-setting-field', style: fieldStyle },
         h('label', { style: toggleRowStyle },
           h('input', { type: 'checkbox', checked: settings.completionNotifications === true,
             disabled: notificationBusy || (permission === 'unsupported' && settings.completionNotifications !== true),
             onChange: event => updateNotification(event.target.checked) }),
           h('span', { style: labelStyle }, '人格化任务完成通知')),
-        h('span', { style: hintStyle }, '主会话收到最终汇报时，用当前人格发一条系统通知。只显示人格名和简短提醒，不额外调用模型。'),
+        h('span', { style: hintStyle }, '主会话收到最终汇报时，用当前人格发一条系统通知。'),
+        settings.completionNotifications === true ? h('fieldset', {
+          disabled: notificationBusy, style: { minWidth: 0, border: 0, margin: '4px 0 4px 23px', padding: 0 },
+        },
+          h('legend', { style: { ...labelStyle, padding: 0, marginBottom: '4px' } }, '通知文案'),
+          ...[['preset', '预设短句', '随机选取，不调用模型'], ['brief', '模型概述', '最多额外调用 1 次，可能计费']].map(([mode, label, cost]) =>
+            h('label', { key: mode, style: { ...toggleRowStyle, paddingBlock: '4px' } },
+              h('input', { type: 'radio', name: tabsId.current + '-notification-mode', value: mode,
+                checked: mode === (summaryMode ? 'brief' : 'preset'), 'aria-describedby': notificationHint,
+                onChange: () => updateNotificationMode(mode) }),
+              h('span', null, label, h('span', { style: hintStyle }, ' · ' + cost)))),
+          h('div', { style: { ...hintStyle, marginTop: '4px' }, id: notificationHint },
+            '模型概述会把定稿中筛选的短句（最多 180 字）和语气提示交给转述模型。短回复可能全部入选，锁屏可能显示工作细节。',
+            h('div', null, '最多等 5 秒，超时或文案不合适会改用预设。已发出的请求仍可能计费。'),
+            summaryMode ? '关闭通知后恢复预设。' : ''),
+          summaryMode && notificationReceipt ? h('div', { role: 'status', style: { ...labelStyle, marginTop: '6px' } }, notificationReceipt) : null,
+          h('details', { style: { ...hintStyle, marginTop: '6px' } },
+            h('summary', { style: { cursor: 'pointer' } }, '如何核对通知用量'),
+            '各端共享此设置。会尝试跳过代码、路径和敏感信息，过滤可能有遗漏。没有合适的内容时不调用模型。生成时优先关闭思考，不支持时使用最低档或提供方默认值。'
+              + '在「用量 → 模型明细」中展开转述模型，查看「任务完成通知」。实际费用以提供方账单为准。')) : null,
         settings.completionNotifications === true && permission === 'default' ? h('button', {type:'button', disabled:notificationBusy,
           onClick:()=>updateNotification(true,true)}, '允许本机通知') : null,
         notificationIssue || permission !== 'granted' ? h('span', { role: 'status', style: hintStyle }, notificationIssue ||
@@ -9904,10 +11835,14 @@ const CLIENT_BUILD = 2026122205;
         ReportVisualizationWindow,
         reportFileMediaUrl,
         reportMarkdownMedia,
-        reportReadingRuntime, mountReportExtensions, compareReportBlocks, ReportComparison,
+        reportReadingRuntime, mountReportExtensions, setActiveSession, compareReportBlocks, ReportComparison,
+        mountWorkNavigation,
+        mountWorkSearch, workSearchItem, searchWorkSessions, WorkSessionSearch,
+        createRoomTextSearch, findRoomMessages,
         SessionPersonaSwitch,
         WorkInputBridge,
         PersonaChatWindow,
+        createChatContextClient,
         chatInputHistory,
         RoomChatWorkspace,
         ChatSupportStatus,
@@ -10130,7 +12065,9 @@ const CLIENT_BUILD = 2026122205;
           if (progressViewerSession !== undefined) announceProgressView(undefined);
           progressEnabled = false;
           resetCompletionNotices();
-          completionWorkspace = undefined;
+          workWorkspace = undefined;
+          workJumpSequence++;
+          clearWorkJumpHint();
           clearTimeout(syncTimer);
           if (heartbeatTimer !== undefined) clearInterval(heartbeatTimer);
           if (inFlightController !== undefined) inFlightController.abort();
@@ -10227,17 +12164,16 @@ const CLIENT_BUILD = 2026122205;
           label: '人格套壳',
         }, SettingsSection));
 
-        if (typeof ctx.inject === 'function') ctx.inject(['uiWorkspace'], owner => {
-          const workspace = owner.get('uiWorkspace');
-          completionWorkspace = workspace;
-          owner.effect(() => () => { if (completionWorkspace === workspace) completionWorkspace = undefined; });
-        });
+        if (typeof ctx.inject === 'function') {
+          mountWorkNavigation(ctx);
+          mountWorkSearch(ctx);
+        }
 
         // Optional: hosts without the account API simply show user bubbles.
         if (typeof ctx.inject === 'function') ctx.inject(['remote', 'remote.account'], (owner) => {
           const remote = owner.get('remote');
           if (typeof remote?.account?.getProfile !== 'function' || typeof remote?.account?.getState !== 'function') return;
-          const release = accountAvatarSource.bind(remote, () => ({ version: 'dsh-persona-shell/0.5.9',
+          const release = accountAvatarSource.bind(remote, () => ({ version: 'dsh-persona-shell/0.6.0',
             locale: typeof navigator !== 'undefined' ? navigator.language : 'zh-CN', timezoneOffsetSeconds: -new Date().getTimezoneOffset() * 60 }));
           owner.effect(() => release);
           if (typeof owner.on === 'function') owner.on('connection/reset', () => { void accountAvatarSource.refresh(); });

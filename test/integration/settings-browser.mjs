@@ -33,7 +33,8 @@ const ledger = createModelUsage({ now: () => new Date(2026, 10, 7, 12) });
 ledger.restore({ version: 1, rows: [
   { date: '2026-11-01', purpose: 'rewrite', provider: 'deepseek', model: 'deepseek-v4-flash', ...metrics(2, 2, 4600) },
   { date: '2026-11-02', purpose: 'rewrite', provider: 'deepseek', model: 'deepseek-v4-flash', ...metrics(3, 2, 4100, 1) },
-  { date: '2026-11-05', purpose: 'rewrite', provider: 'deepseek', model: 'deepseek-v4-flash', ...metrics(4, 4, 9900), reasoningTokens: 120 },
+  { date: '2026-11-05', purpose: 'rewrite', provider: 'deepseek', model: 'deepseek-v4-flash', ...metrics(3, 3, 9780), reasoningTokens: 120 },
+  { date: '2026-11-05', purpose: 'completion-notification', provider: 'deepseek', model: 'deepseek-v4-flash', ...metrics(1, 1, 120) },
   { date: '2026-11-06', purpose: 'chat', provider: 'anthropic', model: 'claude-sonnet', ...metrics(5, 4, 6400) },
   { date: '2026-11-03', purpose: 'chat-participation', provider: 'local', model: 'small-judge', ...metrics(2, 0, 0) },
   { date: '2026-11-06', purpose: 'memory', provider: 'deepseek', model: 'deepseek-v4-flash', ...metrics(1, 1, 200), reasoningTokens: 16 },
@@ -87,9 +88,11 @@ const entry = [
   'window.__ModuleLoader__={load(d){plugin=d.factory(id=>{if(id==="react")return React;throw Error(id)})}};',
   source,
   'const host=window.settingsMock=' + JSON.stringify(seed) + ';',
+  'window.deliverTestNotice=(rev=1)=>plugin.__testing.applyControls({instanceId:"test",rev,completions:["test-notice-"+rev],settings:host.settings,sessionSwitches:{instanceId:"test",rev,values:{}}},rev);',
   'const snapshot=()=>({settings:structuredClone(host.settings),settingsPersistence:host.settingsPersistence||"saved",presets:structuredClone(host.presets),active:host.settings.presetName,memory:[],memoryStats:{messages:0,stated:0}});',
   'const reply=(body,ok=true)=>({ok,status:ok?200:503,json:async()=>structuredClone(body)});',
   'window.fetch=async(url,options)=>{const route=new URL(url,"https://example.invalid").pathname;',
+  'if(route.endsWith("/completion-notification")){host.claim=JSON.parse(options.body);return reply({notice:{title:"测试",body:"仅用于设置页面验收",sessionId:"work"},receipt:host.noReceipt?undefined:{outcome:"invalid",dispatched:true}})}',
   'if(route.endsWith("/backup")){const result=await window.backupHost(url,options?.body);return reply(result.value,result.status===200)}',
   'if(route.endsWith("/model-usage")){const days=+new URL(url,"https://example.invalid").searchParams.get("days");host.usageReads.push(days);if(host.holdUsage===days)await new Promise(r=>host.resumeUsage=r);if(host.failUsage){host.failUsage=false;return reply({},false)}return reply(host.periods[days])}',
   'if(route.endsWith("/settings")){if(options?.method==="POST"){const patch=JSON.parse(options.body);host.settingsPosts.push(patch);',
@@ -149,6 +152,12 @@ try {
     + '@media(max-width:600px){body{padding:16px}}'
     + '</style></head><body><main id="app"></main></body></html>');
   await page.evaluate(() => {
+    // This harness must never ask the actual OS for permission or show a banner.
+    Object.defineProperty(window, 'Notification', { configurable: true, value: class {
+      static permission = 'granted';
+      constructor(_, options) { if (options.body !== '仅用于设置页面验收') throw Error('unexpected system notification'); }
+      close() {}
+    } });
     window.settingsReveals = [];
     document.addEventListener('animationstart', event => {
       if (event.animationName === 'dsh-settings-reveal') window.settingsReveals.push(
@@ -270,6 +279,51 @@ try {
   const fold = (id) => page.locator('[data-settings-fold="' + id + '"]');
   const tab = (label) => page.getByRole('tab', { name: label, exact: true }).click();
   await tab('转述');
+  const reminders = page.getByRole('checkbox', { name: '人格化任务完成通知' });
+  const modes = page.getByRole('group', { name: '通知文案' });
+  const preset = modes.getByRole('radio', { name: /预设短句/ });
+  const summary = modes.getByRole('radio', { name: /模型概述/ });
+  assert.equal(await modes.count(), 0);
+  await reminders.check(); await modes.waitFor();
+  assert.equal(await preset.isChecked(), true);
+  assert.match(await modes.innerText(), /可能计费/);
+  assert.match(await modes.innerText(), /定稿中筛选的短句.*180 字.*锁屏/);
+  assert.match(await modes.innerText(), /最多等 5 秒.*已发出的请求仍可能计费/);
+  await modes.getByText('如何核对通知用量', { exact: true }).click();
+  assert.match(await modes.innerText(), /用量 → 模型明细/);
+  await modes.getByText('如何核对通知用量', { exact: true }).click();
+  await summary.check();
+  await page.waitForFunction(() => window.settingsMock.settings.completionNotificationMode === 'brief');
+  await page.evaluate(() => window.deliverTestNotice());
+  await modes.getByRole('status').filter({ hasText: /文案未通过检查，已用预设 · 已请求 1 次/ }).waitFor();
+  await tab('人格'); await tab('转述');
+  assert.equal(await summary.isChecked(), true);
+  assert.match(await modes.innerText(), /文案未通过检查，已用预设 · 已请求 1 次/);
+  await capture('settings-notifications-1100', 1100, 'light');
+  await capture('settings-notifications-320', 320, 'dark');
+  for (const radio of [preset, summary]) {
+    const size = await radio.boundingBox();
+    assert.ok(size.width <= 20 && size.height <= 20, 'mode controls stay aligned with the other settings');
+  }
+  for (const control of [preset, reminders]) {
+    await page.evaluate(() => { window.settingsMock.failSettings = true; });
+    await control.click();
+    await page.locator('.dsh-persona-save-state').filter({ hasText: '保存失败' }).waitFor();
+    assert.equal(await reminders.isChecked(), true);
+    assert.equal(await summary.isChecked(), true);
+    assert.match(await modes.innerText(), /文案未通过检查，已用预设 · 已请求 1 次/);
+  }
+  await page.evaluate(() => { window.settingsMock.noReceipt = true; window.deliverTestNotice(2); });
+  await page.waitForFunction(() => window.settingsMock.claim?.id === 'test-notice-2');
+  assert.equal(await page.evaluate(() => window.settingsMock.claim.mode), 'brief');
+  await tab('人格'); await tab('转述');
+  assert.match(await modes.innerText(), /文案未通过检查，已用预设 · 已请求 1 次/);
+  await preset.check();
+  await page.waitForFunction(() => window.settingsMock.settings.completionNotificationMode === 'preset');
+  assert.doesNotMatch(await modes.innerText(), /本窗口最近一次/);
+  await reminders.uncheck(); await modes.waitFor({ state: 'detached' });
+  await page.setViewportSize({ width: 1100, height: 1000 });
+  await page.evaluate(() => { document.documentElement.dataset.theme = 'light'; });
   const colloquial = page.getByRole('checkbox', { name: '口语化转述', exact: true });
   assert.equal(await colloquial.isChecked(), true, 'missing stored values use the enabled default');
   const colloquialHint = await colloquial.getAttribute('aria-describedby');
@@ -940,6 +994,8 @@ try {
   await usageFilter.selectOption('rewrite');
   assert.equal(await usage.locator('.mu-model').count(), 1);
   assert.match(await model.locator('summary').textContent(), /9 次18,600 token/);
+  await model.getByText('任务完成通知', { exact: true }).waitFor();
+  await model.getByText('1 次 · 120 token', { exact: true }).waitFor();
   assert.equal(await model.getByText('记忆提取', { exact: true }).count(), 0);
   await model.getByText('其中推理 120（已含在输出，不重复计入）', { exact: true }).waitFor();
   await usageFilter.selectOption('other');

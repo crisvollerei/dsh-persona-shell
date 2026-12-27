@@ -75,14 +75,18 @@
       }
       notifyReaders();
     }
+    function canPinReader(sessionId) {
+      return !!readerSidebar && usableSessionId(sessionId) && sessionId === activeSessionId;
+    }
     function pinReader() {
       const target = reportReadingRuntime.target;
-      if (!target || !readerSidebar) return;
+      if (!target || !canPinReader(target.sessionId)) return;
       try {
         readerSidebar.openTabIn(target.sessionId, readerKind);
       } catch {
         return;
       }
+      if (target !== reportReadingRuntime.target || !canPinReader(target.sessionId)) return;
       placeReader(true);
       if (readerPanes.has(target.sessionId)) return;
       readerPinTimer = setTimeout(() => {
@@ -117,7 +121,7 @@
           ? h(
               'p',
               { style: { padding: 16, fontSize: 13 } },
-              matches
+              matches && canPinReader(readerSession)
                 ? h(
                     'button',
                     {

@@ -323,6 +323,10 @@
     function setActiveSession(sessionId) {
       if (activeSessionId === sessionId) return;
       activeSessionId = sessionId;
+      // A cached sidebar pane can stay mounted when its Session loses focus.
+      // Keep the open document visible, and update its pin action immediately.
+      if (readerPinned && reportReadingRuntime.target?.sessionId !== sessionId) placeReader(false);
+      else notifyReaders();
       if (chatRuntime.opened && usableSessionId(sessionId)) chatRuntime.foreground(sessionId);
       // Warm the state cache before the chat rows mount. The header switch often
       // mounts first; this removes the cold-state gap for restored conversations.
